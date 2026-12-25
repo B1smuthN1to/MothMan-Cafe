@@ -1,3 +1,5 @@
+> The monster showed up two seconds early. Now what? My [review workspace](https://github.com/Zenowk/MothMan-Cafe/pull/1) lets you circle the problem, attach a clip, and save a retake note. The original cut stays put.
+
 # Short-Form & Long-Form 3D Horror Story Video Toolkit
 
 Render vertical **9:16** shorts (`1080x1920`) and **16:9** anthologies (`1920x1080`) with Blender EEVEE, offline voice synthesis, animated captions, thumbnails, music and sound effects. Three.js still directs existing scenes and renders the low-poly and analog presets.
