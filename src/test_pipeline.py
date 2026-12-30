@@ -301,7 +301,7 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         'After saving each variant preview image (`frame1-hook.png` + `storyboard.jpg`), register it with:',
         f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --voice-plan "..." --frame1 "<path>" --storyboard "<path>"`',
         '',
-        'Token-efficiency rules: reuse approved Monster Vault rigs/sets, keep each variant materially different (not paraphrases), and stop before full audio/rendering.',
+        'Creative & token rules: keep each variant materially different (not paraphrases), take creative liberty on fresh monsters/casts/settings instead of recycling the same Monster Vault creature when it does not fit, and stop before full audio/rendering.',
     ])
     return '\n'.join(lines)
 

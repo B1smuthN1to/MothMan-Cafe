@@ -361,8 +361,10 @@ _STAGE_INSTRUCTIONS = {
         'Do not create 3D scenes or render.'
     ),
     'model_rig': (
-        'Run `studio.cmd src/monsters.py list` first and reuse approved assets whenever possible. '
-        'Never build hero creatures from bare stick blocks. Verify rig capability (`Rig.inspect` or Blender '
+        'Check `studio.cmd src/monsters.py list` first, but reuse an existing asset ONLY when it genuinely fits '
+        'this story or series. Otherwise take creative liberty to design or source a fresh rigged `.glb`/Blender '
+        'creature, human cast, or environmental threat (never force the same recurring monster into unrelated stories, '
+        'and never build hero creatures from bare stick blocks). Verify rig capability (`Rig.inspect` or Blender '
         'armature/shape keys), keep silhouette contrast readable on phone screens, and produce ONE clean test still. '
         'Stop before full animation.'
     ),
@@ -633,7 +635,7 @@ def build_stage_prompt(
         '',
         '## Token-efficiency & safety rules',
         '- Read ONLY the files needed for this single stage. Never load full repo history or unrelated episodes.',
-        '- Reuse approved Monster Vault rigs, clips, and audio stems. Never spawn dozens of throwaway helper scripts.',
+        '- Reuse unchanged clips/audio stems, and reuse Monster Vault rigs only when they genuinely fit the story. Never spawn dozens of throwaway helper scripts.',
         '- Keep summary reply to <=6 lines: changed paths, QA output, blockers, and next stage.',
         '- Stop strictly at `review/<slug>/`. Never auto-approve or auto-publish.',
     ])

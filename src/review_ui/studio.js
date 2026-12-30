@@ -50,7 +50,7 @@
     audio_mix: 'clean_tiktok',
     format: 'standalone',
     aspect: '9:16',
-    monster_mode: 'reuse_vault',
+    monster_mode: 'auto',
     direction_note: '',
   };
   const presetSummary = p => `${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.renderer || 'auto'} renderer · ${p.audio_mix} · ${p.aspect}`;
@@ -265,6 +265,7 @@
               <option value="both"${ompPresets.aspect === 'both' ? ' selected' : ''}>Both 9:16 + 16:9</option>
             </select></label>
             <label>Assets / Monsters<select name="monster_mode">
+              <option value="auto"${ompPresets.monster_mode === 'auto' ? ' selected' : ''}>Auto (fit story; fresh if needed)</option>
               <option value="reuse_vault"${ompPresets.monster_mode === 'reuse_vault' ? ' selected' : ''}>Reuse Monster Vault</option>
               <option value="new_rigged"${ompPresets.monster_mode === 'new_rigged' ? ' selected' : ''}>New rigged creature</option>
               <option value="human_cast"${ompPresets.monster_mode === 'human_cast' ? ' selected' : ''}>Human cast</option>

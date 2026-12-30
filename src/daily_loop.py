@@ -31,7 +31,7 @@ PRESET_CHOICES = {
     'audio_mix': ('clean_tiktok', 'scored_tiktok', 'no_score'),
     'format': ('standalone', 'series'),
     'aspect': ('9:16', 'both'),
-    'monster_mode': ('reuse_vault', 'new_rigged', 'human_cast'),
+    'monster_mode': ('auto', 'reuse_vault', 'new_rigged', 'human_cast'),
 }
 DEFAULT_AUTO_PRESETS = {
     'style': 'auto',
@@ -43,8 +43,20 @@ DEFAULT_AUTO_PRESETS = {
     'audio_mix': 'clean_tiktok',
     'format': 'standalone',
     'aspect': '9:16',
-    'monster_mode': 'reuse_vault',
+    'monster_mode': 'auto',
     'direction_note': '',
+}
+# A new creature stays a draft until the owner approves it, and `gate --monster` rejects drafts.
+MODEL_GATE_STEPS = {
+    'auto': (
+        'Take creative liberty to fit the story: reuse an approved Monster Vault asset (`src/monsters.py`) ONLY when '
+        'it genuinely matches this episode or series. Otherwise build or source a fresh rigged `.glb`/Blender creature '
+        '(register with `--status draft`, run the gate without `--monster`), human cast, or environmental threat '
+        '(never recycle the same monster into unrelated concepts, and never use bare primitive sticks).'
+    ),
+    'reuse_vault': 'Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks).',
+    'new_rigged': 'Make a new creature with `.agents/skills/creature-foundry/SKILL.md`: new silhouette, new body plan and a real rig (never primitive sticks, never a vault monster with a new face or prop). Compare it with `src/monsters.py list`, register it with `--status draft`, and run the gate without `--monster`.',
+    'human_cast': 'Use a human cast only, with no creature. Reuse vetted character rigs.',
 }
 
 
@@ -325,8 +337,9 @@ def _render_brief_md(brief: dict) -> str:
     else:
         lines.append('- No posts logged yet. Base today\'s experiment on recent viral TikTok/Reels/Shorts research.')
 
-    lines.extend(['', '## Approved Reusable Monsters'])
+    lines.extend(['', '## Approved Monster Vault (reuse ONLY if it genuinely fits the story)'])
     if brief['approved_monsters']:
+        lines.append('- Do not recycle the same recurring creature into unrelated concepts; create a fresh rigged asset or human cast when the story calls for something new.')
         for m in brief['approved_monsters']:
             lines.append(f"- `{m['slug']}` ({m['name']}, rig={m['rig']}, engine={m['engine']})")
     else:
@@ -388,7 +401,8 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         + preset_line
         + f"4. **8-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight storyboards/Frame-1 hooks (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs instead of reusing the same voice every time). Judge all 8 side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`). If none clear 80, revise the top 2 until one scores `81+`.\n"
         '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with the winning variant\'s best-fit voice (`studio.cmd src/audio.py ID`, using `--audition` if comparing candidates).\n'
-        '6. **Model Gate:** Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks). Verify rig and inspect a clean model frame before animating.\n'
+        f"6. **Model Gate:** {MODEL_GATE_STEPS[p['monster_mode']]} "
+        'Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
         '8. **Render & Video Gate:** Render with the fast VHS/EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`). Run:\n'
         '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4`\n'
