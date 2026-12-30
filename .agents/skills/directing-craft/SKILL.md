@@ -56,12 +56,14 @@ Never add unscripted plot events, dialogue, or characters. Put creativity into *
   - One practical light source (porch bulb, bedside lamp, phone glow) carving contrast out of night.
 - **Mysterious:** Show bystanders reacting before showing the object; place a single wrong detail in an otherwise normal room; use pull-back reveals to expose what was above/behind the hero.
 - **Exciting:** Motivated push-ins (20-35% tighter over 2-4s) into decisions, visible countdowns/clocks, brief decaying camera impact shake (`0.3-0.6s`).
+- **Impact beats & slow-motion hits:** For kinetic thriller, action, or comedy-horror turns, briefly slow an impact beat and pair it with a crisp radial force ripple or hit-stop frame before snapping back to full speed.
 - **Warm:** Golden practical lighting, slower eased moves, small physical gestures (shoulder hand, wave, shared table).
 
 ## 5. Block-character acting and phone legibility
 
 - **Readable silhouettes:** Lift solid block arms away from torsos so limbs never melt into the shirt block in front view. Lean torsos `5-15 deg` along intent (forward = focus/threat, back = shock) and tilt heads `10-20 deg`. Keep moving holds (`1-3 deg` drift) instead of frozen statues on tense beats.
 - **Value separation:** Contrast character luminance against the wall behind them (`>= 1.3:1` difference). Use cool moonlight/rim separation on dark coats and dark fur so coal-black silhouettes stay sharp on phone screens.
+- **Hero-vs-background hue separation:** Keep the hero's primary clothing/silhouette hue distinct from dominant hazard or room colors (never put an orange hoodie against orange lava/fire or a black coat against an unlit black wall).
 - **Grade for small phones, not bright desktop monitors (3D Roblox / Blender lighting):** Keep night interiors readable (`mean luma >= 0.15`, key faces `>= 0.35`) with calibrated practical lamps and soft shadows. Never over-drive scene light until character skin washes out into flat gray, and watch compositor glare/color-filter thresholds so bright highlights do not cast a blue glow halo onto characters.
 - **Keep the most emotional frame unobstructed:** Never cover a character's face, chin, or climax reveal frame with emojis, stickers, badges, or caption bars.
 - **Proof-sheet gate, background render, and style persistence:** Before rendering full video, inspect the storyboard/proof sheet for empty frames, wall obstructions, hidden faces, washed-out skin, dark/black frames, floating actors, overlapping caption bars, and solid-block pose intersections. Run full Blender renders as resumable background processes so interrupted renders pick up from the last completed frame. When the creator gives a repeatable visual fix ("warmer light", "less glare"), save it once to `studio/Roblox Studio/Welcome.md` (`Creative direction`) so future 3D Roblox shorts inherit it.

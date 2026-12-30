@@ -37,3 +37,13 @@ Never mix the bevelled Roblox avatars (`createAvatar`) into `lowpoly` or `analog
 - **Stillness beats frenzy:** hold tense low-motion shots slightly longer while silhouettes barely drift, or slowly push the camera down an empty corridor toward a glowing CRT or doorway.
 - **Optional VHS HUD:** draw timestamps or REC marks inside the scene (a camera-facing plane with a `CanvasTexture`), keeping the lower-third caption band clear.
 - **Pair with `channel-growth`:** output clean `TikTok.mp4` for trending in-app horror ambient tracks or `Scored.mp4` with sparse drone/static foley (`soundtrack.py`).
+
+## 4. Three.js craft & PS2/shader recipes
+
+Distilled from `CloudAI-X/threejs-skills` and `artemnovitckii/claude-animation-skills` (`/ps2`, `/roblox`, `/low-poly`) without adding a competing renderer:
+
+- **Pure function of `t` (determinism):** Build meshes, props, and seeded RNG variations once inside `setup(THREE, ctx)`. Drive `direct(t, ctx)` strictly from `t` (never `Math.random()` or frame-history clocks) so retakes and frame scrubs stay identical.
+- **Readable night fill & 3-switch shadows:** Pair a single practical light with a low `HemisphereLight(sky, ground, intensity)` instead of flat `AmbientLight` so dark faces keep 3D form. When enabling shadows, set all three switches (`renderer.shadowMap.enabled = true`, `light.castShadow = true`, and `mesh.castShadow` / `receiveShadow = true`).
+- **Post-processing pass order:** When using `EffectComposer`, keep strict order: `RenderPass` (or `RenderPixelatedPass`) -> linear-space effects (`UnrealBloomPass` for glowing eyes, CRT screens, or streetlamps using `emissiveIntensity > 1` with a tuned luminance `threshold`) -> `OutputPass` last so tone mapping and sRGB conversion run once.
+- **GLSL shader color safety:** End custom `ShaderMaterial` fragment shaders with `#include <tonemapping_fragment>` and `#include <colorspace_fragment>` so custom CRT, fog, or glitch passes match scene exposure instead of washing out.
+- **PS2 night-street & game-HUD look:** For early-2000s PS2 dread or comedy-horror, pair speckled wet asphalt (`#5c5a72`) with streetlamp/neon reflections, subtle motion ghosting, and diegetic game-HUD overlays (mini-radar, button prompt, or slam title kept clear of the lower-third caption band).
