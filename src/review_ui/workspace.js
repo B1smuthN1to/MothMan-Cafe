@@ -2,7 +2,8 @@
 (() => {
   'use strict';
   const groups = {
-    Create:{creator:'Prompt Creator',skills:'Skills'}, Studio:{studio:'Channels & Agents'}, Review:{scripts:'Script Review',review:'Dailies Review'},
+    Automated:{studio:'Automated Hub'},
+    Create:{creator:'Prompt Creator',skills:'Skills'}, Review:{scripts:'Script Review',review:'Dailies Review'},
     Library:{ready:'Ready to Publish',published:'Published',scrapped:'Scrapped'}
   };
   const titles = Object.assign({}, ...Object.values(groups));
@@ -58,6 +59,12 @@
   }
   function mounted(ep) {
     document.body.dataset.tab = S.tab;
+    const isAuto = S.tab === 'studio';
+    const bAuto = el('mode-automated'), bMan = el('mode-manual');
+    if (bAuto && bMan) {
+      bAuto.classList.toggle('active', isAuto); bAuto.setAttribute('aria-pressed', String(isAuto));
+      bMan.classList.toggle('active', !isAuto); bMan.setAttribute('aria-pressed', String(!isAuto));
+    }
     for (const b of nav.querySelectorAll('.tab')) {
       const active=b.dataset.tab===S.tab;
       b.classList.toggle('active',active);

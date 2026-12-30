@@ -201,9 +201,25 @@ def build_state(
     handoff_path: Path = HANDOFF_FILE,
     pipeline_dir: Path = test_pipeline.DEFAULT_PIPELINE_DIR,
 ) -> dict:
-    channels = channel_sync.load_channels(channels_path).get('channels') or []
+    channels = [dict(c) for c in (channel_sync.load_channels(channels_path).get('channels') or [])]
+    history = _last_sync_history(history_path)
+    last_by_url = {}
+    if history:
+        for ch_res in history[0].get('channels') or []:
+            if ch_res.get('url'):
+                last_by_url[ch_res['url']] = ch_res
     for c in channels:
         c.setdefault('niche', 'horror')
+        sync_info = last_by_url.get(c.get('url', ''))
+        if sync_info:
+            c['last_status'] = sync_info.get('status', 'unknown')
+            c['last_count'] = int(sync_info.get('count', 0))
+            c['last_message'] = sync_info.get('message', '')
+        else:
+            c['last_status'] = 'pending'
+            c['last_count'] = 0
+            c['last_message'] = 'Not pulled yet'
+    sched_saved = daily_loop.load_schedule(loop_dir)
     profile = channel_metrics.load_profile(profile_path)
     metrics = channel_metrics.generate_report(profile)
     radar = _load_radar(radar_path)
@@ -220,7 +236,7 @@ def build_state(
         'niches': niches,
         'channels': channels,
         'metrics': metrics,
-        'sync_history': _last_sync_history(history_path),
+        'sync_history': history,
         'latest_brief': _latest_brief(loop_dir),
         'radar': radar,
         'pipeline_runs': pipeline_runs,
@@ -228,7 +244,12 @@ def build_state(
         'routing': _load_routing(routing_path),
         'stage_order': list(_STAGE_ORDER),
         'known_harnesses': list(KNOWN_HARNESSES),
-        'schedule': daily_loop.schedule_command('08:00', '', apply=False),
+        'schedule': daily_loop.schedule_command(
+            sched_saved.get('time', '08:00'),
+            sched_saved.get('agent_cmd', ''),
+            apply=False,
+            loop_dir=loop_dir,
+        ),
         'handoff': handoff,
     }
 
@@ -399,12 +420,36 @@ def dispatch(
         )
         return {'brief': brief, 'state': _state()}
 
+    if action == 'loop_run_now':
+        brief = daily_loop.prepare_daily_brief(
+            channels_path=channels_path,
+            profile_path=profile_path,
+            history_path=history_path,
+            loop_dir=loop_dir,
+            skip_pull=bool(body.get('skip_pull', False)),
+            fetcher=fetcher,
+        )
+        sched = daily_loop.load_schedule(loop_dir)
+        sched['last_run_at'] = _now_iso()
+        sched['last_run_status'] = 'needs_setup' if brief.get('sync', {}).get('needs_setup') else 'ready'
+        daily_loop.save_schedule(sched, loop_dir)
+        prompt_path = Path(brief['files']['agent_prompt'])
+        prompt_text = prompt_path.read_text(encoding='utf-8') if prompt_path.is_file() else ''
+        return {'brief': brief, 'prompt': prompt_text, 'state': _state()}
+
     if action == 'loop_schedule':
         time_hhmm = _clean_text(body.get('time', '08:00'), 5) or '08:00'
         if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', time_hhmm):
             raise ValueError('Use 24-hour HH:MM time (for example 08:00).')
         agent_cmd = _clean_text(body.get('agent_cmd', ''), 240)
-        return daily_loop.schedule_command(time_hhmm, agent_cmd, apply=bool(body.get('apply', False)))
+        info = daily_loop.schedule_command(
+            time_hhmm,
+            agent_cmd,
+            apply=bool(body.get('apply', False)),
+            disable=bool(body.get('disable', False)),
+            loop_dir=loop_dir,
+        )
+        return {'schedule': info, 'state': _state()}
 
     if action == 'radar_add_channel':
         plat = str(body.get('platform', 'youtube')).strip().lower()

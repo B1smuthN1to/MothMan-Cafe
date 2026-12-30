@@ -1,4 +1,16 @@
 /* Full-width Studio Hub and calm progressive-disclosure drawers. */
+.mode-switch{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:var(--bg);border:1px solid var(--line2);flex-shrink:0}
+.mode-btn{appearance:none;border:0;background:transparent;color:var(--muted);font-size:.8rem;font-weight:650;padding:5px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:background-color .14s ease,color .14s ease}
+.mode-btn:hover{color:var(--text)}
+.mode-btn.active{background:var(--accent);color:var(--accent-ink)}
+.auto-hero{background:linear-gradient(135deg,rgba(245,158,11,.08),rgba(17,17,20,.96) 55%);border:1px solid var(--accent-line);border-radius:var(--r-lg);padding:16px 18px;display:flex;flex-direction:column;gap:14px}
+.auto-hero-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.auto-hero h2{margin:0;font-size:1.1rem;letter-spacing:-.015em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pipeline-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.pf-step{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;font-size:.78rem;display:flex;flex-direction:column;gap:2px}
+.pf-step strong{color:var(--text);font-size:.8rem}
+.pf-step span{color:var(--muted);font-family:var(--mono);font-size:.72rem}
+.source-tag{font-family:var(--mono);font-size:.7rem;padding:2px 6px;border-radius:4px;background:var(--panel3);color:var(--muted);text-transform:uppercase}
 body[data-tab="studio"] .rail{display:none}
 body[data-tab="studio"] .shell{grid-template-columns:minmax(0,1fr)}
 body[data-tab="studio"] #queue-button{display:none!important}

@@ -44,57 +44,118 @@
   }
 
   function viewOverview(ctx) {
-    const { channels, metrics, brief, lastSync, sched } = ctx;
+    const { channels, radarChannels, radarIdeas, metrics, brief, lastSync, sched } = ctx;
     const plats = Object.entries(metrics.platforms || {});
     const streaks = plats.filter(([, info]) => info.streak_signal);
+    const schedOn = Boolean(sched.enabled);
     const kpis = plats.length
       ? plats.map(([p, info]) => `<div class="studio-card">
           <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())}</span>${info.streak_signal ? '<span class="st-pill st-done">Streak</span>' : '<span class="st-pill st-watch">Experiment</span>'}</div>
           <div class="studio-kpi">${esc(Math.round(info.median_views || 0).toLocaleString())}</div>
           <div class="studio-mono">median views · ${esc(info.total_posts)} posts · ${esc(info.hit_count_window || 0)} hits (3x+)</div>
         </div>`).join('')
-      : `<div class="studio-empty">No channel stats pulled yet. Add your private channel below and click <strong>Pull Stats</strong>.</div>`;
+      : `<div class="studio-empty">No channel stats pulled yet. Add your channel below and click <strong>Run Automation Now</strong>.</div>`;
+
+    const statusBadge = c => {
+      const st = c.last_status || 'pending';
+      const cls = st === 'ok' ? 'st-done' : (st === 'gated' || st === 'error' ? 'st-blocked' : 'st-watch');
+      const txt = st === 'ok' ? `pulled ${c.last_count || 0}` : st;
+      return `<span class="st-pill ${cls}" title="${esc(c.last_message || '')}">${esc(txt)}</span>`;
+    };
 
     return `
-      <div class="studio-grid">${kpis}</div>
-      ${streaks.map(([p, info]) => `<div class="studio-item"><span><strong>${esc(p.toUpperCase())} HIT STREAK:</strong> ${esc(info.streak_signal)}</span></div>`).join('')}
-      ${brief ? `<div class="studio-section">
-        <h3><span>Daily Brief · ${esc(brief.date)}</span><span class="st-pill st-running">${esc(brief.directive?.mode || '')}</span></h3>
-        <div class="muted" style="font-size:.9rem">${esc(brief.directive?.summary || '')}</div>
-        <div class="studio-mono">Last sync: ${esc(fmtStamp(lastSync?.timestamp))} · Stop boundary: review/&lt;slug&gt;/ · Max auto-retakes: ${esc(brief.max_auto_retakes || 2)}</div>
-      </div>` : ''}
-      <div class="studio-section">
-        <h3><span>Your Channels</span><span class="studio-mono">${esc(channels.length)} tracked · private in work/channels.json</span></h3>
-        <div class="studio-list">
-          ${channels.map(c => `<div class="studio-item">
-            <div class="studio-item-meta">
-              <strong>[${esc(c.platform)}] ${esc(c.handle)}</strong>
-              <span class="studio-mono">${esc(c.niche || 'horror')} · ${esc(c.series_format || 'default')}</span>
+      <section class="auto-hero" aria-label="Automated daily pipeline">
+        <div class="auto-hero-top">
+          <div>
+            <h2>
+              <span>Automated Pipeline</span>
+              <span class="st-pill ${schedOn ? 'st-done' : ''}">${schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Daily OFF'}</span>
+            </h2>
+            <div class="studio-mono" style="margin-top:4px">
+              Last sync: ${esc(fmtStamp(lastSync?.timestamp))} · Last run: ${esc(fmtStamp(sched.last_run_at))} · Stops strictly at review/&lt;slug&gt;/
             </div>
-            <button class="btn ghost-bad" data-rm-ch="${esc(c.platform)}" data-rm-url="${esc(c.url)}">Remove</button>
-          </div>`).join('') || '<div class="studio-empty">No channels added for this niche yet.</div>'}
+          </div>
+          <div class="studio-bar-group">
+            <button class="btn primary" id="st-run-now" type="button">Run Automation Now</button>
+            <button class="btn ${schedOn ? 'ghost-bad' : 'ok'}" id="st-sched-toggle" type="button">${schedOn ? 'Pause Daily Loop' : 'Activate Daily Loop'}</button>
+            <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
+          </div>
+        </div>
+        <div class="pipeline-flow" aria-label="Automated flow">
+          <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
+          <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
+          <div class="pf-step"><strong>3. 3x Scripts &amp; Boards</strong><span>Variants A / B / C</span></div>
+          <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score 0-100 (&gt;=75)</span></div>
+          <div class="pf-step"><strong>5. Model &amp; Motion QA</strong><span>Max 2 retakes</span></div>
+          <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>Human publish gate</span></div>
+        </div>
+      </section>
+
+      <div class="studio-section">
+        <h3><span>Where It Pulls From</span><span class="studio-mono">Private sources stored in work/ (git-ignored)</span></h3>
+        <div class="studio-grid-2">
+          <div class="studio-card" style="gap:10px">
+            <div class="studio-card-head"><strong>Your Channels (work/channels.json)</strong><span class="studio-mono">${esc(channels.length)} active</span></div>
+            <div class="studio-list">
+              ${channels.map(c => `<div class="studio-item">
+                <div class="studio-item-meta">
+                  <strong><span class="source-tag">${esc(c.platform)}</span> ${esc(c.handle)}</strong>
+                  <span class="studio-mono">${esc(c.niche || 'horror')} · ${esc(c.series_format || 'default')}</span>
+                </div>
+                <div class="studio-bar-group">
+                  ${statusBadge(c)}
+                  <button class="btn ghost-bad" data-rm-ch="${esc(c.platform)}" data-rm-url="${esc(c.url)}">Remove</button>
+                </div>
+              </div>`).join('') || '<div class="studio-empty">No channels configured yet. Add YouTube, TikTok, or Instagram below.</div>'}
+            </div>
+            <details class="st-drawer" ${channels.length ? '' : 'open'}>
+              <summary>Add a private channel</summary>
+              <form class="studio-form" id="st-ch-form">
+                <label>Platform<select name="platform"><option value="youtube">YouTube</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option></select></label>
+                <label>Handle or URL<input name="url" placeholder="@yourchannel or https://..." required></label>
+                <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
+                <label>Format lane<input name="series_format" value="analog-kaiju" placeholder="analog-kaiju, town-rule"></label>
+                <button class="btn primary" type="submit">Save Channel</button>
+              </form>
+            </details>
+          </div>
+
+          <div class="studio-card" style="gap:10px">
+            <div class="studio-card-head"><strong>Viral Inspiration Sources (work/viral-radar.json)</strong><button class="btn ghost" type="button" data-st-tab="radar">Open Radar</button></div>
+            <div class="studio-list">
+              ${radarChannels.slice(0, 4).map(rc => `<div class="studio-item">
+                <div class="studio-item-meta">
+                  <strong><span class="source-tag">${esc(rc.platform)}</span> ${esc(rc.handle)}</strong>
+                  <span class="studio-mono">${esc(rc.niche)}${rc.why_viral ? ' · ' + esc(rc.why_viral) : ''}</span>
+                </div>
+              </div>`).join('') || '<div class="studio-empty">No viral competitor channels tracked yet. Click <strong>Open Radar</strong> to add sources to pull ideas from.</div>'}
+              ${radarIdeas.slice(0, 3).map(idea => `<div class="studio-item">
+                <div class="studio-item-meta">
+                  <strong>${esc(idea.title)}</strong>
+                  <span class="studio-mono">idea · ${esc(idea.platform)} · ${esc(idea.views_note || idea.status)}</span>
+                </div>
+              </div>`).join('')}
+            </div>
+          </div>
         </div>
         <details class="st-drawer">
-          <summary>Add a private channel</summary>
-          <form class="studio-form" id="st-ch-form">
-            <label>Platform<select name="platform"><option value="youtube">YouTube</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option></select></label>
-            <label>Handle or URL<input name="url" placeholder="@yourchannel or https://..." required></label>
-            <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
-            <label>Format lane<input name="series_format" value="analog-kaiju" placeholder="analog-kaiju, town-rule"></label>
-            <button class="btn primary" type="submit">Save Channel</button>
-          </form>
-        </details>
-        <details class="st-drawer">
-          <summary>Daily schedule (${esc(sched.time || '08:00')})</summary>
+          <summary>Schedule settings (${esc(sched.time || '08:00')})</summary>
           <div class="studio-form">
             <label>Daily time (24h HH:MM)<input id="st-sched-time" value="${esc(sched.time || '08:00')}"></label>
-            <label>Optional headless agent CLI<input id="st-sched-cmd" placeholder="optional command"></label>
+            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="optional command"></label>
             <button class="btn ghost" id="st-sched-preview" type="button">Preview</button>
-            <button class="btn ok" id="st-sched-apply" type="button">Register Windows Task</button>
+            <button class="btn ok" id="st-sched-apply" type="button">Save &amp; Register Task</button>
           </div>
           ${sched.slash_schedule_prompt ? `<div class="studio-mono" style="margin-top:8px"><strong>/schedule:</strong> ${esc(sched.slash_schedule_prompt)}</div>` : ''}
         </details>
-      </div>`;
+      </div>
+
+      ${streaks.map(([p, info]) => `<div class="studio-item"><span><strong>${esc(p.toUpperCase())} HIT STREAK:</strong> ${esc(info.streak_signal)}</span></div>`).join('')}
+      <div class="studio-grid">${kpis}</div>
+      ${brief ? `<div class="studio-section">
+        <h3><span>Latest Brief · ${esc(brief.date)}</span><span class="st-pill st-running">${esc(brief.directive?.mode || '')}</span></h3>
+        <div class="muted" style="font-size:.9rem">${esc(brief.directive?.summary || '')}</div>
+      </div>` : ''}`;
   }
 
   function viewTestLab(ctx) {
@@ -302,7 +363,7 @@
     };
     const runningCount = ctx.harnesses.filter(h => h.status === 'running').length;
     const tabs = [
-      ['overview', 'Overview', ctx.channels.length],
+      ['overview', 'Sources & Loop', ctx.channels.length],
       ['testlab', 'Test Lab', ctx.pipelineRuns.length],
       ['radar', 'Viral Radar', ctx.radarChannels.length + ctx.radarIdeas.length],
       ['agents', 'Agents', runningCount],
@@ -340,6 +401,29 @@
     const on = (sel, evt, fn) => { const n = q(sel); if (n) n[evt] = fn; };
 
     on('#st-niche', 'onchange', e => { nicheFilter = e.target.value; paint(container); });
+    on('#st-run-now', 'onclick', async () => {
+      try {
+        const res = await call('loop_run_now', { skip_pull: false });
+        state = res.state;
+        promptOut = res.prompt || '';
+        promptMeta = `Autonomous run ready (${res.brief?.date || 'today'})`;
+        if (promptOut) await copy(promptOut, 'Automation brief ready & prompt copied');
+        else toast(`Prepared brief for ${res.brief?.date || 'today'}`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-sched-toggle', 'onclick', async () => {
+      const currentlyOn = Boolean((scheduleInfo || state?.schedule || {}).enabled);
+      const time = q('#st-sched-time')?.value.trim() || (scheduleInfo || state?.schedule || {}).time || '08:00';
+      const agent_cmd = q('#st-sched-cmd')?.value.trim() || (scheduleInfo || state?.schedule || {}).agent_cmd || '';
+      try {
+        const res = await call('loop_schedule', { time, agent_cmd, apply: !currentlyOn, disable: currentlyOn });
+        state = res.state;
+        scheduleInfo = res.schedule;
+        toast(currentlyOn ? 'Daily automation paused' : `Daily automation ON at ${res.schedule.time}`);
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
     on('#st-pull', 'onclick', async () => {
       try {
         const res = await call('channel_pull', {});
@@ -369,8 +453,13 @@
     const runSched = async apply => {
       const time = q('#st-sched-time')?.value.trim() || '08:00';
       const agent_cmd = q('#st-sched-cmd')?.value.trim() || '';
-      try { scheduleInfo = await call('loop_schedule', { time, agent_cmd, apply }); toast(apply ? 'Windows daily task registered' : 'Schedule preview updated'); paint(container); }
-      catch (ex) { err(ex); }
+      try {
+        const res = await call('loop_schedule', { time, agent_cmd, apply, disable: false });
+        scheduleInfo = res.schedule;
+        if (res.state) state = res.state;
+        toast(apply ? 'Windows daily task registered' : 'Schedule preview updated');
+        paint(container);
+      } catch (ex) { err(ex); }
     };
     on('#st-sched-preview', 'onclick', () => runSched(false));
     on('#st-sched-apply', 'onclick', () => runSched(true));

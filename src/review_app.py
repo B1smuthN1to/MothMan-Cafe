@@ -1255,6 +1255,10 @@ pre.upload-pre{
     </span>
     <span>Studio Review Gate</span>
     </div>
+    <div class="mode-switch" role="group" aria-label="Workspace mode">
+      <button type="button" class="mode-btn" id="mode-automated" onclick="Studio.go('studio')" aria-pressed="false">Automated</button>
+      <button type="button" class="mode-btn" id="mode-manual" onclick="Studio.go('creator')" aria-pressed="false">Manual</button>
+    </div>
     <span id="stage-title"></span>
   </div>
   <div class="actions app-actions">

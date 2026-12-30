@@ -249,6 +249,47 @@ class ReviewStudioTests(unittest.TestCase):
                 self.assertTrue(restored['enabled'])
                 self.assertTrue(review_skills.get('roblox-studio-engine')['enabled'])
 
+    def test_loop_run_now_and_schedule_state(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            review_studio.dispatch('channel_add', {
+                'platform': 'youtube',
+                'url': 'https://www.youtube.com/channel/UC1234567890123456789012',
+                'niche': 'horror',
+                'series_format': 'analog-kaiju',
+            }, **kw)
+            rss = '''<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <entry><yt:videoId>v1</yt:videoId><title>Pier Signal</title><link rel="alternate" href="https://www.youtube.com/shorts/v1"/><published>2026-12-29T08:00:00+00:00</published><media:group><media:community><media:statistics views="9900"/></media:community></media:group></entry>
+</feed>'''
+            res = review_studio.dispatch('loop_run_now', {'skip_pull': False}, fetcher=lambda _u: rss, **kw)
+            self.assertIn('Daily Autonomous Production Prompt', res['prompt'])
+            ch = res['state']['channels'][0]
+            self.assertEqual(ch['last_status'], 'ok')
+            self.assertEqual(ch['last_count'], 1)
+            self.assertTrue(res['state']['schedule']['last_run_at'])
+            self.assertEqual(res['state']['schedule']['last_run_status'], 'ready')
+
+            sched = review_studio.dispatch('loop_schedule', {'time': '09:30', 'apply': False, 'disable': False}, **kw)
+            self.assertEqual(sched['schedule']['time'], '09:30')
+            self.assertFalse(sched['schedule']['enabled'])
+
+            with mock.patch('daily_loop.subprocess.run') as mock_run:
+                paused = review_studio.dispatch('loop_schedule', {'time': '09:30', 'disable': True}, **kw)
+                self.assertFalse(paused['schedule']['enabled'])
+                self.assertTrue(mock_run.called)
+
 
 if __name__ == '__main__':
     unittest.main()

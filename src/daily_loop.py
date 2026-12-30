@@ -18,7 +18,29 @@ import video_review
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOOP_DIR = ROOT / 'work' / 'daily-loop'
+SCHEDULE_FILE = DEFAULT_LOOP_DIR / 'schedule.json'
 MAX_AUTO_RETAKES = 2
+
+
+def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
+    path = loop_dir / 'schedule.json'
+    defaults = {'enabled': False, 'time': '08:00', 'agent_cmd': '', 'last_run_at': '', 'last_run_status': ''}
+    if not path.is_file():
+        return defaults
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(raw, dict):
+            return defaults
+        return {**defaults, **raw}
+    except (OSError, json.JSONDecodeError):
+        return defaults
+
+
+def save_schedule(data: dict, loop_dir: Path = DEFAULT_LOOP_DIR) -> Path:
+    path = loop_dir / 'schedule.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+    return path
 
 
 def _now_iso() -> str:
@@ -358,25 +380,45 @@ def run_quality_gate(
     return result
 
 
-def schedule_command(time_hhmm: str = '08:00', agent_cmd: str = '', *, apply: bool = False) -> dict:
-    """Build (and optionally register) a daily Windows Task Scheduler job."""
+def schedule_command(
+    time_hhmm: str = '08:00',
+    agent_cmd: str = '',
+    *,
+    apply: bool = False,
+    disable: bool = False,
+    loop_dir: Path = DEFAULT_LOOP_DIR,
+) -> dict:
+    """Build, register, or pause a daily Windows Task Scheduler job and persist state locally."""
     task_name = 'MothManCafe-DailyLoop'
+    saved = load_schedule(loop_dir)
+    time_val = (time_hhmm or saved.get('time') or '08:00').strip()
+    cmd_val = agent_cmd if agent_cmd is not None else saved.get('agent_cmd', '')
     studio_cmd = str((ROOT / 'studio.cmd').resolve())
     action = f'cmd /c ""{studio_cmd}" src/daily_loop.py prepare"'
-    if agent_cmd.strip():
-        action = f'cmd /c ""{studio_cmd}" src/daily_loop.py prepare && {agent_cmd.strip()}"'
-    cmd = ['schtasks', '/Create', '/F', '/SC', 'DAILY', '/TN', task_name, '/TR', action, '/ST', time_hhmm]
+    if cmd_val.strip():
+        action = f'cmd /c ""{studio_cmd}" src/daily_loop.py prepare && {cmd_val.strip()}"'
+    cmd = ['schtasks', '/Create', '/F', '/SC', 'DAILY', '/TN', task_name, '/TR', action, '/ST', time_val]
     applied = False
-    if apply:
+    if disable:
+        subprocess.run(['schtasks', '/Delete', '/TN', task_name, '/F'], check=False, capture_output=True)
+        saved.update({'enabled': False, 'time': time_val, 'agent_cmd': cmd_val.strip()})
+        save_schedule(saved, loop_dir)
+    elif apply:
         subprocess.run(cmd, check=True)
         applied = True
+        saved.update({'enabled': True, 'time': time_val, 'agent_cmd': cmd_val.strip()})
+        save_schedule(saved, loop_dir)
     return {
         'task_name': task_name,
-        'time': time_hhmm,
+        'enabled': bool(saved.get('enabled', False)),
+        'time': time_val,
+        'agent_cmd': cmd_val.strip(),
+        'last_run_at': saved.get('last_run_at', ''),
+        'last_run_status': saved.get('last_run_status', ''),
         'schtasks_command': subprocess.list2cmdline(cmd),
         'applied': applied,
         'slash_schedule_prompt': (
-            f'Every day at {time_hhmm}, run `studio.cmd src/daily_loop.py prepare`, read '
+            f'Every day at {time_val}, run `studio.cmd src/daily_loop.py prepare`, read '
             '`work/daily-loop/agent-prompt.md`, and execute `.agents/skills/daily-autonomous-loop/SKILL.md` '
             'stopping at `review/<slug>/`.'
         ),
