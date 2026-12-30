@@ -171,6 +171,8 @@ class ReviewStudioTests(unittest.TestCase):
             js = resp.read().decode('utf-8')
             self.assertEqual(resp.status, 200)
             self.assertIn('StudioHub', js)
+            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom'):
+                self.assertIn(marker, js)
             conn.close()
 
             conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
@@ -423,10 +425,20 @@ class ReviewStudioTests(unittest.TestCase):
                     omp_h2 = next(h for h in stopped['state']['harnesses'] if h['harness'] == 'OMP')
                     self.assertEqual(omp_h2['status'], 'idle')
 
-                # Headless log-capture fallback when new_console=False
-                res_log = review_studio.dispatch('omp_start', {'skip_pull': True, 'new_console': False, '_popen': fake_popen}, **kw)
+                # Headless log-capture fallback when new_console=False (also verify alternate model + xhigh)
+                res_log = review_studio.dispatch('omp_start', {
+                    'skip_pull': True,
+                    'model': 'gpt-6.3-astra',
+                    'thinking': 'xhigh',
+                    'new_console': False,
+                    '_popen': fake_popen,
+                }, **kw)
                 self.assertTrue(res_log['omp']['running'])
                 self.assertEqual(res_log['omp']['mode'], 'log')
+                self.assertEqual(res_log['omp']['model'], 'gpt-6.3-astra')
+                self.assertEqual(res_log['omp']['thinking'], 'xhigh')
+                self.assertIn('gpt-6.3-astra', captured[-1].cmd)
+                self.assertIn('xhigh', captured[-1].cmd)
                 self.assertIn('OMP fake started', res_log['omp']['log_tail'])
                 with mock.patch('review_studio.subprocess.run'):
                     review_studio.dispatch('omp_stop', {}, **kw)

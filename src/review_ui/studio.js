@@ -7,10 +7,38 @@
   let promptOut = '';
   let promptMeta = '';
   let scheduleInfo = null;
+  const OMP_MODEL_GROUPS = [
+    ['Claude (Anthropic)', [
+      ['claude-opus-5-6', 'Claude Opus 5.6'],
+      ['claude-opus-5-5', 'Claude Opus 5.5'],
+      ['claude-sonnet-5-6', 'Claude Sonnet 5.6'],
+      ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
+      ['claude-sonnet-4-6', 'Claude Sonnet 4.6'],
+      ['opus', 'Latest Opus'],
+      ['sonnet', 'Latest Sonnet'],
+    ]],
+    ['OpenAI / Codex (Astra & Sol)', [
+      ['gpt-6.3-astra', 'GPT 6.3 Astra'],
+      ['gpt-6.2-astra', 'GPT 6.2 Astra'],
+      ['gpt-6-astra', 'GPT 6 Astra'],
+      ['gpt-6.2-sol', 'GPT 6.2 Sol'],
+      ['gpt-6.1-sol', 'GPT 6.1 Sol'],
+      ['gpt-6-sol', 'GPT 6 Sol'],
+    ]],
+    ['Gemini (Google)', [
+      ['gemini-4-neon', 'Gemini Neon'],
+      ['gemini-helium-high', 'Gemini Helium'],
+      ['gemini-2.5-pro', 'Gemini 2.5 Pro'],
+      ['gemini-2.5-flash', 'Gemini 2.5 Flash'],
+    ]],
+  ];
+  const KNOWN_OMP_MODELS = new Set(OMP_MODEL_GROUPS.flatMap(([, items]) => items.map(([id]) => id)));
+
   let loading = false;
   let pollTimer = null;
   let ompModel = 'claude-opus-5-6';
   let ompThinking = 'medium';
+  let ompCustomMode = false;
 
   const call = (action, body = {}) => api('/api/studio/' + action, body);
   const activeNiche = () => (nicheFilter === 'all' ? 'horror' : nicheFilter);
@@ -77,12 +105,19 @@
       return `<span class="st-pill ${cls}" title="${esc(c.last_message || '')}">${esc(txt)}</span>`;
     };
 
+    const isCustomModel = ompCustomMode || !KNOWN_OMP_MODELS.has(ompModel);
+    const modelOptionsHtml = OMP_MODEL_GROUPS.map(([group, items]) =>
+      `<optgroup label="${esc(group)}">${items.map(([id, label]) =>
+        `<option value="${esc(id)}"${!isCustomModel && ompModel === id ? ' selected' : ''}>${esc(label)}</option>`
+      ).join('')}</optgroup>`
+    ).join('') + `<option value="__custom__"${isCustomModel ? ' selected' : ''}>Custom model ID...</option>`;
+
     return `
       <section class="auto-hero" aria-label="Automated daily pipeline">
         <div class="auto-hero-top">
           <div>
             <h2>
-              <span>Automated Pipeline (Claude in OMP)</span>
+              <span>Automated Pipeline (OMP)</span>
               <span class="st-pill ${ompRunning ? 'st-running' : (schedOn ? 'st-done' : '')}">${ompRunning ? `Running · PID ${esc(omp.pid || '?')}` : (schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Idle (manual start)')}</span>
             </h2>
             <div class="studio-mono" style="margin-top:4px">
@@ -91,34 +126,33 @@
           </div>
           <div class="studio-bar-group">
             ${ompRunning
-              ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop Claude (OMP)</button>`
+              ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop OMP</button>`
               : `<select id="st-omp-model" aria-label="OMP model" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
-                  <option value="claude-opus-5-6"${ompModel === 'claude-opus-5-6' ? ' selected' : ''}>Opus 5.6</option>
-                  <option value="claude-opus-5-5"${ompModel === 'claude-opus-5-5' ? ' selected' : ''}>Opus 5.5</option>
-                  <option value="claude-opus-4-7"${ompModel === 'claude-opus-4-7' ? ' selected' : ''}>Opus 4.7</option>
-                  <option value="opus"${ompModel === 'opus' ? ' selected' : ''}>Latest Opus</option>
+                  ${modelOptionsHtml}
                 </select>
+                ${isCustomModel ? `<input id="st-omp-model-custom" type="text" aria-label="Custom OMP model ID" value="${esc(ompModel)}" placeholder="e.g. openai/gpt-6.3-astra" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem;width:168px;font-family:var(--mono)">` : ''}
                 <select id="st-omp-thinking" aria-label="OMP thinking effort" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
                   <option value="low"${ompThinking === 'low' ? ' selected' : ''}>Low</option>
                   <option value="medium"${ompThinking === 'medium' ? ' selected' : ''}>Medium</option>
                   <option value="high"${ompThinking === 'high' ? ' selected' : ''}>High</option>
+                  <option value="xhigh"${ompThinking === 'xhigh' ? ' selected' : ''}>XHigh</option>
                   <option value="max"${ompThinking === 'max' ? ' selected' : ''}>Max</option>
                 </select>
-                <button class="btn primary" id="st-omp-start" type="button">Start Claude (OMP)</button>`}
-            <button class="btn ${autoChainOn ? 'ok' : 'ghost'}" id="st-auto-chain" type="button" title="When ON, approving a video automatically launches the next run in Claude (OMP)">Auto-next on approve: ${autoChainOn ? 'ON' : 'OFF'}</button>
+                <button class="btn primary" id="st-omp-start" type="button">Start OMP</button>`}
+            <button class="btn ${autoChainOn ? 'ok' : 'ghost'}" id="st-auto-chain" type="button" title="When ON, approving a video automatically launches the next run in OMP">Auto-next on approve: ${autoChainOn ? 'ON' : 'OFF'}</button>
             <button class="btn ghost" id="st-run-now" type="button">Prepare Brief Only</button>
             <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
           </div>
         </div>
         ${ompRunning && omp.mode === 'console' ? `<div class="studio-card" style="gap:4px">
           <div class="studio-card-head">
-            <span class="studio-mono"><strong>Claude (OMP) Terminal Active</strong> · ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)} · PID ${esc(omp.pid || '?')}</span>
+            <span class="studio-mono"><strong>OMP Terminal Active</strong> · ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)} · PID ${esc(omp.pid || '?')}</span>
           </div>
-          <div class="studio-mono">Claude (OMP) is open in a separate terminal window (PID ${esc(omp.pid || '?')}, ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)}). Watch or interact in that window, or click Stop Claude (OMP) to close it.</div>
+          <div class="studio-mono">OMP is open in a separate terminal window (PID ${esc(omp.pid || '?')}, ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)}). Watch or interact in that window, or click Stop OMP to close it.</div>
         </div>` : ''}
         ${((ompRunning && omp.mode !== 'console') || (omp && omp.log_tail)) ? `<div class="studio-card" style="gap:6px">
           <div class="studio-card-head">
-            <span class="studio-mono"><strong>Live Claude (OMP) Log</strong>${omp.exit_code != null && !ompRunning ? ` · exited (${esc(omp.exit_code)})` : ''}</span>
+            <span class="studio-mono"><strong>Live OMP Log</strong>${omp.exit_code != null && !ompRunning ? ` · exited (${esc(omp.exit_code)})` : ''}</span>
             <button class="btn ghost" id="st-omp-refresh" type="button" style="padding:2px 8px;font-size:.74rem">Refresh Log</button>
           </div>
           <textarea class="studio-prompt" id="st-omp-log" readonly style="min-height:130px">${esc(omp.log_tail || 'Starting OMP...')}</textarea>
@@ -473,20 +507,35 @@
         } catch {}
       }, 3000);
     }
-    on('#st-omp-model', 'onchange', e => { ompModel = e.target.value; });
+    on('#st-omp-model', 'onchange', e => {
+      if (e.target.value === '__custom__') {
+        ompCustomMode = true;
+        paint(container);
+        q('#st-omp-model-custom')?.focus();
+      } else {
+        ompCustomMode = false;
+        ompModel = e.target.value;
+        paint(container);
+      }
+    });
+    on('#st-omp-model-custom', 'oninput', e => { ompModel = e.target.value.trim(); });
     on('#st-omp-thinking', 'onchange', e => { ompThinking = e.target.value; });
     on('#st-omp-start', 'onclick', async () => {
+      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
+      ompModel = selectedModel;
       try {
-        const res = await call('omp_start', { model: ompModel, thinking: ompThinking, prewalk: true, new_console: true, auto_next_on_approve: true });
+        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, prewalk: true, new_console: true, auto_next_on_approve: true });
         state = res.state;
-        toast(`Opened Claude (OMP) terminal (${ompModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
+        toast(`Opened OMP terminal (${selectedModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
         paint(container);
       } catch (e) { err(e); }
     });
     on('#st-auto-chain', 'onclick', async () => {
       const nextVal = !Boolean(state?.schedule?.auto_next_on_approve);
+      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
+      ompModel = selectedModel;
       try {
-        const res = await call('auto_chain', { enabled: nextVal, model: ompModel, thinking: ompThinking });
+        const res = await call('auto_chain', { enabled: nextVal, model: selectedModel, thinking: ompThinking });
         state = res.state;
         scheduleInfo = state.schedule;
         toast(`Auto-next on approve: ${nextVal ? 'ON' : 'OFF'}`);
@@ -497,7 +546,7 @@
       try {
         const res = await call('omp_stop', {});
         state = res.state;
-        toast('Stopped Claude (OMP)');
+        toast('Stopped OMP');
         paint(container);
       } catch (e) { err(e); }
     });
