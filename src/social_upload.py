@@ -708,6 +708,27 @@ def _upload_instagram(
     }
 
 
+def _tiktok_chunk_plan(file_size: int) -> tuple[int, int]:
+    """Return TikTok-compliant (chunk_size, total_chunk_count) using floor division."""
+    if file_size <= 64 * 1024 * 1024:
+        return file_size, 1
+    chunk_size = UPLOAD_CHUNK_SIZE
+    total_chunks = max(1, file_size // chunk_size)
+    return chunk_size, total_chunks
+
+
+def _tiktok_error_detail(raw: bytes) -> str:
+    try:
+        err = (json.loads(raw.decode('utf-8')) or {}).get('error') or {}
+        code = str(err.get('code') or '').strip()
+        msg = str(err.get('message') or '').strip()
+        if code or msg:
+            return f' ({code}: {msg})' if (code and msg) else f' ({msg or code})'
+    except Exception:
+        pass
+    return ''
+
+
 def _upload_tiktok(
     account: dict,
     secrets_map: dict,
@@ -726,8 +747,7 @@ def _upload_tiktok(
     api_base = ((endpoints or {}).get('api') or social_accounts.PLATFORM_HOSTS['tiktok']['api']).rstrip('/')
 
     file_size = cut_path.stat().st_size
-    chunk_size = min(file_size, UPLOAD_CHUNK_SIZE)
-    total_chunks = max(1, math.ceil(file_size / chunk_size))
+    chunk_size, total_chunks = _tiktok_chunk_plan(file_size)
     mode = meta['mode']
 
     _report_progress(progress_cb, 'init', 0, file_size)
@@ -744,7 +764,7 @@ def _upload_tiktok(
             cancel=cancel,
         )
         if not 200 <= c_st < 300:
-            raise ValueError(f'TikTok creator_info query failed (HTTP {c_st}).')
+            raise ValueError(f'TikTok creator_info query failed (HTTP {c_st}){_tiktok_error_detail(c_raw)}.')
         c_data = social_accounts._parse_json_body(c_raw, 'TikTok creator_info').get('data') or {}
         allowed_priv = c_data.get('privacy_level_options')
         if isinstance(allowed_priv, list) and allowed_priv and meta['privacy_level'] not in allowed_priv:
@@ -790,7 +810,7 @@ def _upload_tiktok(
         cancel=cancel,
     )
     if not 200 <= st < 300:
-        raise ValueError(f'TikTok upload init failed (HTTP {st}).')
+        raise ValueError(f'TikTok upload init failed (HTTP {st}){_tiktok_error_detail(raw)}.')
     init_resp = social_accounts._parse_json_body(raw, 'TikTok upload init')
     init_data = init_resp.get('data') or {}
     publish_id = str(init_data.get('publish_id') or '').strip()
@@ -800,13 +820,14 @@ def _upload_tiktok(
 
     sent = 0
     with cut_path.open('rb') as f:
-        while sent < file_size:
-            chunk = f.read(chunk_size)
+        for idx in range(total_chunks):
+            read_len = (file_size - sent) if idx == total_chunks - 1 else chunk_size
+            chunk = f.read(read_len)
             if not chunk:
                 break
             end = sent + len(chunk) - 1
             _report_progress(progress_cb, 'uploading', sent, file_size)
-            u_st, _, _ = social_accounts.api_request(
+            u_st, _, u_raw = social_accounts.api_request(
                 'PUT',
                 upload_url,
                 'tiktok',
@@ -820,7 +841,7 @@ def _upload_tiktok(
                 cancel=cancel,
             )
             if u_st not in (200, 201, 206):
-                raise ValueError(f'TikTok chunk upload failed (HTTP {u_st}).')
+                raise ValueError(f'TikTok chunk upload failed (HTTP {u_st}){_tiktok_error_detail(u_raw)}.')
             sent = end + 1
             _report_progress(progress_cb, 'uploading', sent, file_size)
 

@@ -159,6 +159,10 @@ class SocialUploadTests(unittest.TestCase):
             self.assertFalse(tt_res2['ok'])
             self.assertTrue(any('max 2200' in e for e in tt_res2['errors']))
 
+            # TikTok chunk planning: single chunk <= 64 MiB, floor division above 64 MiB
+            self.assertEqual(social_upload._tiktok_chunk_plan(30 * 1024 * 1024), (30 * 1024 * 1024, 1))
+            self.assertEqual(social_upload._tiktok_chunk_plan(90 * 1024 * 1024), (8 * 1024 * 1024, 11))
+
     def test_account_storage_secrets_oauth_pkce_refresh_and_probes(self):
         captured = {'token_forms': [], 'probes': []}
 
