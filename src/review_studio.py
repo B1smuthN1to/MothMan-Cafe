@@ -282,6 +282,19 @@ def set_experiment_level(
     return {'schedule': sched, 'experiment': profile}
 
 
+def set_auto_presets(
+    presets: dict | None,
+    *,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+) -> dict:
+    """Persist normalized Automation Presets (voice, style, audio mix, format, etc.)."""
+    sched = daily_loop.load_schedule(loop_dir)
+    normalized = daily_loop.normalize_presets(presets)
+    sched['presets'] = normalized
+    daily_loop.save_schedule(sched, loop_dir)
+    return normalized
+
+
 def maybe_auto_start_next(
     approved_slug: str = '',
     *,
@@ -754,6 +767,8 @@ def dispatch(
     if action == 'omp_start':
         if body.get('experiment_level') is not None:
             set_experiment_level(body.get('experiment_level'), niche=str(body.get('niche') or ''), loop_dir=loop_dir)
+        if isinstance(body.get('presets'), dict):
+            set_auto_presets(body.get('presets'), loop_dir=loop_dir)
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
             profile_path=profile_path,
@@ -803,6 +818,11 @@ def dispatch(
             raw_niche = ', '.join(sorted({str(c.get('niche') or '').strip().lower() for c in configured if str(c.get('niche') or '').strip()}))
         res = set_experiment_level(body.get('level', 50), niche=raw_niche, loop_dir=loop_dir)
         return {**res, 'state': _state()}
+
+    if action == 'auto_presets':
+        raw_presets = body.get('presets') if isinstance(body.get('presets'), dict) else body
+        saved = set_auto_presets(raw_presets, loop_dir=loop_dir)
+        return {'presets': saved, 'state': _state()}
 
     if action == 'omp_log':
         return {'omp': _omp_status(loop_dir / 'omp-run.log')}

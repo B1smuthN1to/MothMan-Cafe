@@ -304,6 +304,30 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('for `sci-fi`', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
             self.assertIn('95% (Wild Lab)', Path(b_wild['files']['markdown']).read_text(encoding='utf-8'))
 
+            norm = daily_loop.normalize_presets({'style': 'analog', 'voice_source': 'elevenlabs', 'voice': 'invalid', 'direction_note': '  crisp   deadpan  '})
+            self.assertEqual(norm['style'], 'analog')
+            self.assertEqual(norm['voice_source'], 'elevenlabs')
+            self.assertEqual(norm['voice'], 'auto')
+            self.assertEqual(norm['direction_note'], 'crisp deadpan')
+
+            b_pre = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2027-01-01',
+                presets=norm,
+            )
+            self.assertEqual(b_pre['presets']['voice_source'], 'elevenlabs')
+            pre_prompt = Path(b_pre['files']['agent_prompt']).read_text(encoding='utf-8')
+            self.assertIn('voice_source=`elevenlabs`', pre_prompt)
+            self.assertIn('style=`analog`', pre_prompt)
+            self.assertIn('crisp deadpan', pre_prompt)
+            self.assertIn('## Automation Presets', Path(b_pre['files']['markdown']).read_text(encoding='utf-8'))
+
             for idx, v in enumerate((1000, 1100, 900, 6200)):
                 channel_metrics.log_post(
                     platform='youtube',

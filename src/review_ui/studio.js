@@ -40,6 +40,19 @@
   let ompThinking = 'medium';
   let ompCustomMode = false;
   let ompExperiment = 50;
+  let ompPresets = {
+    style: 'auto',
+    voice_source: 'auto',
+    voice: 'auto',
+    cast_mode: 'auto',
+    voice_fx: 'auto',
+    audio_mix: 'clean_tiktok',
+    format: 'standalone',
+    aspect: '9:16',
+    monster_mode: 'reuse_vault',
+    direction_note: '',
+  };
+  const presetSummary = p => `${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.audio_mix} · ${p.aspect}`;
 
   const activeSliderNiche = () => {
     if (nicheFilter && nicheFilter !== 'all') return nicheFilter;
@@ -80,6 +93,9 @@
         if (state.schedule.omp_model) ompModel = state.schedule.omp_model;
         if (state.schedule.omp_thinking) ompThinking = state.schedule.omp_thinking;
         if (state.schedule.experiment_level != null) ompExperiment = Number(state.schedule.experiment_level);
+        if (state.schedule.presets && typeof state.schedule.presets === 'object') {
+          ompPresets = { ...ompPresets, ...state.schedule.presets };
+        }
       }
       paint(container);
     } catch (e) { err(e); }
@@ -188,6 +204,69 @@
             </div>
           </div>`;
         })()}
+        <details class="st-drawer" id="st-presets-drawer">
+          <summary>Automation Presets <span class="studio-mono" id="st-presets-summary" style="margin-left:8px;opacity:.8">${esc(presetSummary(ompPresets))}</span></summary>
+          <form class="studio-form" id="st-presets-form" style="margin-top:8px">
+            <label>Visual Style<select name="style">
+              <option value="auto"${ompPresets.style === 'auto' ? ' selected' : ''}>Auto (pick best fit)</option>
+              <option value="roblox"${ompPresets.style === 'roblox' ? ' selected' : ''}>Roblox 3D (EEVEE)</option>
+              <option value="analog"${ompPresets.style === 'analog' ? ' selected' : ''}>Analog VHS / CRT</option>
+              <option value="lowpoly"${ompPresets.style === 'lowpoly' ? ' selected' : ''}>PS1 Low-Poly</option>
+            </select></label>
+            <label>Voice Engine<select name="voice_source">
+              <option value="auto"${ompPresets.voice_source === 'auto' ? ' selected' : ''}>Auto (best available)</option>
+              <option value="kokoro"${ompPresets.voice_source === 'kokoro' ? ' selected' : ''}>Kokoro offline</option>
+              <option value="elevenlabs"${ompPresets.voice_source === 'elevenlabs' ? ' selected' : ''}>ElevenLabs</option>
+              <option value="provider_speech"${ompPresets.voice_source === 'provider_speech' ? ' selected' : ''}>Speech provider</option>
+              <option value="none"${ompPresets.voice_source === 'none' ? ' selected' : ''}>None / Diegetic SFX</option>
+            </select></label>
+            <label>Voice Profile<select name="voice">
+              <option value="auto"${ompPresets.voice === 'auto' ? ' selected' : ''}>Auto (vary per variant)</option>
+              <option value="classic"${ompPresets.voice === 'classic' ? ' selected' : ''}>classic (1.3x)</option>
+              <option value="adam"${ompPresets.voice === 'adam' ? ' selected' : ''}>adam (1.0x)</option>
+              <option value="deep"${ompPresets.voice === 'deep' ? ' selected' : ''}>deep (0.84x)</option>
+              <option value="gruff"${ompPresets.voice === 'gruff' ? ' selected' : ''}>gruff (1.12x)</option>
+              <option value="soft"${ompPresets.voice === 'soft' ? ' selected' : ''}>soft (1.04x)</option>
+              <option value="mom"${ompPresets.voice === 'mom' ? ' selected' : ''}>mom (1.12x)</option>
+              <option value="girl"${ompPresets.voice === 'girl' ? ' selected' : ''}>girl (1.5x)</option>
+            </select></label>
+            <label>Cast Style<select name="cast_mode">
+              <option value="auto"${ompPresets.cast_mode === 'auto' ? ' selected' : ''}>Auto (match script)</option>
+              <option value="solo"${ompPresets.cast_mode === 'solo' ? ' selected' : ''}>Solo narrator</option>
+              <option value="dialogue"${ompPresets.cast_mode === 'dialogue' ? ' selected' : ''}>Multi-character cast</option>
+              <option value="diegetic_only"${ompPresets.cast_mode === 'diegetic_only' ? ' selected' : ''}>Sparse diegetic / radio</option>
+            </select></label>
+            <label>Acoustic / voice_fx<select name="voice_fx">
+              <option value="auto"${ompPresets.voice_fx === 'auto' ? ' selected' : ''}>Auto (match scene)</option>
+              <option value="clean"${ompPresets.voice_fx === 'clean' ? ' selected' : ''}>Clean / dry</option>
+              <option value="radio"${ompPresets.voice_fx === 'radio' ? ' selected' : ''}>Radio</option>
+              <option value="phone"${ompPresets.voice_fx === 'phone' ? ' selected' : ''}>Phone / voicemail</option>
+              <option value="vhs_mic"${ompPresets.voice_fx === 'vhs_mic' ? ' selected' : ''}>VHS camcorder mic</option>
+              <option value="room"${ompPresets.voice_fx === 'room' ? ' selected' : ''}>Echoey room</option>
+              <option value="intercom"${ompPresets.voice_fx === 'intercom' ? ' selected' : ''}>Intercom / PA</option>
+            </select></label>
+            <label>Audio Mix<select name="audio_mix">
+              <option value="clean_tiktok"${ompPresets.audio_mix === 'clean_tiktok' ? ' selected' : ''}>TikTok clean (for in-app sound)</option>
+              <option value="scored_tiktok"${ompPresets.audio_mix === 'scored_tiktok' ? ' selected' : ''}>Bake score in TikTok</option>
+              <option value="no_score"${ompPresets.audio_mix === 'no_score' ? ' selected' : ''}>No score (SFX only)</option>
+            </select></label>
+            <label>Format<select name="format">
+              <option value="standalone"${ompPresets.format === 'standalone' ? ' selected' : ''}>Standalone (61-85s)</option>
+              <option value="series"${ompPresets.format === 'series' ? ' selected' : ''}>Series (61-89s each)</option>
+            </select></label>
+            <label>Aspect<select name="aspect">
+              <option value="9:16"${ompPresets.aspect === '9:16' ? ' selected' : ''}>9:16 vertical</option>
+              <option value="both"${ompPresets.aspect === 'both' ? ' selected' : ''}>Both 9:16 + 16:9</option>
+            </select></label>
+            <label>Assets / Monsters<select name="monster_mode">
+              <option value="reuse_vault"${ompPresets.monster_mode === 'reuse_vault' ? ' selected' : ''}>Reuse Monster Vault</option>
+              <option value="new_rigged"${ompPresets.monster_mode === 'new_rigged' ? ' selected' : ''}>New rigged creature</option>
+              <option value="human_cast"${ompPresets.monster_mode === 'human_cast' ? ' selected' : ''}>Human cast</option>
+            </select></label>
+            <label style="grid-column:1/-1">Direction note (optional)<input name="direction_note" value="${esc(ompPresets.direction_note || '')}" maxlength="240" placeholder="e.g. crisp lighting, tight pacing, dry delivery..."></label>
+            <button class="btn ok" type="submit">Save Presets</button>
+          </form>
+        </details>
         <div class="pipeline-flow" aria-label="Automated flow">
           <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
           <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
@@ -572,11 +651,26 @@
         toast(`Experimentation set to ${info.level}% (${info.band}) for ${res.experiment?.niche || sNiche}`);
       } catch (ex) { err(ex); }
     });
+    on('#st-presets-form', 'onsubmit', async e => {
+      e.preventDefault();
+      const next = Object.fromEntries(new FormData(e.target));
+      try {
+        const res = await call('auto_presets', { presets: next });
+        state = res.state;
+        ompPresets = { ...ompPresets, ...(res.presets || next) };
+        scheduleInfo = state.schedule;
+        const sum = q('#st-presets-summary');
+        if (sum) sum.textContent = presetSummary(ompPresets);
+        toast('Automation presets saved');
+      } catch (ex) { err(ex); }
+    });
     on('#st-omp-start', 'onclick', async () => {
       const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
       ompModel = selectedModel;
+      const form = q('#st-presets-form');
+      if (form) ompPresets = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
       try {
-        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: true });
+        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: true });
         state = res.state;
         toast(`Opened OMP terminal (${selectedModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
         paint(container);
