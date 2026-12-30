@@ -398,6 +398,16 @@ def _clean_niche(raw: str | None) -> str:
     return val or 'horror'
 
 
+def _default_niche(channels_path: Path) -> str:
+    """Derive the default niche from configured private channels, falling back to 'horror'."""
+    channels = channel_sync.load_channels(channels_path).get('channels') or []
+    for ch in channels:
+        val = str(ch.get('niche') or '').strip()
+        if val:
+            return _clean_niche(val)
+    return 'horror'
+
+
 def _clean_text(raw: str | None, limit: int = 240) -> str:
     return ' '.join(str(raw or '').split())[:limit]
 
@@ -680,7 +690,7 @@ def dispatch(
             str(body.get('platform', '')),
             str(body.get('url', '')),
             str(body.get('series_format', 'default')),
-            niche=_clean_niche(body.get('niche', 'horror')),
+            niche=_clean_niche(body.get('niche') or _default_niche(channels_path)),
             channels_path=channels_path,
         )
         return _state()
@@ -876,7 +886,7 @@ def dispatch(
             'platform': plat,
             'handle': handle or url,
             'url': url,
-            'niche': _clean_niche(body.get('niche', 'horror')),
+            'niche': _clean_niche(body.get('niche') or _default_niche(channels_path)),
             'why_viral': _clean_text(body.get('why_viral', ''), 300),
             'added_at': _now_iso(),
         })
@@ -903,7 +913,7 @@ def dispatch(
         radar = _load_radar(radar_path)
         radar['ideas'].append({
             'id': uuid4().hex[:10],
-            'niche': _clean_niche(body.get('niche', 'horror')),
+            'niche': _clean_niche(body.get('niche') or _default_niche(channels_path)),
             'title': title,
             'platform': plat,
             'hook_pattern': _clean_text(body.get('hook_pattern', ''), 240),
@@ -987,7 +997,7 @@ def dispatch(
             idea = next((i for i in radar['ideas'] if i.get('id') == idea_id), None)
         return build_stage_prompt(
             stage,
-            niche=str(body.get('niche', 'horror')),
+            niche=str(body.get('niche') or _default_niche(channels_path)),
             episode_id=str(body.get('episode_id', '')),
             idea=idea,
             routing_path=routing_path,
@@ -997,7 +1007,7 @@ def dispatch(
     if action == 'pipeline_create':
         test_pipeline.create_run(
             str(body.get('slug', '')),
-            niche=_clean_niche(body.get('niche', 'horror')),
+            niche=_clean_niche(body.get('niche') or _default_niche(channels_path)),
             concept=str(body.get('concept', '')),
             count=int(body.get('count', test_pipeline.DEFAULT_VARIANT_COUNT) or test_pipeline.DEFAULT_VARIANT_COUNT),
             pipeline_dir=pipeline_dir,

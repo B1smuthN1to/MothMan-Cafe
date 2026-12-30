@@ -214,7 +214,7 @@ def setup_channels_interactive(
     print_fn('Private channel setup (saved locally to work/channels.json, never committed to Git).')
     print_fn('Enter a handle (e.g. @yourchannel) or https:// URL. Press Enter to skip a platform.')
     default_niche = (input_fn('Default content niche [horror]: ') or '').strip().lower() or 'horror'
-    default_fmt = (input_fn('Default series format lane [analog-kaiju]: ') or '').strip() or 'analog-kaiju'
+    default_fmt = (input_fn('Default series format lane [default]: ') or '').strip() or 'default'
     added = []
     for plat, prompt in (
         ('youtube', 'YouTube channel URL or @handle (optional): '),

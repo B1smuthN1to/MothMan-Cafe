@@ -23,7 +23,7 @@ DEFAULT_LENSES = {
     'E': 'Audio-First Cold Open',
     'F': 'Ticking-Clock Countdown Stake',
     'G': 'Uncanny Detail Close-Up',
-    'H': 'Deadpan / Dark-Comedy Horror (Laugh-Then-Dread)',
+    'H': 'Deadpan / Tonal Contrast (Unexpected Flip)',
     'I': 'Found-Footage / Tape Evidence',
     'J': 'Social Dilemma / Comment Debate',
 }

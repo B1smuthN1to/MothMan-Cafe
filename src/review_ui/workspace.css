@@ -42,8 +42,8 @@ body[data-compact] .shell>.rail{display:none}
   .toolbar,.box:not(.cue-scroll){padding:11px}
 }
 /* Shared control groups, overlays and editor forms. */
-dialog{padding:0;background:var(--panel);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-lg);width:min(44rem,calc(100vw - 1rem));max-width:100%;max-height:calc(100dvh - 1rem);overflow:auto;overscroll-behavior:contain}
-dialog::backdrop{background:rgb(0 0 0 / .72)}
+dialog{padding:0;background:var(--panel);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-xl);box-shadow:var(--shadow-float);width:min(44rem,calc(100vw - 1rem));max-width:100%;max-height:calc(100dvh - 1rem);overflow:auto;overscroll-behavior:contain}
+dialog::backdrop{background:rgb(8 10 14 / .72);backdrop-filter:blur(2px)}
 dialog.drawer{margin:0;height:100dvh;max-height:none;width:min(21rem,92vw);border:0;border-radius:0}
 .drawer-head,.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:5;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 .dialog-body{padding:clamp(12px,3vw,24px)}
@@ -63,6 +63,7 @@ label.check-label,.field label.check-label{display:flex;align-items:center;gap:8
 :is(.main,#agent-panel) details:not(.menu)>summary{font-weight:600;font-size:.875rem;line-height:1.45;padding-block:8px}
 details[open]>.flow{padding-top:8px}
 .first-line{font-size:.875rem;white-space:pre-wrap;border-block:1px solid var(--line);padding:10px 0;margin:10px 0;color:var(--text)}
+.first-line:empty{display:none}
 .opening-panel{margin-block:10px}
 .cue-actions{gap:6px;margin-top:8px}
 .cue-actions .btn{font-size:.8125rem;padding:5px 8px}

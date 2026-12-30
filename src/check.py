@@ -22,9 +22,15 @@ RULE8_PUNCT = (
 
 def check_script(ep):
     ep.validate_script()
-    if ep.voice not in PROFILES:
-        raise ValueError(f'Choose a voice from {", ".join(PROFILES)}')
-    tokenizer = Narrator(ep.voice).tokenizer
+    recs = getattr(ep, 'recordings', None) or {}
+    cues_covered = bool(ep.script) and all(start in recs for start, _ in ep.script)
+    if ep.voice in PROFILES:
+        tok_voice = ep.voice
+    elif ep.voice == 'auto' or cues_covered:
+        tok_voice = 'classic'
+    else:
+        raise ValueError(f'Choose a voice from {", ".join(PROFILES)} (or "auto" / supply recordings for all cues)')
+    tokenizer = Narrator(tok_voice).tokenizer
     labels = []
     count = 0
     for i, (start, text) in enumerate(ep.script):

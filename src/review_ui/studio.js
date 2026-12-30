@@ -43,6 +43,7 @@
   let ompPresets = {
     style: 'auto',
     renderer: 'auto',
+    opening_policy: 'free',
     voice_source: 'auto',
     voice: 'auto',
     cast_mode: 'auto',
@@ -53,7 +54,7 @@
     monster_mode: 'auto',
     direction_note: '',
   };
-  const presetSummary = p => `${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.renderer || 'auto'} renderer · ${p.audio_mix} · ${p.aspect}`;
+  const presetSummary = p => `${p.opening_policy || 'free'} open · ${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.renderer || 'auto'} · ${p.audio_mix} · ${p.aspect}`;
 
   const activeSliderNiche = () => {
     if (nicheFilter && nicheFilter !== 'all') return nicheFilter;
@@ -160,11 +161,11 @@
           <div class="studio-bar-group">
             ${ompRunning
               ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop OMP</button>`
-              : `<select id="st-omp-model" aria-label="OMP model" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
+              : `<select id="st-omp-model" class="st-select" aria-label="OMP model">
                   ${modelOptionsHtml}
                 </select>
-                ${isCustomModel ? `<input id="st-omp-model-custom" type="text" aria-label="Custom OMP model ID" value="${esc(ompModel)}" placeholder="e.g. openai/gpt-6.3-astra" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem;width:168px;font-family:var(--mono)">` : ''}
-                <select id="st-omp-thinking" aria-label="OMP thinking effort" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
+                ${isCustomModel ? `<input id="st-omp-model-custom" class="st-input-mono" type="text" aria-label="Custom OMP model ID" value="${esc(ompModel)}" placeholder="e.g. openai/gpt-6.3-astra">` : ''}
+                <select id="st-omp-thinking" class="st-select" aria-label="OMP thinking effort">
                   <option value="low"${ompThinking === 'low' ? ' selected' : ''}>Low</option>
                   <option value="medium"${ompThinking === 'medium' ? ' selected' : ''}>Medium</option>
                   <option value="high"${ompThinking === 'high' ? ' selected' : ''}>High</option>
@@ -198,9 +199,9 @@
               <span class="studio-mono"><strong id="st-exp-label">Experimentation: ${exp.level}% (${esc(exp.band)}) · ${esc(sNiche)}</strong></span>
               <span class="studio-mono" id="st-exp-hint">${esc(exp.hint)}</span>
             </div>
-            <div style="display:flex;align-items:center;gap:10px">
+            <div class="m3-slider-row">
               <span class="studio-mono">Safe 0%</span>
-              <input id="st-exp-slider" type="range" min="0" max="100" step="5" value="${exp.level}" aria-label="Experimentation level" style="flex:1;accent-color:var(--accent,#ffe047)">
+              <input id="st-exp-slider" class="m3-slider" type="range" min="0" max="100" step="5" value="${exp.level}" aria-label="Experimentation level">
               <span class="studio-mono">Wild 100%</span>
             </div>
           </div>`;
@@ -218,6 +219,10 @@
               <option value="auto"${ompPresets.renderer === 'auto' ? ' selected' : ''}>Auto (EEVEE vs Three.js)</option>
               <option value="eevee"${ompPresets.renderer === 'eevee' ? ' selected' : ''}>Blender EEVEE</option>
               <option value="three"${ompPresets.renderer === 'three' ? ' selected' : ''}>Three.js</option>
+            </select></label>
+            <label>Opening Policy<select name="opening_policy">
+              <option value="free"${(ompPresets.opening_policy || 'free') === 'free' ? ' selected' : ''}>Free cold open (recommended)</option>
+              <option value="default"${ompPresets.opening_policy === 'default' ? ' selected' : ''}>Rule-horror default ("In this town,")</option>
             </select></label>
             <label>Voice Engine<select name="voice_source">
               <option value="auto"${ompPresets.voice_source === 'auto' ? ' selected' : ''}>Auto (best available)</option>
@@ -293,7 +298,7 @@
               ${channels.map(c => `<div class="studio-item">
                 <div class="studio-item-meta">
                   <strong><span class="source-tag">${esc(c.platform)}</span> ${esc(c.handle)}</strong>
-                  <span class="studio-mono">${esc(c.niche || 'horror')} · ${esc(c.series_format || 'default')}</span>
+                  <span class="studio-mono">${esc(c.niche || 'general')} · ${esc(c.series_format || 'default')}</span>
                 </div>
                 <div class="studio-bar-group">
                   ${statusBadge(c)}
@@ -307,7 +312,7 @@
                 <label>Platform<select name="platform"><option value="youtube">YouTube</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option></select></label>
                 <label>Handle or URL<input name="url" placeholder="@yourchannel or https://..." required></label>
                 <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
-                <label>Format lane<input name="series_format" value="analog-kaiju" placeholder="analog-kaiju, town-rule"></label>
+                <label>Format lane<input name="series_format" value="default" placeholder="e.g. town-rule, skit, series"></label>
                 <button class="btn primary" type="submit">Save Channel</button>
               </form>
             </details>
@@ -316,14 +321,14 @@
               <summary>Quick log / upload export (TikTok / Instagram)</summary>
               <form class="studio-form" id="st-upload-form">
                 <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
-                <label>Format lane<input name="series_format" value="analog-kaiju"></label>
+                <label>Format lane<input name="series_format" value="default"></label>
                 <label style="grid-column:1/-1">Upload Studio CSV / ZIP export<input type="file" name="file" accept=".csv,.zip,.json" required></label>
                 <button class="btn primary" type="submit">Upload Export</button>
               </form>
               <form class="studio-form" id="st-log-form" style="border-top:1px solid var(--line);margin-top:10px">
                 <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
-                <label>Format lane<input name="series_format" value="analog-kaiju"></label>
-                <label style="grid-column:1/-1">Or paste one post per line: <code>Title, views, seconds</code><textarea name="bulk_text" rows="3" placeholder="My Short Title, 12400, 68&#10;Part 2, 42.5K, 65" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:7px 9px;font-family:var(--mono);font-size:.8rem"></textarea></label>
+                <label>Format lane<input name="series_format" value="default"></label>
+                <label style="grid-column:1/-1">Or paste one post per line: <code>Title, views, seconds</code><textarea name="bulk_text" rows="3" placeholder="My Short Title, 12400, 68&#10;Part 2, 42.5K, 65" class="st-textarea-mono"></textarea></label>
                 <button class="btn ok" type="submit">Log Stats</button>
               </form>
             </details>

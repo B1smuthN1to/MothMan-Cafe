@@ -13,6 +13,7 @@ import channel_sync
 import check
 import monsters
 import motion_qa
+from review_store import write_json
 import stories
 import video_review
 
@@ -27,6 +28,7 @@ MAX_AUTO_RETAKES = 2
 PRESET_CHOICES = {
     'style': ('auto', 'roblox', 'analog', 'lowpoly'),
     'renderer': ('auto', 'eevee', 'three'),
+    'opening_policy': ('free', 'default'),
     'voice_source': ('auto', 'kokoro', 'elevenlabs', 'provider_speech', 'none'),
     'voice': ('auto', 'classic', 'adam', 'deep', 'gruff', 'soft', 'mom', 'girl'),
     'cast_mode': ('auto', 'solo', 'dialogue', 'diegetic_only'),
@@ -39,6 +41,7 @@ PRESET_CHOICES = {
 DEFAULT_AUTO_PRESETS = {
     'style': 'auto',
     'renderer': 'auto',
+    'opening_policy': 'free',
     'voice_source': 'auto',
     'voice': 'auto',
     'cast_mode': 'auto',
@@ -136,8 +139,7 @@ def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
 
 def save_schedule(data: dict, loop_dir: Path = DEFAULT_LOOP_DIR) -> Path:
     path = loop_dir / 'schedule.json'
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+    write_json(path, data)
     return path
 
 
@@ -347,7 +349,7 @@ def prepare_daily_brief(
 
     target_playbook = playbook_path if playbook_path is not None else (DEFAULT_PLAYBOOK if review_root is None else loop_dir / 'scroll-judge-playbook.md')
     synced_playbook = sync_playbook_outcomes(report, playbook_path=target_playbook)
-    json_path.write_text(json.dumps(brief, indent=2) + '\n', encoding='utf-8')
+    write_json(json_path, brief)
     md_path.write_text(_render_brief_md(brief), encoding='utf-8')
     prompt_path.write_text(_render_agent_prompt(brief, md_path), encoding='utf-8')
     brief['files'] = {
@@ -424,7 +426,7 @@ def _render_brief_md(brief: dict) -> str:
     lines.extend([
         '',
         '## Automation Presets',
-        f"- Style: `{p['style']}` | Renderer: `{p['renderer']}` | Format: `{p['format']}` | Aspect: `{p['aspect']}` | Assets: `{p['monster_mode']}`",
+        f"- Style: `{p['style']}` | Renderer: `{p['renderer']}` | Opening: `{p['opening_policy']}` | Format: `{p['format']}` | Aspect: `{p['aspect']}` | Assets: `{p['monster_mode']}`",
         f"- Voice engine: `{p['voice_source']}` | Voice profile: `{p['voice']}` | Cast: `{p['cast_mode']}` | FX: `{p['voice_fx']}` | Mix: `{p['audio_mix']}`",
     ])
     if p['direction_note']:
@@ -436,11 +438,16 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
     exp = brief.get('experiment') or experiment_profile(50)
     p = normalize_presets(brief.get('presets'))
     preset_line = (
-        f"   - **Production Presets:** style=`{p['style']}`, renderer=`{p['renderer']}`, format=`{p['format']}`, aspect=`{p['aspect']}`, "
+        f"   - **Production Presets:** style=`{p['style']}`, renderer=`{p['renderer']}`, opening_policy=`{p['opening_policy']}`, format=`{p['format']}`, aspect=`{p['aspect']}`, "
         f"assets=`{p['monster_mode']}`, voice_source=`{p['voice_source']}`, voice=`{p['voice']}`, "
         f"cast_mode=`{p['cast_mode']}`, voice_fx=`{p['voice_fx']}`, audio_mix=`{p['audio_mix']}`. "
         'Respect every locked setting; treat `auto` as freedom to pick the best fit across the 8 variants.\n'
     )
+    if p['opening_policy'] == 'free':
+        preset_line += (
+            "   - **Opening Policy (`free`):** Set `opening_policy='free'` on `Episode` so non-rule-horror, cold-open, "
+            "or multi-genre episodes are not forced into \"In this town,\". Use `opening_policy='default'` only for classic rule-horror.\n"
+        )
     if p['renderer'] == 'auto' and exp['level'] >= 61:
         preset_line += (
             '   - **Engine comparison (Bold/Wild):** Test **Blender EEVEE vs. Three.js** (`lowpoly`/`analog` or EEVEE looks) '
@@ -468,7 +475,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         'Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
         '8. **Render & Video Gate:** Render with the fast VHS/EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`). Run:\n'
-        '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4`\n'
+        '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4 --require-release`\n'
         f"   Inspect `video_review.py` contact sheets, run the post-render Brain Rotter pass (`studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4`), send timestamped edit notes back to the Video Editor (`editor-note`), and apply up to {brief['max_auto_retakes']} targeted polish passes.\n"
         '9. Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup TikTok song matched to this episode\'s theme from the `>= 10`-track researched pool in `work/viral-radar.json` (`sounds` / `ideas`) and `viral-benchmarks.md` (reusing a song is fine if it fits the theme; if `< 10` usable tracks exist for the niche, append 5-8 fresh researched tracks first). Set `tiktok.sound_search_hint` in `upload-package.json`; include title/artist, exact search phrase, theme match, and `8-15%` in-app volume slider in `tiktok-upload.txt`. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
     )
@@ -482,6 +489,7 @@ def run_quality_gate(
     telemetry_path: Path | None = None,
     video_path: Path | None = None,
     require_video: bool = False,
+    require_release: bool = False,
     monsters_path: Path = monsters.DEFAULT_CATALOG,
     out_path: Path | None = None,
 ) -> dict:
@@ -589,6 +597,37 @@ def run_quality_gate(
         }
         blockers.extend(f'video: {e}' for e in v_errors)
 
+    # 5. Release package gate (covers + upload sheet + researched TikTok sound)
+    rev_dir = video_path.parent if video_path is not None else stories.review_dir(ep.id)
+    release_errors: list[str] = []
+    release_files: dict[str, bool] = {}
+    if require_release or rev_dir.is_dir():
+        for fname in ('thumbnail.png', 'thumbnail-grid-check.png', 'tiktok-upload.txt', 'upload-package.json'):
+            exists = (rev_dir / fname).is_file()
+            release_files[fname] = exists
+            if not exists:
+                release_errors.append(f'Missing {fname}')
+        pkg_path = rev_dir / 'upload-package.json'
+        if pkg_path.is_file() and not getattr(ep, 'music_in_tiktok', False):
+            try:
+                pkg = json.loads(pkg_path.read_text(encoding='utf-8'))
+                hint = str(((pkg.get('tiktok') or {}).get('sound_search_hint') or '')).strip()
+                if not hint:
+                    release_errors.append('upload-package.json missing tiktok.sound_search_hint')
+            except (OSError, json.JSONDecodeError) as exc:
+                release_errors.append(f'Invalid upload-package.json: {exc}')
+        checks['release'] = {
+            'ok': len(release_errors) == 0,
+            'required': require_release,
+            'dir': str(rev_dir),
+            'files': release_files,
+            'errors': release_errors,
+        }
+        if require_release:
+            blockers.extend(f'release: {e}' for e in release_errors)
+    else:
+        checks['release'] = {'ok': True, 'skipped': True}
+
     ok = len(blockers) == 0
     result = {
         'checked_at': _now_iso(),
@@ -601,8 +640,7 @@ def run_quality_gate(
         'max_auto_retakes': MAX_AUTO_RETAKES,
     }
     save_to = out_path if out_path is not None else (stories.review_dir(ep.id) / 'loop-qa.json')
-    save_to.parent.mkdir(parents=True, exist_ok=True)
-    save_to.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
+    write_json(save_to, result)
     result['saved_to'] = str(save_to)
     return result
 
@@ -690,6 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument('--telemetry', type=Path, default=None, help='Motion telemetry JSON for motion_qa')
     p_gate.add_argument('--video', type=Path, default=None, help='Rendered MP4 to inspect')
     p_gate.add_argument('--require-video', action='store_true', help='Fail if no rendered MP4 is present')
+    p_gate.add_argument('--require-release', action='store_true', help='Fail if thumbnails or upload package assets are missing')
     p_gate.add_argument('--out', type=Path, default=None, help='Override output loop-qa.json path')
 
     sub.add_parser('status', help='Show private channel sync and daily brief status')
@@ -725,6 +764,7 @@ def main(argv: list[str] | None = None) -> int:
             telemetry_path=args.telemetry,
             video_path=args.video,
             require_video=args.require_video,
+            require_release=args.require_release,
             out_path=args.out,
         )
         print(f"GATE [{res['episode_id']}]: {'PASS' if res['ok'] else 'FAIL'} -> {res['saved_to']}")

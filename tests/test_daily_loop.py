@@ -330,6 +330,9 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('viral-benchmarks.md', prompt_text)
             self.assertIn('<= 14', prompt_text)
             self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['monster_mode'], 'auto')
+            self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['opening_policy'], 'free')
+            self.assertIn("opening_policy='free'", prompt_text)
+            self.assertIn('--require-release', prompt_text)
             self.assertIn('Take creative liberty to fit the story', prompt_text)
             self.assertIn('## Approved Monster Vault (reuse ONLY if it genuinely fits the story)', Path(b1['files']['markdown']).read_text(encoding='utf-8'))
             self.assertIn('--voice-plan', prompt_text)
@@ -543,6 +546,96 @@ class DailyLoopTests(unittest.TestCase):
         self.assertIn('schtasks', info['schtasks_command'])
         self.assertIn('07:30', info['schtasks_command'])
         self.assertIn('daily_loop.py prepare', info['slash_schedule_prompt'])
+
+    def test_release_gate_and_non_kokoro_check(self):
+        import check as check_mod
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'scene.py').write_text('# stub\n', encoding='utf-8')
+            rev_dir = root / 'review' / 'Release-Test'
+            rev_dir.mkdir(parents=True)
+            ep = stories.Episode(
+                id='release-test',
+                title='Release-Test',
+                part=None,
+                duration=65,
+                script=[
+                    (0, 'A horn rang twice.'),
+                    (12, 'The dock stayed empty.'),
+                    (24, 'Water rose past steel.'),
+                    (36, 'Two lights blinked back.'),
+                    (48, 'I killed the radio.'),
+                    (58, 'The line kept ringing.'),
+                ],
+                scene_module='scene.py',
+                sound_key='release-test',
+                style='analog',
+                voice='auto',
+                opening_policy='free',
+                require_town_hook=False,
+            )
+            with (
+                mock.patch.object(daily_loop, 'ROOT', root),
+                mock.patch.object(stories, 'get_episode', return_value=ep),
+                mock.patch.object(stories, 'review_dir', return_value=rev_dir),
+                mock.patch('check.check_script', return_value=(['A HORN'], 22)),
+            ):
+                missing_res = daily_loop.run_quality_gate(
+                    episode_id='release-test',
+                    require_release=True,
+                )
+                self.assertFalse(missing_res['ok'])
+                self.assertTrue(any('release:' in b for b in missing_res['blockers']))
+
+                (rev_dir / 'thumbnail.png').write_bytes(b'png')
+                (rev_dir / 'thumbnail-grid-check.png').write_bytes(b'png')
+                (rev_dir / 'tiktok-upload.txt').write_text('Sound: Demo Track\n', encoding='utf-8')
+                (rev_dir / 'upload-package.json').write_text(
+                    json.dumps({'tiktok': {'sound_search_hint': 'Demo Track Artist'}}),
+                    encoding='utf-8',
+                )
+                ok_res = daily_loop.run_quality_gate(
+                    episode_id='release-test',
+                    require_release=True,
+                )
+                self.assertTrue(ok_res['ok'])
+                self.assertTrue(ok_res['checks']['release']['ok'])
+
+            class _FakeTokenizer:
+                def phonemize(self, s):
+                    return s
+                def tokenize(self, s):
+                    return s.split()
+
+            class _FakeNarrator:
+                def __init__(self, voice):
+                    self.voice = voice
+                    self.tokenizer = _FakeTokenizer()
+
+            with mock.patch.object(check_mod, 'Narrator', _FakeNarrator):
+                labels, count = check_mod.check_script(ep)
+                self.assertGreater(count, 0)
+                self.assertGreater(len(labels), 0)
+
+                bad_ep = stories.Episode(
+                    id='bad-voice', title='Bad', part=None, duration=65,
+                    script=[(0, 'Hello there.')], scene_module='scene.py',
+                    sound_key='bad', voice='not-a-real-voice', opening_policy='free',
+                    require_town_hook=False,
+                )
+                with self.assertRaisesRegex(ValueError, 'Choose a voice'):
+                    check_mod.check_script(bad_ep)
+
+                rec_ep = stories.Episode(
+                    id='rec-voice', title='Rec', part=None, duration=65,
+                    script=[(0, 'Hello there.')], scene_module='scene.py',
+                    sound_key='rec', voice='elevenlabs-custom',
+                    recordings={0: 'take0.wav'}, opening_policy='free',
+                    require_town_hook=False,
+                )
+                rec_labels, rec_count = check_mod.check_script(rec_ep)
+                self.assertEqual(rec_count, 2)
+                self.assertTrue(rec_labels)
 
 
 if __name__ == '__main__':

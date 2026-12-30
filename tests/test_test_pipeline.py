@@ -17,7 +17,7 @@ class TestPipelineTests(unittest.TestCase):
             run = test_pipeline.create_run('pier-test', niche='horror', concept='Foghorn answers back', pipeline_dir=pdir)
             self.assertEqual([v['id'] for v in run['variants']], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])
             self.assertEqual(run['pass_score'], 81)
-            self.assertIn('Deadpan / Dark-Comedy Horror', run['variants'][7]['lens'])
+            self.assertIn('Deadpan / Tonal Contrast', run['variants'][7]['lens'])
             self.assertEqual(run['status'], 'drafting')
 
             for vid in ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'):
