@@ -683,7 +683,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         '- **Per-stage model/effort routing:** '
         f"lightweight (research, screenplay filter, upload copy) -> `{TIER_MODEL_DEFAULTS['lightweight']['model']}` / `{TIER_MODEL_DEFAULTS['lightweight']['thinking']}`; "
         f"balanced (script, model/rig, animation, critic) -> `{TIER_MODEL_DEFAULTS['balanced']['model']}` / `{TIER_MODEL_DEFAULTS['balanced']['thinking']}`; "
-        f"heavy (escalation only) -> `{TIER_MODEL_DEFAULTS['heavy']['model']}` / `{TIER_MODEL_DEFAULTS['heavy']['thinking']}`.\n"
+        f"heavy (Prose & Hook Doctor on 1 winning script + escalations) -> `{TIER_MODEL_DEFAULTS['heavy']['model']}` / `{TIER_MODEL_DEFAULTS['heavy']['thinking']}`.\n"
     )
     return (
         f"# Daily Autonomous Production Prompt ({brief['date']})\n\n"
@@ -699,13 +699,14 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         '1b. **Hits vs. Flops Post-Mortem (when outcomes exist):** If `scroll-judge-playbook.md` has `REAL HITS` / `REAL FLOPS` and no recent `POSTMORTEM` block (or new videos were pulled), spawn a **fresh-context lightweight analyst** (`studio.cmd src/daily_loop.py postmortem`) to diagnose *why* hits won and flops stalled, and save findings via `studio.cmd src/daily_loop.py save-postmortem --file work/daily-loop/postmortem.md` before drafting variants.\n'
         '2. **Every-run Viral Radar (`10k+` up-and-coming creators) + cache:** On **every** run, perform a fast lightweight sweep hunting **up-and-coming channels with `10k+` followers** (sweet spot `10k-500k`, active in the last 30 days, recent `>=3x` breakout videos) in this niche across TikTok, Instagram Reels, and YouTube Shorts. Cache **1-3 channels** and **2-4 breakout videos** (hooks, view tiers, TikTok sounds, URLs) directly into `work/viral-radar.json` using:\n'
         '   - `studio.cmd src/review_studio.py add-radar-channel --platform <plat> --handle "@creator" --niche "<niche>" --followers "45K" --url "https://..." --why "..."`\n'
-        '   - `studio.cmd src/review_studio.py add-radar-idea --platform <plat> --niche "<niche>" --title "..." --hook "..." --views "320K" --sound "Track - Artist" --url "https://..."`\n'
+        '   - `studio.cmd src/review_studio.py add-radar-idea --platform <plat> --niche "<niche>" --title "..." --hook "..." --views "320K" --sound "Track - Artist" --story-engine "..." --comment-bait "..." --url "https://..."`\n'
         '   Reuse `studio/Roblox Studio/research/viral-benchmarks.md` if `<= 14` days old instead of running redundant deep reports or creating duplicate `<slug>-research.md` files.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
         f"   - **Experimentation level: `{exp['level']}% ({exp['band']})` for `{exp['niche']}`.** {exp['guidance']}\n"
         + preset_line
         + f"4. **2-Stage Pre-Render Funnel (8 Scripts -> Screenplay Judge Top 3 -> 3 Storyboards -> Brain Rotter 81+):** Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present, including auto-synced real hits/flops). Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct text-only script angles (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs). Tag every 5-second window with a **5-second drop-off risk map** (`0-5s`, `5-10s`, ...; fix any flat `DROP-OFF RISK` stretch before rendering). First run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug <slug>`) to cut the weakest 5 and approve ONLY the **Top 3 screenplays** (`approve-scripts --variants ...`). Next build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those approved Top 3, score them side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`.\n"
-        '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID`. When `voice=auto` and `voice_source` is `auto` or `kokoro`, run a quick **3-voice `0-5s` hook audition cascade** (`studio.cmd src/audio.py --audition work/auditions/<slug>-hook.txt --voices <v1> <v2> <v3> --opening free`) and pick the voice with the sharpest scroll-stop pacing/WPM before synthesizing full audio (`studio.cmd src/audio.py ID`).\n'
+        '4b. **Prose & Hook Doctor (heavy tier, winner-only):** After Brain Rotter approves `81+` and **before** `audio.py`, run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on ONLY the single winning ~180-word script (reading `.agents/skills/media-researcher/references/prose-craft.md` + `POSTMORTEM` hits). Punch up the opening 10 words, spoken rhythm, subtext, human detail, and cold ending.\n'
+        '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID --strict-prose`. When `voice=auto` and `voice_source` is `auto` or `kokoro`, run a quick **3-voice `0-5s` hook audition cascade** (`studio.cmd src/audio.py --audition work/auditions/<slug>-hook.txt --voices <v1> <v2> <v3> --opening free`) and pick the voice with the sharpest scroll-stop pacing/WPM before synthesizing full audio (`studio.cmd src/audio.py ID`).\n'
         f"6. **Model Gate:** {MODEL_GATE_STEPS[p['monster_mode']]} "
         'Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
@@ -740,11 +741,13 @@ def run_quality_gate(
     try:
         labels, word_count = check.check_script(ep)
         pacing = check.check_pacing(ep)
+        prose = check.check_prose(ep)
         checks['script'] = {
             'ok': True,
             'word_count': word_count,
             'caption_count': len(labels),
             'pacing': pacing,
+            'prose': prose,
         }
     except Exception as exc:
         checks['script'] = {'ok': False, 'error': str(exc)}

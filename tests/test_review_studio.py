@@ -287,14 +287,33 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertEqual(c1['id'], c2['id'])
             self.assertEqual(c2['followers'], '42K')
             self.assertEqual(len(review_studio._load_radar(radar_path)['channels']), 1)
-            i1 = review_studio.add_radar_idea('tiktok', 'Wrong Elevator Floor', niche='horror', views_note='180K', radar_path=radar_path, channels_path=root / 'ch.json')
-            i2 = review_studio.add_radar_idea('tiktok', 'wrong elevator floor', niche='horror', views_note='340K', sound='Test Track - Artist', radar_path=radar_path, channels_path=root / 'ch.json')
+            i1 = review_studio.add_radar_idea(
+                'tiktok', 'Wrong Elevator Floor', niche='horror', views_note='180K',
+                story_engine='Domestic betrayal loop', comment_bait='Debate on floor 4 clue',
+                radar_path=radar_path, channels_path=root / 'ch.json',
+            )
+            i2 = review_studio.add_radar_idea(
+                'tiktok', 'wrong elevator floor', niche='horror', views_note='340K',
+                sound='Test Track - Artist', comment_bait='Part 2 cliffhanger',
+                radar_path=radar_path, channels_path=root / 'ch.json',
+            )
             self.assertEqual(i1['id'], i2['id'])
             self.assertEqual(i2['views_note'], '340K')
+            self.assertEqual(i2['story_engine'], 'Domestic betrayal loop')
+            self.assertEqual(i2['comment_bait'], 'Part 2 cliffhanger')
             self.assertEqual(len(review_studio._load_radar(radar_path)['ideas']), 1)
             rp = review_studio.build_stage_prompt('radar_research', niche='horror', routing_path=root / 'routing.json', loop_dir=root / 'loop')
             self.assertIn('10k+', rp['text'])
             self.assertIn('add-radar-channel', rp['text'])
+            self.assertIn('--story-engine', rp['text'])
+            self.assertIn('--comment-bait', rp['text'])
+            self.assertIn('prose_doctor', review_studio.DEFAULT_ROUTING)
+            self.assertEqual(review_studio.DEFAULT_ROUTING['prose_doctor']['tier'], 'heavy')
+            dp = review_studio.build_stage_prompt('prose_doctor', niche='horror', idea=i2, routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertEqual(dp['tier'], 'heavy')
+            self.assertIn('prompt-prose-doctor', dp['text'])
+            self.assertIn('Domestic betrayal loop', dp['text'])
+            self.assertIn('Part 2 cliffhanger', dp['text'])
 
     def test_skills_one_click_toggle(self):
         with TemporaryDirectory() as tmp:

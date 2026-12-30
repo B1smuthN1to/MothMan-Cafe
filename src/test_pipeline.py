@@ -386,12 +386,17 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         f"# {n}-Variant Script & Storyboard Builder ({run['slug']} | niche: {run['niche']})",
         f"Concept: {run['concept'] or '(fill from daily brief)'}",
         '',
-        'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) so you repeat proven `WIN` patterns and avoid past `SWIPE` mistakes.',
+        'Read `.agents/skills/media-researcher/references/prose-craft.md` first for spoken-word voice, active verbs, and cadence.',
+        'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` (`POSTMORTEM`, `REAL HITS`, `REAL FLOPS`, and `WIN`/`SWIPE`) and cached `work/viral-radar.json` (`story_engine` and `comment_bait` entries) before drafting so every hook mirrors real audience psychology.',
         '',
         '**Stage 1 (text-only, NO visual storyboards or renders yet):** Draft distinct script hooks, outlines, and a compact **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window) for each variant:',
     ]
     for v in run['variants']:
-        lines.append(f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, script angle, and twist payoff.")
+        lines.append(
+            f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, **story engine** "
+            '(taboo moral question, domestic betrayal, rule-with-a-loophole, ironic twist, or serialized cliffhanger - '
+            'never recycle generic "creature knocks on door / weird rule in town" setups), and twist payoff.'
+        )
     lines.extend([
         '',
         'Assign a deliberate, story-matched `--voice-plan` across variants instead of reusing `classic` on every one '
@@ -428,7 +433,7 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '1. **5-second clarity:** Can a first-time viewer repeat the rule or stake in one plain breath?',
         '2. **Causal chain & twist payoff:** Does every beat cause the next, and does the ending pay off an early planted clue?',
         '3. **5-second drop-off risk map:** Flag any flat 5-second stretch with no tension or visual reset.',
-        '4. **Spoken prose hygiene (Rule 8):** Natural human speech, straight quotes, zero AI filler, zero moral summary ending.',
+        '4. **Spoken prose hygiene (Rule 8 + AI-slop gate):** Natural human speech, straight quotes, zero AI-slop filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), zero `"wasn\'t X, it was Y"` binary contrasts, zero flat monotone sentence cadence, zero summary moral endings, and reject cliche monster-knock premises before storyboarding.',
         '',
         'Give tight line-edit notes on the **Top 3** winners, then approve them with:',
         f'`studio.cmd src/test_pipeline.py approve-scripts --slug {run["slug"]} --variants A,C,H --note "<why these 3 won + tight line edits>"`',
@@ -503,6 +508,55 @@ def build_post_render_judge_prompt(
     return '\n'.join(lines)
 
 
+def build_prose_doctor_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
+    """Build the heavy-tier winner-only Prose & Hook Doctor punch-up prompt (before TTS audio)."""
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    winner_id = str(run.get('winner_id') or run.get('leader_id') or '').strip().upper()
+    target = next((v for v in run.get('variants') or [] if v.get('id') == winner_id), None)
+    header_target = (
+        f"Variant {target['id']} ({target['lens']})"
+        if target else
+        '(winner pending: score and promote a Brain Rotter 81+ variant first)'
+    )
+    lines = [
+        f"# Prose & Hook Doctor - Winner-Only Spoken Punch-Up ({run['slug']} | niche: {run['niche']})",
+        f"**Tier:** Heavy-tier winner-only pass (Opus `high` on ~180 words). Target: **{header_target}**.",
+        'Run right after Brain Rotter approves `81+` and **before** `studio.cmd src/audio.py` generates TTS.',
+        '',
+        '## Read First',
+        '- `.agents/skills/media-researcher/references/prose-craft.md`',
+        '- `studio/Roblox Studio/research/scroll-judge-playbook.md` (`POSTMORTEM` + `REAL HITS`)',
+    ]
+    if target:
+        lines.extend([
+            '',
+            '## Winning Variant Snapshot',
+            f"- Hook: {target.get('hook') or '(missing)'}",
+            f"- Voice plan: {target.get('voice_plan') or '(default)'}",
+            f"- Summary: {target.get('script_summary') or '(missing)'}",
+        ])
+    else:
+        lines.extend([
+            '',
+            'No winning or leading variant is recorded yet. Score and promote an `81+` winner via `test_pipeline.py` before running this punch-up.',
+        ])
+    lines.extend([
+        '',
+        '## 5-Point Spoken-Word Punch-Up Checklist',
+        '1. **Opening 10 words:** Cut throat-clearing; hook immediately in plain spoken voice.',
+        '2. **Kill AI tells:** Remove filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), `"wasn\'t X, it was Y"` crutches, and summary morals.',
+        '3. **Human voice & subtext:** Give the narrator a distinct attitude and plant 1 grounded or darkly ironic human detail in the first 15s.',
+        '4. **Spoken breath & cadence:** Contrast short 3-5 word punches against longer tension beats; break up any monotone runs.',
+        '5. **Cold gut-punch ending:** End on an image, twist, or Part 2 cliffhanger (never a lesson or moral).',
+        '',
+        '## Verify Before TTS',
+        'Save the punched-up script into the episode module, then run:',
+        '`studio.cmd src/check.py <ID> --strict-prose`',
+        'Require zero Rule 8 errors and zero prose warnings before running `studio.cmd src/audio.py <ID>`.',
+    ])
+    return '\n'.join(lines)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dir', type=Path, default=DEFAULT_PIPELINE_DIR, help='Override work/test-pipeline dir')
@@ -571,6 +625,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ppj = sub.add_parser('prompt-post-judge', help='Print the post-render Brain Rotter -> Video Editor prompt')
     p_ppj.add_argument('--slug', required=True)
     p_ppj.add_argument('--video', default='')
+
+    p_ppd = sub.add_parser('prompt-prose-doctor', help='Print the heavy-tier winner-only Prose & Hook Doctor prompt')
+    p_ppd.add_argument('--slug', required=True)
     return parser
 
 
@@ -656,6 +713,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if cmd == 'prompt-post-judge':
         print(build_post_render_judge_prompt(args.slug, args.video, pipeline_dir=args.dir))
+        return 0
+    if cmd == 'prompt-prose-doctor':
+        print(build_prose_doctor_prompt(args.slug, pipeline_dir=args.dir))
         return 0
     return 1
 

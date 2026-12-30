@@ -480,6 +480,35 @@ class WorkspaceTests(unittest.TestCase):
             self.assertGreater(count, 0)
             self.assertTrue(labels)
 
+    def test_check_prose_flags_ai_slop_and_passes_clean_speech(self):
+        with studio() as ep:
+            slop_ep = replace(ep, script=[
+                (0.0, 'I noticed the door sat ajar inside the hallway downstairs.'),
+                (4.0, "It wasn't a raccoon, it was my own brother standing still."),
+                (8.0, 'Then the radiator clicked twice inside the dark empty kitchen.'),
+                (12.0, 'Suddenly a pale hand pressed flat against the frosted glass.'),
+                (16.0, 'My keys slipped from my thumb onto the wet tiled floor.'),
+                (20.0, 'I bolted up the stairs without checking the back lock.'),
+                (24.0, 'The hinges groaned softly above the second floor landing rails.'),
+                (28.0, 'Some doors are better left locked after midnight forever.'),
+            ])
+            res = check.check_prose(slop_ep)
+            self.assertTrue(res['filter_verbs'])
+            self.assertTrue(res['binary_contrasts'])
+            self.assertTrue(res['moral_endings'])
+            self.assertTrue(res['flat_cadence'])
+            self.assertGreaterEqual(len(res['warnings']), 4)
+
+            clean_ep = replace(ep, script=[
+                (0.0, 'My kettle boiled at 3 AM. I live alone.'),
+                (4.0, 'The hallway light clicked on, humming loud enough to rattle the spice rack above the sink.'),
+                (10.0, 'Nobody touched the mug.'),
+                (13.0, 'Two teabags floated on top. One had my name on the tag.'),
+            ])
+            clean_res = check.check_prose(clean_ep)
+            self.assertEqual(clean_res['warnings'], [])
+            self.assertFalse(clean_res['flat_cadence'])
+
     def test_bundled_studio_skills_and_frontmatter_parsing(self):
         expected = {
             'media-researcher': ('brainstorm', 'beat state ledger'),

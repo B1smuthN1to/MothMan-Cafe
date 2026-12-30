@@ -59,6 +59,11 @@ DEFAULT_ROUTING = {
         'tier': 'balanced',
         'goal': 'Draft 61s+ script, run check.py + cold read, zero bloat.',
     },
+    'prose_doctor': {
+        'harness': 'OMP',
+        'tier': 'heavy',
+        'goal': 'Heavy-tier spoken-word punch-up on ONLY the 1 winning ~180-word script before TTS audio.',
+    },
     'model_rig': {
         'harness': 'OMP',
         'tier': 'balanced',
@@ -340,10 +345,11 @@ def maybe_auto_start_next(
     daily_loop.save_schedule(sched, loop_dir)
     return {'triggered': True, 'approved_slug': approved_slug, 'omp': omp_info, 'brief': brief}
 
-_STAGE_ORDER = ('research_radar', 'script', 'model_rig', 'animation_qa', 'render_critic')
+_STAGE_ORDER = ('research_radar', 'script', 'prose_doctor', 'model_rig', 'animation_qa', 'render_critic')
 _STAGE_LABELS = {
     'research_radar': 'Research & Viral Radar',
     'script': 'Script & Pacing Check',
+    'prose_doctor': 'Prose & Hook Doctor',
     'model_rig': 'Model & Rig Gate',
     'animation_qa': 'Animation & Motion QA',
     'render_critic': 'Render & Final Cut Critic',
@@ -353,17 +359,25 @@ _STAGE_INSTRUCTIONS = {
         'Run `studio.cmd src/daily_loop.py prepare` (or read `work/daily-loop/brief-*.md`). '
         'Every run, perform a lightweight Viral Radar sweep hunting **up-and-coming channels with `10k+` followers** '
         '(sweet spot `10k-500k`, active in the last 30 days, recent `>=3x` breakout videos) in this niche across TikTok, '
-        'Instagram Reels, and YouTube Shorts. Cache 1-3 channels and 2-4 breakout videos (hooks, view tiers, TikTok sounds) '
+        'Instagram Reels, and YouTube Shorts. Cache 1-3 channels and 2-4 breakout videos (hooks, view tiers, TikTok sounds, '
+        '`--story-engine`, and `--comment-bait`) '
         'straight into `work/viral-radar.json` via `studio.cmd src/review_studio.py add-radar-channel` and `add-radar-idea` '
         '(no duplicate `<slug>-research.md` files). Reuse `viral-benchmarks.md` if `<= 14` days old for deep benchmarks, '
         'and pick ONE original 61s+ experiment. Stop before scripting.'
     ),
     'script': (
-        'Use only the selected idea/brief and `templates/production.md`. '
+        'Use only the selected idea/brief, `.agents/skills/media-researcher/references/prose-craft.md`, and `templates/production.md`. '
         'Draft ONE self-contained 61s+ script (hook <=4.5s / <=14 words, visual beat shift every 10-15s, '
-        'planted payoff, straight quotes, no AI filler prose). Run `studio.cmd src/check.py <ID>`, '
+        'planted payoff, straight quotes, no AI filler prose). Run `studio.cmd src/check.py <ID> --strict-prose`, '
         'synthesize audio via `studio.cmd src/audio.py <ID>`, and verify `check.py <ID> --audio`. '
         'Do not create 3D scenes or render.'
+    ),
+    'prose_doctor': (
+        'Run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the single winning ~180-word script '
+        'using `.agents/skills/media-researcher/references/prose-craft.md` and `studio/Roblox Studio/research/scroll-judge-playbook.md` '
+        '(`POSTMORTEM` + `REAL HITS`). Punch up the opening 10 words, spoken rhythm, subtext, human detail, and cold ending. '
+        'Verify with `studio.cmd src/check.py <ID> --strict-prose` before `studio.cmd src/audio.py <ID>`. '
+        'Do not touch other variants, scenes, or renders.'
     ),
     'model_rig': (
         'Check `studio.cmd src/monsters.py list` first, but reuse an existing asset ONLY when it genuinely fits '
@@ -694,10 +708,10 @@ def build_stage_prompt(
             "Token budget: lightweight. Return concise findings only (<=20 lines). Do not script or render.\n\n"
             f"1. Hunt specifically for **up-and-coming creators with `10k+` followers** (sweet spot `10k-500k`, active in the last 30 days, recent `>= 3x` breakout videos) on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}` (skip giant 5M+ legacy brands).\n"
             "2. For each channel record: platform, handle/URL, approximate follower count (`10k+`), and why it performs (hook speed, visual style, series format).\n"
-            "3. For each breakout video/idea record: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), and source URL.\n"
+            "3. For each breakout video/idea record: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), **story engine** (psychological/premise hook like taboo moral question, domestic betrayal, rule-with-a-loophole, ironic twist, or serialized cliffhanger), **comment bait** (why people commented/rewatched), and source URL.\n"
             "4. Auto-cache 1-3 channels and 2-4 breakout videos directly into `work/viral-radar.json`:\n"
             f"   - `studio.cmd src/review_studio.py add-radar-channel --platform tiktok --handle \"@creator\" --niche \"{clean_niche}\" --followers \"45K\" --url \"https://...\" --why \"...\"`\n"
-            f"   - `studio.cmd src/review_studio.py add-radar-idea --platform tiktok --niche \"{clean_niche}\" --title \"...\" --hook \"...\" --views \"320K\" --sound \"Track - Artist\" --url \"https://...\"`\n"
+            f"   - `studio.cmd src/review_studio.py add-radar-idea --platform tiktok --niche \"{clean_niche}\" --title \"...\" --hook \"...\" --views \"320K\" --sound \"Track - Artist\" --story-engine \"...\" --comment-bait \"...\" --url \"https://...\"`\n"
             "5. Return the compact summary list when finished."
         )
         return {'stage': stage, 'harness': 'Antigravity', 'tier': 'lightweight', 'text': text}
@@ -741,6 +755,10 @@ def build_stage_prompt(
         ])
         if idea.get('sound'):
             lines.append(f"- TikTok sound: {idea['sound']}")
+        if idea.get('story_engine'):
+            lines.append(f"- Story engine: {idea['story_engine']}")
+        if idea.get('comment_bait'):
+            lines.append(f"- Comment bait: {idea['comment_bait']}")
     lines.extend([
         '',
         '## Token-efficiency & safety rules',
@@ -815,6 +833,8 @@ def add_radar_idea(
     source_url: str = '',
     views_note: str = '',
     sound: str = '',
+    story_engine: str = '',
+    comment_bait: str = '',
     status: str = 'watch',
     radar_path: Path = RADAR_FILE,
     channels_path: Path = channel_sync.DEFAULT_CHANNELS,
@@ -834,6 +854,8 @@ def add_radar_idea(
     clean_url = _clean_text(source_url, 300)
     clean_views = _clean_text(views_note, 80)
     clean_sound = _clean_text(sound, 160)
+    clean_engine = _clean_text(story_engine, 220)
+    clean_bait = _clean_text(comment_bait, 220)
 
     radar = _load_radar(radar_path)
     for existing in radar['ideas']:
@@ -847,6 +869,10 @@ def add_radar_idea(
                 existing['views_note'] = clean_views
             if clean_sound:
                 existing['sound'] = clean_sound
+            if clean_engine:
+                existing['story_engine'] = clean_engine
+            if clean_bait:
+                existing['comment_bait'] = clean_bait
             existing['updated_at'] = _now_iso()
             write_json(radar_path, radar)
             return existing
@@ -860,6 +886,8 @@ def add_radar_idea(
         'source_url': clean_url,
         'views_note': clean_views,
         'sound': clean_sound,
+        'story_engine': clean_engine,
+        'comment_bait': clean_bait,
         'status': clean_status,
         'added_at': _now_iso(),
     }
@@ -1126,6 +1154,8 @@ def dispatch(
             source_url=str(body.get('source_url', '')),
             views_note=str(body.get('views_note', '')),
             sound=str(body.get('sound', '')),
+            story_engine=str(body.get('story_engine', '')),
+            comment_bait=str(body.get('comment_bait', '')),
             status=str(body.get('status', 'watch')),
             radar_path=radar_path,
             channels_path=channels_path,
@@ -1320,6 +1350,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ri.add_argument('--hook', default='', dest='hook_pattern')
     p_ri.add_argument('--views', default='', dest='views_note')
     p_ri.add_argument('--sound', default='')
+    p_ri.add_argument('--story-engine', default='', dest='story_engine')
+    p_ri.add_argument('--comment-bait', default='', dest='comment_bait')
     p_ri.add_argument('--url', default='', dest='source_url')
     p_ri.add_argument('--status', default='watch', choices=IDEA_STATUSES)
 
@@ -1353,7 +1385,8 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == 'add-radar-idea':
         entry = add_radar_idea(
             args.platform, args.title, niche=args.niche, hook_pattern=args.hook_pattern,
-            source_url=args.source_url, views_note=args.views_note, sound=args.sound, status=args.status,
+            source_url=args.source_url, views_note=args.views_note, sound=args.sound,
+            story_engine=args.story_engine, comment_bait=args.comment_bait, status=args.status,
         )
         print(f"Cached radar idea [{entry['platform']}] {entry['title']}")
         return 0

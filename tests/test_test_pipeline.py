@@ -88,10 +88,15 @@ class TestPipelineTests(unittest.TestCase):
             self.assertIn('Variant A', v_prompt)
             self.assertIn('pier-test', v_prompt)
             self.assertIn('prompt-script-judge', v_prompt)
+            self.assertIn('prose-craft.md', v_prompt)
+            self.assertIn('story_engine', v_prompt)
+            self.assertIn('comment_bait', v_prompt)
 
             sj_prompt = test_pipeline.build_script_judge_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('Screenplay Judge', sj_prompt)
             self.assertIn('approve-scripts', sj_prompt)
+            self.assertIn('filter verbs', sj_prompt)
+            self.assertIn("wasn't X, it was Y", sj_prompt)
 
             shortlisted = test_pipeline.approve_scripts(
                 'pier-test', ['B', 'C', 'H'], note='Sharpest stakes and twists.', pipeline_dir=pdir,
@@ -121,6 +126,21 @@ class TestPipelineTests(unittest.TestCase):
             post_prompt = test_pipeline.build_post_render_judge_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('editor-note', post_prompt)
             self.assertIn('scroll-judge-playbook.md', post_prompt)
+
+            doctor_prompt = test_pipeline.build_prose_doctor_prompt('pier-test', pipeline_dir=pdir)
+            self.assertIn('Prose & Hook Doctor', doctor_prompt)
+            self.assertIn('prose-craft.md', doctor_prompt)
+            self.assertIn('POSTMORTEM', doctor_prompt)
+            self.assertIn('Variant C', doctor_prompt)
+            self.assertIn('--strict-prose', doctor_prompt)
+
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = test_pipeline.main(['--dir', str(pdir), 'prompt-prose-doctor', '--slug', 'pier-test'])
+            self.assertEqual(rc, 0)
+            self.assertIn('Prose & Hook Doctor', buf.getvalue())
 
             with_note = test_pipeline.add_editor_note(
                 'pier-test',

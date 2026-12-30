@@ -666,6 +666,7 @@ class DailyLoopTests(unittest.TestCase):
                 mock.patch('check.check_script', return_value=(['LINE ONE'], 6)),
             ):
                 r1 = daily_loop.run_quality_gate(episode_id='cb-test', loop_dir=loop_dir, metrics_path=metrics_path)
+                self.assertIn('prose', r1['checks']['script'])
                 self.assertFalse(r1['circuit_breaker'])
                 self.assertTrue(r1['retake_recommended'])
                 r2 = daily_loop.run_quality_gate(episode_id='cb-test', loop_dir=loop_dir, metrics_path=metrics_path)

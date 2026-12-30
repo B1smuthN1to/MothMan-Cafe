@@ -30,7 +30,7 @@ When live search runs, study 2 to 3 real works in the target genre plus 60-secon
 - **Anime, manga and manhwa:** Identify the specific appeal, such as a ranking reversal, a costly power or a second chance. These formats span many genres. Follow the creator's requested tone.
 - **3D Roblox true stories (`style='roblox'` only):** Research primary published accounts (news reports, hospital/official records, eyewitness quotes) and cite them in the private research note. Verify every name, date, headcount, and motive (never invent "by accident" when someone acted deliberately, never inflate numbers, and name real heroes respectfully). Treat real tragedies with dignity: never give real-world attackers cartoon villain grins or trivialize real deaths.
 
-Append compact trend, hook, and TikTok song/sound updates directly to `studio/Roblox Studio/research/viral-benchmarks.md` and `work/viral-radar.json` instead of creating a new multi-kilobyte file per episode. Create a new `studio/Roblox Studio/research/<slug>-research.md` only for fact-checked true stories or brand-new genres. Name the broad premise fans will recognize and what changes in our version. Keep source titles in research, not in the story. Invent the cast, setting, visual symbols, rule details, decisions and ending. If a scene-by-scene comparison still matches, start over.
+Append compact trend, hook, **story engine** (psychological/premise hook), **comment bait**, and TikTok song/sound updates directly to `studio/Roblox Studio/research/viral-benchmarks.md` and `work/viral-radar.json` (via `add-radar-idea --story-engine "..." --comment-bait "..."`) instead of creating a new multi-kilobyte file per episode. Create a new `studio/Roblox Studio/research/<slug>-research.md` only for fact-checked true stories or brand-new genres. Name the broad premise fans will recognize and what changes in our version. Keep source titles in research, not in the story. Invent the cast, setting, visual symbols, rule details, decisions and ending. If a scene-by-scene comparison still matches, start over.
 
 ### Pitch round before scripting
 
@@ -75,7 +75,7 @@ Every script must pass all five checks before audio synthesis or 3D scene coding
 
 ## 3. Spoken prose pass and beat state ledger
 
-Before locking narration, run a tight spoken-prose pass using [references/prose-craft.md](references/prose-craft.md) and read every cue aloud:
+Before locking narration, run a tight spoken-prose pass using [references/prose-craft.md](references/prose-craft.md) (in autonomous runs, via the heavy-tier **Prose & Hook Doctor** pass `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the single winning script before `audio.py`), verify zero AI-prose warnings with `studio.cmd src/check.py <ID> --strict-prose`, and read every cue aloud:
 
 - **Rule 8 formatting:** Straight quotes only, zero em or en dashes, no decorative ellipses (`...`), active verbs, and concrete mechanisms.
 - **Physical evidence over emotion labels and autonomic cliches:** Replace named feelings ("felt terrified") and stock body reactions ("heart pounded") with visible prop or avatar actions that read muted on a phone screen.

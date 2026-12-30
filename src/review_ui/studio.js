@@ -549,6 +549,7 @@
                 <div class="studio-item-meta">
                   <strong>${esc(idea.title)} <span class="st-pill st-${esc(idea.status)}">${esc(idea.status)}</span></strong>
                   <span class="studio-mono">[${esc(idea.platform)}] ${esc(idea.niche)}${idea.views_note ? ' · ' + esc(idea.views_note) : ''}${idea.hook_pattern ? ' · ' + esc(idea.hook_pattern) : ''}${idea.sound ? ' · sound: ' + esc(idea.sound) : ''}</span>
+                  ${(idea.story_engine || idea.comment_bait) ? `<span class="studio-mono">${idea.story_engine ? 'engine: ' + esc(idea.story_engine) : ''}${idea.story_engine && idea.comment_bait ? ' · ' : ''}${idea.comment_bait ? 'comments: ' + esc(idea.comment_bait) : ''}</span>` : ''}
                 </div>
                 <div class="studio-bar-group">
                   <select class="st-select" data-idea-status="${esc(idea.id)}" aria-label="Idea status">
@@ -568,6 +569,8 @@
                 <label>Hook pattern<input name="hook_pattern" placeholder="First 3s visual + line"></label>
                 <label>Views note<input name="views_note" placeholder="e.g. 2.1M in 4d"></label>
                 <label style="grid-column:1/-1">TikTok sound<input name="sound" placeholder="Track + artist / search term"></label>
+                <label>Story engine<input name="story_engine" placeholder="e.g. taboo moral question, loophole"></label>
+                <label>Comment bait<input name="comment_bait" placeholder="e.g. debate prompt, Part 2 clue"></label>
                 <button class="btn primary" type="submit">Add Idea</button>
               </form>
             </details>

@@ -1,6 +1,7 @@
 """Check a private script before synthesis, or verify the finished stems and captions."""
 import argparse
 import json
+import re
 
 import numpy as np
 import soundfile as sf
@@ -18,6 +19,66 @@ RULE8_PUNCT = (
     ('\u2018', 'curly single quote'),
     ('\u2019', 'curly single quote'),
 )
+
+FILTER_VERB_RE = re.compile(
+    r'\b(noticed|realized|seemed to|felt terrified|felt a chill|felt cold|could tell that|knew immediately|suddenly)\b',
+    re.IGNORECASE,
+)
+BINARY_CONTRAST_RE = re.compile(
+    r"\b(wasn't|were not|weren't|not just|isn't)\b[^.!?]{2,60},\s*(it was|they were|it's|but)\b",
+    re.IGNORECASE,
+)
+MORAL_ENDING_RE = re.compile(
+    r"\b(and that's why|never ignore|that night i learned|from that day on|some doors|some things are better left|and i never went back)\b",
+    re.IGNORECASE,
+)
+
+
+def check_prose(ep) -> dict:
+    """Lint narration for common AI-prose tells, moral endings, and flat sentence cadence."""
+    warnings: list[str] = []
+    filter_hits: list[str] = []
+    contrast_hits: list[str] = []
+    moral_hits: list[str] = []
+    flat_cadence = False
+
+    script = list(getattr(ep, 'script', None) or [])
+    for start, text in script:
+        for m in FILTER_VERB_RE.finditer(text):
+            hit = f'{m.group(0)}@{start}s'
+            filter_hits.append(hit)
+            warnings.append(f'Filter verb or filler "{m.group(0)}" at {start}s; show the physical cue directly.')
+        for m in BINARY_CONTRAST_RE.finditer(text):
+            snippet = m.group(0)
+            contrast_hits.append(f'{snippet}@{start}s')
+            warnings.append(f'Binary negation contrast "{snippet}" at {start}s; state what happened directly.')
+
+    tail = script[-2:] if script else []
+    for start, text in tail:
+        for m in MORAL_ENDING_RE.finditer(text):
+            moral_hits.append(f'{m.group(0)}@{start}s')
+            warnings.append(f'Summary moral ending "{m.group(0)}" at {start}s; end cold on the image or twist.')
+
+    full_text = ' '.join(text for _, text in script)
+    lengths = [len(s.split()) for s in re.split(r'[.!?]+', full_text) if s.strip() and len(s.split()) >= 1]
+    if len(lengths) >= 6:
+        for i in range(len(lengths) - 4):
+            win = lengths[i:i + 5]
+            if min(win) >= 7 and max(win) - min(win) <= 2:
+                flat_cadence = True
+                warnings.append(
+                    f'Flat sentence cadence across 5 consecutive lines ({win} words); '
+                    'mix short 3-6 word punches with longer beats.'
+                )
+                break
+
+    return {
+        'warnings': warnings,
+        'filter_verbs': filter_hits,
+        'binary_contrasts': contrast_hits,
+        'moral_endings': moral_hits,
+        'flat_cadence': flat_cadence,
+    }
 
 
 def check_script(ep):
@@ -158,13 +219,17 @@ if __name__ == '__main__':
     parser.add_argument('story', choices=EPISODES)
     parser.add_argument('--audio', action='store_true', help='Also inspect generated audio and caption timing')
     parser.add_argument('--strict-pacing', action='store_true', help='Fail if retention/duration heuristics emit warnings')
+    parser.add_argument('--strict-prose', action='store_true', help='Fail if AI-prose slop lint emits warnings')
     args = parser.parse_args()
     ep = get_episode(args.story)
     try:
         labels, count = check_script(ep)
         pacing = check_pacing(ep)
+        prose = check_prose(ep)
         if args.strict_pacing and pacing['warnings']:
             raise ValueError('Pacing check failed: ' + ' | '.join(pacing['warnings']))
+        if args.strict_prose and prose['warnings']:
+            raise ValueError('Prose check failed: ' + ' | '.join(prose['warnings']))
         if args.audio:
             total, longest = check_audio(ep, labels)
     except (ValueError, OSError, sf.LibsndfileError) as error:
@@ -179,3 +244,9 @@ if __name__ == '__main__':
     )
     for note in pacing['warnings']:
         print(f'NOTE: {note}')
+    if prose['warnings']:
+        print(f"PROSE: {len(prose['warnings'])} warning(s)")
+        for note in prose['warnings']:
+            print(f'PROSE NOTE: {note}')
+    else:
+        print('PROSE: OK')
