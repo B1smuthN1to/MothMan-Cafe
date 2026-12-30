@@ -14,6 +14,8 @@
 !/.agents/skills/media-researcher/SKILL.md
 !/.agents/skills/channel-growth/
 !/.agents/skills/channel-growth/SKILL.md
+!/.agents/skills/daily-autonomous-loop/
+!/.agents/skills/daily-autonomous-loop/SKILL.md
 !/.agents/skills/lowpoly-analog-horror/
 !/.agents/skills/lowpoly-analog-horror/SKILL.md
 !/.agents/skills/ponytail/
@@ -88,8 +90,10 @@
 !/src/audio.py
 !/src/blender_mcp.py
 !/src/channel_metrics.py
+!/src/channel_sync.py
 !/src/check.py
 !/src/compile_longform.py
+!/src/daily_loop.py
 !/src/data_sync.py
 !/src/editor.py
 !/src/eevee_render.py
@@ -108,7 +112,10 @@
 !/src/review_media.py
 !/src/review_providers.py
 !/src/review_speech.py
+!/src/review_studio.py
 !/src/review_ui/
+!/src/review_ui/studio.js
+!/src/review_ui/studio.css
 !/src/review_ui/workspace.js
 !/src/review_ui/workspace.css
 !/src/review_ui/skills.js
@@ -120,9 +127,11 @@
 !/src/review_ui/speech.js
 !/src/review_ui/speech.css
 !/tests/
+!/tests/test_daily_loop.py
 !/tests/test_review_media.py
 !/tests/test_review_providers.py
 !/tests/test_review_speech.py
+!/tests/test_review_studio.py
 !/tests/test_review_workspace.py
 !/tests/test_review_opening.py
 !/tests/test_review_ui.py

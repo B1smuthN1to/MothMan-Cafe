@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const groups = {
-    Create:{creator:'Prompt Creator',skills:'Skills'}, Review:{scripts:'Script Review',review:'Dailies Review'},
+    Create:{creator:'Prompt Creator',skills:'Skills'}, Studio:{studio:'Channels & Agents'}, Review:{scripts:'Script Review',review:'Dailies Review'},
     Library:{ready:'Ready to Publish',published:'Published',scrapped:'Scrapped'}
   };
   const titles = Object.assign({}, ...Object.values(groups));

@@ -27,6 +27,7 @@ import review_prompts
 import review_providers
 import review_skills
 import review_speech
+import review_studio
 import review_workspace
 from review_store import digest, read_json, write_json
 import stories
@@ -42,7 +43,8 @@ _STATE_LOCK = threading.RLock()
 _LOCAL_TOKEN = secrets.token_hex(32)
 _UI = Path(__file__).with_name('review_ui')
 _UI_FILES = ('workspace.js', 'workspace.css', 'skills.js', 'agent.js', 'media.js', 'media.css',
-             'connections.js', 'connections.css', 'speech.js', 'speech.css')
+             'connections.js', 'connections.css', 'speech.js', 'speech.css', 'studio.js', 'studio.css')
+_AUDIO_CHECK_CACHE: dict[str, tuple[tuple, bool, str]] = {}
 _INITIAL_EPISODES_OBJ = stories.EPISODES
 
 
@@ -251,11 +253,18 @@ def _episode_payload(ep) -> dict:
     aud_dir = stories.audio_dir(ep.id)
     if (aud_dir / 'captions.json').is_file() and (aud_dir / 'clean.wav').is_file():
         if check_ok:
-            try:
-                check.check_audio(ep, labels)
-                audio_ok = True
-            except Exception as exc:
-                audio_error = str(exc)
+            sig_files = [aud_dir / name for name in ('captions.json', 'narration.wav', 'clean.wav', 'mix.wav')]
+            sig = (cur_sha, tuple((f.stat().st_mtime_ns, f.stat().st_size) if f.is_file() else (0, 0) for f in sig_files))
+            cached = _AUDIO_CHECK_CACHE.get(ep.id)
+            if cached and cached[0] == sig:
+                audio_ok, audio_error = cached[1], cached[2]
+            else:
+                try:
+                    check.check_audio(ep, labels)
+                    audio_ok = True
+                except Exception as exc:
+                    audio_error = str(exc)
+                _AUDIO_CHECK_CACHE[ep.id] = (sig, audio_ok, audio_error)
         else:
             audio_error = 'Fix script check first.'
     else:
@@ -576,7 +585,7 @@ def _script_handoff() -> dict | None:
     }
 
 
-def _write_script_brief(ids: list[str]) -> Path:
+def _write_script_brief(ids: list[str], *, free_opening: bool = False) -> Path:
     handoff = _script_handoff()
     if not handoff:
         raise ValueError(f'Single-agent mode. Configure {HANDOFF_FILE} to enable script handoffs.')
@@ -587,7 +596,7 @@ def _write_script_brief(ids: list[str]) -> Path:
     for number, pid in enumerate(ids, 1):
         if pid not in cards or not re.fullmatch(r'[a-z0-9-]+', pid):
             raise ValueError(f'Unknown or invalid pitch ID: {pid}')
-        card = cards[pid]
+        card = {**cards[pid], 'opening_policy': 'free', 'opening_prefix': ''} if free_opening else cards[pid]
         sections.append(review_prompts.handoff_card(card, number))
     brief = Path(handoff['brief'])
     content = '\n\n'.join([
@@ -1234,6 +1243,7 @@ pre.upload-pre{
 <link rel="stylesheet" href="/ui/media.css">
 <link rel="stylesheet" href="/ui/speech.css">
 <link rel="stylesheet" href="/ui/connections.css">
+<link rel="stylesheet" href="/ui/studio.css">
 </head>
 <body>
 <header id="app-header">
@@ -1313,7 +1323,7 @@ function listForTab(){
   if(S.tab==='ready') return all.filter(e=>e.has_ready);
   if(S.tab==='published') return all.filter(e=>e.is_published);
   if(S.tab==='scrapped') return all.filter(e=>e.is_scrapped);
-  if(['creator','skills'].includes(S.tab)) return [];
+  if(['creator','skills','studio'].includes(S.tab)) return [];
   return all.filter(e=>e.script_status!=='scrapped');
 }
 function pill(cls,txt){return `<span class="pill ${esc(cls)}">${esc(txt)}</span>`;}
@@ -1357,6 +1367,7 @@ async function load(keepId=true){
 function renderRail(){
   const rail=el('rail');
   if(S.tab==='skills'){Skills.rail(rail);return;}
+  if(S.tab==='studio'){rail.innerHTML='<div class="rail-head"><span>Studio Hub</span><span>Live</span></div><div class="muted" style="padding:8px 4px">Manage private channels, daily stats, viral niche radar, live harness heartbeats, and delegated stage prompts.</div>';return;}
   if(S.tab==='creator'){
     const head=`<div class="rail-head"><span>Saved Research</span><span>${S.research.length}</span></div>`;
     if(!S.research.length){rail.innerHTML=head+'<div class="muted" style="padding:8px 4px">No files in studio/Roblox Studio/research/ yet. Run a Stage 1 prompt to populate notes.</div>';return;}
@@ -1798,6 +1809,7 @@ function render(){
   const main=el('main');
   if(S.tab==='creator'){main.innerHTML=renderCreatorTab();Studio.creatorPreview();Studio.mounted();return;}
   if(S.tab==='skills'){Skills.render(main);Studio.mounted();return;}
+  if(S.tab==='studio'){StudioHub.render(main);Studio.mounted();return;}
   const ep=listForTab().find(e=>e.id===S.id);
   if(!ep){main.innerHTML='<div class="box flow"><h2>No items in this stage</h2><div class="muted">Register a script or start with an idea in Prompt Creator.</div><div><button class="btn primary" onclick="Studio.go(\'creator\')">Open Prompt Creator</button></div></div>';Studio.mounted();return;}
   if(S.tab==='scripts') main.innerHTML=renderScriptTab(ep);
@@ -1981,6 +1993,7 @@ document.addEventListener('keydown',ev=>{
 <script src="/ui/media.js"></script>
 <script src="/ui/speech.js"></script>
 <script src="/ui/skills.js"></script>
+<script src="/ui/studio.js"></script>
 <script src="/ui/agent.js"></script>
 <script src="/ui/workspace.js"></script>
 </body>
@@ -1991,6 +2004,10 @@ document.addEventListener('keydown',ev=>{
 def _post_workspace(area, action, body):
     if area == 'workspace':
         return _WORKSPACE.dispatch(action, body)
+    if area == 'studio':
+        with _STATE_LOCK:
+            _maybe_reload_catalog()
+            return review_studio.dispatch(action, body)
     if area == 'providers':
         return review_providers.dispatch(action, body)
     if area == 'media':
@@ -2210,7 +2227,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send_json(400, {'error': 'Expected a JSON object.'})
             return
-        match = re.fullmatch(r'/api/(workspace|providers|media|speech|skills|gates|prompts)/([a-z0-9_-]+)', route)
+        match = re.fullmatch(r'/api/(workspace|providers|media|speech|skills|gates|prompts|studio)/([a-z0-9_-]+)', route)
         if match:
             try:
                 payload = _post_workspace(*match.groups(), body)
@@ -2376,11 +2393,12 @@ if __name__ == '__main__':
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument('--inbox', action='store_true', help='Print actionable agent inbox and exit')
     mode.add_argument('--script-brief', nargs='+', metavar='ID', help='Export this pitch batch for the configured writer')
+    cli.add_argument('--free-opening', action='store_true', help='Use each pitch opening and voice in the script brief')
     cli.add_argument('--json', action='store_true', help='Output JSON when combined with --inbox')
     args = cli.parse_args()
     if args.script_brief:
         try:
-            print(f'Wrote {_write_script_brief(args.script_brief)}')
+            print(f'Wrote {_write_script_brief(args.script_brief, free_opening=args.free_opening)}')
         except (ValueError, OSError) as exc:
             cli.error(str(exc))
     elif args.inbox:

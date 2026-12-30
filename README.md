@@ -4,6 +4,8 @@ Render vertical **9:16** shorts (`1080x1920`) and **16:9** anthologies (`1920x10
 
 Install Blender 5.3 for the default renderer. No Node.js, Roblox Studio, cloud rendering or paid voice service is required. Both **Roblox Studio MCP** and **Blender MCP** are optional authoring tools.
 
+> **Main command center:** Launch **`Open-Review-App.cmd`** to run the toolkit day-to-day. The localhost Review App is where you manage private channels across any genre, pull daily stats and activate the daily loop, track viral niche channels and ideas (**Viral Niche Radar**), monitor live harness activity (`OMP`, `Antigravity`, `Claude`, `Freehand`), generate token-efficient delegated stage prompts, review scripts and dailies, run targeted retakes and voice auditions, and approve cuts for publishing.
+
 ## What this toolkit does (and why it exists)
 
 Most creators run into two walls with AI video workflows:
@@ -13,6 +15,7 @@ Most creators run into two walls with AI video workflows:
 This toolkit solves both by building episodes out of **modular `65-90s` 3D scenes** rendered natively at **both `9:16` and `16:9`**:
 - **One creative asset feeds both payouts:** Ship each `65-90s` chapter natively in `9:16` (`TikTok.mp4` for `61s+` TikTok Creator Rewards, Shorts, and Reels) to find hits quickly, then render 4-6 winners in native `16:9` (`YouTube.mp4`) and stitch them with `src/compile_longform.py` into an **8-10+ minute YouTube Long-Form anthology** with mid-roll ad eligibility and `youtube-chapters.txt`.
 - **Built-in retention & monetization discipline:** Tracks your median ("Normal") views, spots `>=3x` median hits for 5-video follow-up streaks, verifies Frame 1 (`0.0s`) works with the sound muted (`frame1-hook.png`), flags >12-15s flat pacing stretches (`src/check.py`), and verifies 3D motion telemetry (`src/motion_qa.py`) before spending time on full renders.
+- **Review App as the single command center:** `Open-Review-App.cmd` unifies channel management, daily loop activation, genre-reusable Viral Niche Radar, live harness heartbeats, delegated stage prompts, script/dailies review, targeted retakes, and voice auditions in one local browser workspace.
 - **Public vs. private boundaries:** The public repository excludes production files by default. You choose whether to sync work with collaborators or send selected material to a provider.
 
 ## How the workflow runs end-to-end
@@ -220,10 +223,10 @@ Git ignores everything by default (`*` in `.gitignore`) and allowlists only reus
 | `studio.cmd`, `bootstrap.ps1`, `requirements.txt` | Portable `uv` bootstrapper and isolated Python 3.12 virtual environment runner |
 | `src/three_engine/`, `src/three_render.py` | Offline vendored Three.js (MIT, `three@0.174.0`, `GLTFLoader`, `RoundedBoxGeometry`, `EffectComposer` + `UnrealBloomPass`), WebGL2 `stage_host.html` (`9:16` & `16:9` + `roblox`/`lowpoly`/`analog` styles + subtle edge vignette + interactive scrubber), beveled Roblox-style `avatars.js` (`RoundedBoxGeometry` limbs/head, procedural flannel/hoodie/jacket/stripes outfits, elbows/knees, 9 hairstyles incl. hood, flush transparent `CanvasTexture` faces), `motion.js` (velocity-continuous `keyframes` + acting clips), `props.js` (procedural wood/tile PBR textures, rooms/crates/lamps/props, and `loadGLB` with deterministic `THREE.AnimationMixer` playback via `setAnimationTime(t)`), `demo_scene.js`, and headless Playwright/Edge GPU driver |
 | `src/motion.py`, `src/roblox_motion.luau`, `src/roblox_actors.luau`, `src/studio_capture.py` | Python motion helpers, Roblox Studio Luau rig/IK/telemetry helpers, clip-driven Studio actors (catalog avatars, block-head faces, scrubbed `AnimationTrack`s), and a persistent StudioMCP capture client |
-| `src/monsters.py`, `src/motion_qa.py`, `src/video_review.py`, `src/channel_metrics.py` | Local Monster Vault CLI, automated Motion QA telemetry/frame checker (`motion_strip.jpg`), post-render MP4 forensics extractor (`sheet_*.jpg`), and median/3x-hit/streak analyzer |
+| `src/monsters.py`, `src/motion_qa.py`, `src/video_review.py`, `src/channel_metrics.py`, `src/channel_sync.py`, `src/daily_loop.py` | Local Monster Vault CLI, automated Motion QA telemetry/frame checker (`motion_strip.jpg`), post-render MP4 forensics extractor (`sheet_*.jpg`), median/3x-hit/streak analyzer, private per-user daily channel stats puller, and autonomous daily viral-experiment loop orchestrator |
 | `src/narration.py`, `src/audio.py`, `src/soundtrack.py` | Cached local Kokoro (`classic` and `adam`) speech synthesis, foley mixer, and animated caption timing (`captions.json`) |
 | `src/check.py`, `src/editor.py`, `src/render.py`, `src/thumbnail.py`, `src/compile_longform.py` | Pre-render + pacing validation, Frame-1 muted hook + 20-panel storyboards, `9:16` + `16:9` H.264 encoding, covers, and 8-10+ min YouTube anthology compiler |
-| `src/stories.py`, `src/publish.py`, `src/review_app.py` | Private `src/productions/` loader, SHA-256 manifests, `published-videos/` cleanup, localhost review UI, `--inbox`, and Prompt Creator |
+| `src/stories.py`, `src/publish.py`, `src/review_app.py`, `src/review_studio.py` | Private `src/productions/` loader, SHA-256 manifests, `published-videos/` cleanup, localhost review UI, `--inbox`, Prompt Creator, and **Channels & Agents** control hub (daily loop, Viral Niche Radar, live harness heartbeats, delegated stage prompts) |
 | `src/roblox_studio_mcp.cmd`, `src/roblox_studio_mcp.py`, `src/blender_mcp.py` | Optional Windows launchers, health checks (`--check`), and harness MCP config writers for Roblox Studio and Blender |
 | `AGENTS.md`, `templates/`, `.agents/skills/` | Shared workspace rules, blank Markdown/production/monster/channel templates, and reusable agent skills |
 
@@ -232,6 +235,7 @@ Git ignores everything by default (`*` in `.gitignore`) and allowlists only reus
 | Skill | Purpose |
 | --- | --- |
 | `.agents/skills/channel-growth/` | Three-stage growth skill (kept in one skill to save agent context): **(A1)** `channel_metrics.py` median/3x-hit/streak audit + hooks + 3 sound recommendations, **(A2)** pre-audio viral script benchmark against TikTok/Shorts/Reels, and **(B)** platform upload packages. |
+| `.agents/skills/daily-autonomous-loop/` | Opt-in daily viral-experiment production loop using private `work/channels.json` stats, hard model and animation QA gates (max 2 auto-retakes), and review-only stop boundary. |
 | `.agents/skills/media-researcher/` | Researches genre mechanics, writes 5 original pitches aligned with the chosen hook/sound brief, and runs the 5-point Story Clarity Audit + cold read. |
 | `.agents/skills/creature-foundry/` | Sources and generates 3D monsters via local Monster Vault (`src/monsters.py`), 2D concept sheets, Roblox Studio free generators (`generate_avatar` / `generate_mesh`), Creator Store assets, or optional Blender MCP. |
 | `.agents/skills/lowpoly-analog-horror/` | Guides PS1 low-poly and VHS/CRT analog horror builds (`style='lowpoly'` / `'analog'`) using Three.js retro modes and optional Blender MCP `.glb` exports. |
@@ -341,6 +345,22 @@ Open this repository in any coding agent workspace (OMP, Codex CLI, Claude Code,
 8. **Review a finished MP4 and generate a targeted OMP retake prompt (`video-critic`)**
 
    > Follow `.agents/skills/video-critic/SKILL.md`. Run `studio.cmd src/video_review.py review/<slug>/TikTok.mp4`, inspect every generated contact sheet and key still, compare what is on screen against the burned-in captions, list what works alongside exact timestamped defects, and give me a single copy-paste retake prompt for OMP that checks a compact 4-6 still sheet before re-rendering video.
+
+## Automated daily viral-experiment loop (opt-in)
+
+New users supply their own channels privately. Channel handles, URLs, sync logs, and daily briefs stay in git-ignored `work/` files and never enter Git.
+
+```bat
+studio.cmd src/channel_sync.py setup
+studio.cmd src/daily_loop.py prepare
+studio.cmd src/daily_loop.py gate --episode <id> --video review/<slug>/TikTok.mp4
+studio.cmd src/daily_loop.py schedule --time 08:00
+```
+
+- `channel_sync.py setup` prompts for YouTube, TikTok, and Instagram handles/URLs and saves them locally to `work/channels.json`. If TikTok or Instagram gates automated access with a login wall or anti-bot challenge, the puller logs a warning (never bypassing) and accepts CSV/JSON exports via `studio.cmd src/channel_sync.py import --platform <p> --file <path>`.
+- `daily_loop.py prepare` pulls daily stats into `work/channel-profile.json`, detects `>=3x` median hit streaks, lists approved Monster Vault rigs, and writes `work/daily-loop/brief-YYYY-MM-DD.md` plus `agent-prompt.md`.
+- `daily_loop.py gate` runs script/pacing, model/Monster Vault, `motion_qa.py`, and `video_review.py` checks and writes `review/<slug>/loop-qa.json`. Add `--apply` to `schedule` to register the Windows Task Scheduler job, or use `/schedule` with the printed prompt. Autonomous runs stop strictly at `review/<slug>/` and never auto-publish.
+- Manage all of this from the **Channels & Agents** tab inside `Open-Review-App.cmd` (`src/review_studio.py`): add channels tagged by niche (`horror`, `comedy`, or any custom genre), pull stats and prepare daily briefs, track viral competitor channels/ideas in the **Viral Niche Radar**, view live heartbeats across `OMP`, `Antigravity`, `Claude`, and `Freehand`, and copy token-efficient single-stage delegated prompts.
 
 ## Optional script handoff (split writer mode)
 

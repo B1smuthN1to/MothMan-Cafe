@@ -1,0 +1,584 @@
+"""Review App backend for channels, daily loop, viral niche radar, harnesses, and delegated prompts."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+from uuid import uuid4
+
+import channel_metrics
+import channel_sync
+import daily_loop
+from review_store import read_json, write_json
+
+ROOT = Path(__file__).resolve().parent.parent
+RADAR_FILE = ROOT / 'work' / 'viral-radar.json'
+ACTIVITY_FILE = ROOT / 'work' / 'harness-activity.json'
+ROUTING_FILE = ROOT / 'work' / 'agent-routing.json'
+HANDOFF_FILE = ROOT / 'work' / 'script-handoff.json'
+
+KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand')
+VALID_STATUSES = ('idle', 'running', 'waiting', 'blocked', 'done')
+VALID_TIERS = ('lightweight', 'balanced', 'heavy')
+IDEA_STATUSES = ('watch', 'queued', 'tested')
+DEFAULT_NICHES = ('horror', 'comedy')
+
+DEFAULT_ROUTING = {
+    'research_radar': {
+        'harness': 'Antigravity',
+        'tier': 'lightweight',
+        'goal': 'Pull daily stats, scan viral niche channels/ideas, pick 1 experiment.',
+    },
+    'script': {
+        'harness': 'Antigravity',
+        'tier': 'balanced',
+        'goal': 'Draft 61s+ script, run check.py + cold read, zero bloat.',
+    },
+    'model_rig': {
+        'harness': 'Claude',
+        'tier': 'balanced',
+        'goal': 'Reuse Monster Vault or build/validate rigged model; 1 clean still.',
+    },
+    'animation_qa': {
+        'harness': 'Claude',
+        'tier': 'balanced',
+        'goal': 'Block motion, 2-5s previews, motion_qa.py, max 2 targeted retakes.',
+    },
+    'render_critic': {
+        'harness': 'Claude',
+        'tier': 'lightweight',
+        'goal': 'Fast VHS EEVEE budget, daily_loop.py gate, video_review.py, stop at review/.',
+    },
+}
+
+_STAGE_ORDER = ('research_radar', 'script', 'model_rig', 'animation_qa', 'render_critic')
+_STAGE_LABELS = {
+    'research_radar': 'Research & Viral Radar',
+    'script': 'Script & Pacing Check',
+    'model_rig': 'Model & Rig Gate',
+    'animation_qa': 'Animation & Motion QA',
+    'render_critic': 'Render & Final Cut Critic',
+}
+_STAGE_INSTRUCTIONS = {
+    'research_radar': (
+        'Run `studio.cmd src/daily_loop.py prepare` (or read `work/daily-loop/brief-*.md`). '
+        'Research 3-5 recent viral videos on TikTok, Instagram Reels, and YouTube Shorts for this niche. '
+        'Log standout channels and hook patterns into the Viral Niche Radar (or return JSON/bullets in <=12 lines) '
+        'and pick ONE original 61s+ experiment. Stop before scripting.'
+    ),
+    'script': (
+        'Use only the selected idea/brief and `templates/production.md`. '
+        'Draft ONE self-contained 61s+ script (hook <=4.5s / <=14 words, visual beat shift every 10-15s, '
+        'planted payoff, straight quotes, no AI filler prose). Run `studio.cmd src/check.py <ID>`, '
+        'synthesize audio via `studio.cmd src/audio.py <ID>`, and verify `check.py <ID> --audio`. '
+        'Do not create 3D scenes or render.'
+    ),
+    'model_rig': (
+        'Run `studio.cmd src/monsters.py list` first and reuse approved assets whenever possible. '
+        'Never build hero creatures from bare stick blocks. Verify rig capability (`Rig.inspect` or Blender '
+        'armature/shape keys), keep silhouette contrast readable on phone screens, and produce ONE clean test still. '
+        'Stop before full animation.'
+    ),
+    'animation_qa': (
+        'Load only `animation-craft`, `creature-animation` (if non-human), and `animation-qa`. '
+        'Block weighted poses and render short 2-5s motion tests. Run `studio.cmd src/motion_qa.py` on telemetry '
+        'and preview frames, inspect the contact strip, and allow at most 2 targeted retakes on affected beats only. '
+        'Reuse approved clips and do not rewrite the scene script.'
+    ),
+    'render_critic': (
+        'Use the fast VHS EEVEE budget (`540x960` or `960x540`, `taa_render_samples=5-8`, '
+        '`use_motion_blur=False`, `volumetric_tile_size=\'4\'`, `volumetric_samples=96`, '
+        '`use_persistent_data=True`, PNG `compression=1`). Reuse approved `motion-tests/` frames. '
+        'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
+        '`video_review.py` contact sheets, do at most 2 targeted retakes, update `manifest.json` (`publish.py`), '
+        'and STOP at `review/<slug>/`. Never auto-approve or auto-publish.'
+    ),
+}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _clean_niche(raw: str | None) -> str:
+    val = re.sub(r'[^a-z0-9_-]+', '-', str(raw or 'horror').strip().lower()).strip('-')
+    return val or 'horror'
+
+
+def _clean_text(raw: str | None, limit: int = 240) -> str:
+    return ' '.join(str(raw or '').split())[:limit]
+
+
+def _load_radar(path: Path) -> dict:
+    data = read_json(path, {'version': 1, 'channels': [], 'ideas': []})
+    if not isinstance(data, dict):
+        data = {'version': 1, 'channels': [], 'ideas': []}
+    data.setdefault('channels', [])
+    data.setdefault('ideas', [])
+    return data
+
+
+def _load_activity(path: Path) -> dict:
+    data = read_json(path, {'version': 1, 'harnesses': {}})
+    if not isinstance(data, dict) or not isinstance(data.get('harnesses'), dict):
+        return {'version': 1, 'harnesses': {}}
+    return data
+
+
+def _load_routing(path: Path) -> dict:
+    saved = read_json(path, {})
+    merged = {}
+    for stage in _STAGE_ORDER:
+        base = dict(DEFAULT_ROUTING[stage])
+        cur = saved.get(stage) if isinstance(saved, dict) else None
+        if isinstance(cur, dict):
+            if cur.get('harness'):
+                base['harness'] = _clean_text(cur['harness'], 40)
+            if cur.get('tier') in VALID_TIERS:
+                base['tier'] = cur['tier']
+            if cur.get('goal'):
+                base['goal'] = _clean_text(cur['goal'], 200)
+        base['label'] = _STAGE_LABELS[stage]
+        merged[stage] = base
+    return merged
+
+
+def _latest_brief(loop_dir: Path) -> dict | None:
+    if not loop_dir.is_dir():
+        return None
+    briefs = sorted(loop_dir.glob('brief-*.json'))
+    if not briefs:
+        return None
+    try:
+        return json.loads(briefs[-1].read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _last_sync_history(history_path: Path, limit: int = 5) -> list[dict]:
+    if not history_path.is_file():
+        return []
+    lines = [ln for ln in history_path.read_text(encoding='utf-8').splitlines() if ln.strip()]
+    out = []
+    for ln in reversed(lines[-limit:]):
+        try:
+            out.append(json.loads(ln))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def _harness_snapshot(activity_path: Path) -> list[dict]:
+    raw = _load_activity(activity_path)['harnesses']
+    names = list(KNOWN_HARNESSES) + [k for k in sorted(raw) if k not in KNOWN_HARNESSES]
+    out = []
+    for name in names:
+        rec = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        out.append({
+            'harness': name,
+            'stage': rec.get('stage', 'idle'),
+            'episode': rec.get('episode', ''),
+            'status': rec.get('status', 'idle') if rec.get('status') in VALID_STATUSES else 'idle',
+            'tier': rec.get('tier', '') if rec.get('tier') in ('', *VALID_TIERS) else '',
+            'note': rec.get('note', ''),
+            'updated_at': rec.get('updated_at', ''),
+        })
+    return out
+
+
+def build_state(
+    *,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+    profile_path: Path = channel_metrics.DEFAULT_PROFILE,
+    history_path: Path = channel_sync.DEFAULT_HISTORY,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+    radar_path: Path = RADAR_FILE,
+    activity_path: Path = ACTIVITY_FILE,
+    routing_path: Path = ROUTING_FILE,
+    handoff_path: Path = HANDOFF_FILE,
+) -> dict:
+    channels = channel_sync.load_channels(channels_path).get('channels') or []
+    for c in channels:
+        c.setdefault('niche', 'horror')
+    profile = channel_metrics.load_profile(profile_path)
+    metrics = channel_metrics.generate_report(profile)
+    radar = _load_radar(radar_path)
+    niches = sorted({
+        *DEFAULT_NICHES,
+        *(c.get('niche', 'horror') for c in channels),
+        *(r.get('niche', 'horror') for r in radar['channels']),
+        *(i.get('niche', 'horror') for i in radar['ideas']),
+    })
+    handoff = read_json(handoff_path, None)
+    return {
+        'niches': niches,
+        'channels': channels,
+        'metrics': metrics,
+        'sync_history': _last_sync_history(history_path),
+        'latest_brief': _latest_brief(loop_dir),
+        'radar': radar,
+        'harnesses': _harness_snapshot(activity_path),
+        'routing': _load_routing(routing_path),
+        'stage_order': list(_STAGE_ORDER),
+        'known_harnesses': list(KNOWN_HARNESSES),
+        'schedule': daily_loop.schedule_command('08:00', '', apply=False),
+        'handoff': handoff,
+    }
+
+
+def _update_harness(
+    activity_path: Path,
+    *,
+    harness: str,
+    stage: str = 'idle',
+    status: str = 'running',
+    episode: str = '',
+    tier: str = '',
+    note: str = '',
+) -> dict:
+    name = _clean_text(harness, 40)
+    if not name:
+        raise ValueError('Harness name is required.')
+    clean_status = status.strip().lower()
+    if clean_status not in VALID_STATUSES:
+        raise ValueError(f'Status must be one of: {", ".join(VALID_STATUSES)}')
+    clean_tier = tier.strip().lower()
+    if clean_tier and clean_tier not in VALID_TIERS:
+        raise ValueError(f'Tier must be one of: {", ".join(VALID_TIERS)}')
+    data = _load_activity(activity_path)
+    entry = {
+        'stage': _clean_text(stage, 60) or 'idle',
+        'status': clean_status,
+        'episode': _clean_text(episode, 80),
+        'tier': clean_tier,
+        'note': _clean_text(note, 220),
+        'updated_at': _now_iso(),
+    }
+    data['harnesses'][name] = entry
+    write_json(activity_path, data)
+    return {'harness': name, **entry}
+
+
+def build_stage_prompt(
+    stage: str,
+    *,
+    niche: str = 'horror',
+    episode_id: str = '',
+    idea: dict | None = None,
+    routing_path: Path = ROUTING_FILE,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+) -> dict:
+    if stage == 'radar_research':
+        clean_niche = _clean_niche(niche)
+        text = (
+            f"Run Viral Niche Radar research for niche `{clean_niche}`.\n"
+            "Token budget: lightweight. Return concise findings only (<=20 lines). Do not script or render.\n\n"
+            f"1. Find 3-5 recent viral short-form channels/videos on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}`.\n"
+            "2. For each channel list: platform, handle/URL, and why it performs (hook speed, visual style, series format).\n"
+            "3. For each viral video/idea list: title, hook pattern (first 3s), estimated view tier, and ONE original twist we can test.\n"
+            "4. Stop after returning the radar list so I can add winners into the Review App."
+        )
+        return {'stage': stage, 'harness': 'Antigravity', 'tier': 'lightweight', 'text': text}
+
+    if stage not in _STAGE_ORDER:
+        raise ValueError(f'Unknown stage {stage!r}.')
+    routing = _load_routing(routing_path)[stage]
+    clean_niche = _clean_niche(niche)
+    ep = _clean_text(episode_id, 80) or '<ID>'
+    brief = _latest_brief(loop_dir)
+    lines = [
+        f"# Delegated Stage: {_STAGE_LABELS[stage]} ({routing['harness']} | tier: {routing['tier']})",
+        f"Niche: `{clean_niche}` | Episode: `{ep}`",
+        '',
+        '## Live status heartbeat (run at start & finish)',
+        f"`studio.cmd src/review_studio.py heartbeat --harness \"{routing['harness']}\" --stage {stage} --status running --episode \"{ep}\" --tier {routing['tier']}`",
+        f"`studio.cmd src/review_studio.py heartbeat --harness \"{routing['harness']}\" --stage {stage} --status done --episode \"{ep}\" --tier {routing['tier']}`",
+        '',
+        '## Scope',
+        _STAGE_INSTRUCTIONS[stage].replace('<ID>', ep),
+    ]
+    if brief and stage in ('research_radar', 'script'):
+        lines.extend([
+            '',
+            f"Current daily brief mode: `{brief['directive']['mode']}` (read `work/daily-loop/brief-{brief['date']}.md` only, not full project history).",
+        ])
+    if idea:
+        lines.extend([
+            '',
+            '## Selected Viral Idea',
+            f"- Title: {idea.get('title', '')}",
+            f"- Platform: {idea.get('platform', '')} | Hook pattern: {idea.get('hook_pattern', '')}",
+            f"- Views note: {idea.get('views_note', '')}",
+        ])
+    lines.extend([
+        '',
+        '## Token-efficiency & safety rules',
+        '- Read ONLY the files needed for this single stage. Never load full repo history or unrelated episodes.',
+        '- Reuse approved Monster Vault rigs, clips, and audio stems. Never spawn dozens of throwaway helper scripts.',
+        '- Keep summary reply to <=6 lines: changed paths, QA output, blockers, and next stage.',
+        '- Stop strictly at `review/<slug>/`. Never auto-approve or auto-publish.',
+    ])
+    return {'stage': stage, 'harness': routing['harness'], 'tier': routing['tier'], 'text': '\n'.join(lines)}
+
+
+def dispatch(
+    action: str,
+    body: dict,
+    *,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+    profile_path: Path = channel_metrics.DEFAULT_PROFILE,
+    history_path: Path = channel_sync.DEFAULT_HISTORY,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+    radar_path: Path = RADAR_FILE,
+    activity_path: Path = ACTIVITY_FILE,
+    routing_path: Path = ROUTING_FILE,
+    handoff_path: Path = HANDOFF_FILE,
+    fetcher=None,
+) -> dict:
+    def _state():
+        return build_state(
+            channels_path=channels_path,
+            profile_path=profile_path,
+            history_path=history_path,
+            loop_dir=loop_dir,
+            radar_path=radar_path,
+            activity_path=activity_path,
+            routing_path=routing_path,
+            handoff_path=handoff_path,
+        )
+
+    if action == 'state':
+        return _state()
+
+    if action == 'channel_add':
+        channel_sync.upsert_channel(
+            str(body.get('platform', '')),
+            str(body.get('url', '')),
+            str(body.get('series_format', 'default')),
+            niche=_clean_niche(body.get('niche', 'horror')),
+            channels_path=channels_path,
+        )
+        return _state()
+
+    if action == 'channel_remove':
+        channel_sync.remove_channel(
+            str(body.get('platform', '')),
+            str(body.get('url', '')),
+            channels_path=channels_path,
+        )
+        return _state()
+
+    if action == 'channel_pull':
+        plat = str(body.get('platform', 'all')).strip().lower() or 'all'
+        pull = channel_sync.pull_all(
+            channels_path=channels_path,
+            profile_path=profile_path,
+            history_path=history_path,
+            platform=plat,
+            fetcher=fetcher,
+        )
+        return {'pull': pull, 'state': _state()}
+
+    if action == 'loop_prepare':
+        brief = daily_loop.prepare_daily_brief(
+            channels_path=channels_path,
+            profile_path=profile_path,
+            history_path=history_path,
+            loop_dir=loop_dir,
+            skip_pull=bool(body.get('skip_pull', False)),
+            fetcher=fetcher,
+        )
+        return {'brief': brief, 'state': _state()}
+
+    if action == 'loop_schedule':
+        time_hhmm = _clean_text(body.get('time', '08:00'), 5) or '08:00'
+        if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', time_hhmm):
+            raise ValueError('Use 24-hour HH:MM time (for example 08:00).')
+        agent_cmd = _clean_text(body.get('agent_cmd', ''), 240)
+        return daily_loop.schedule_command(time_hhmm, agent_cmd, apply=bool(body.get('apply', False)))
+
+    if action == 'radar_add_channel':
+        plat = str(body.get('platform', 'youtube')).strip().lower()
+        if plat not in channel_sync.VALID_PLATFORMS:
+            raise ValueError(f'Unsupported platform: {plat}')
+        handle = _clean_text(body.get('handle', ''), 120)
+        url = _clean_text(body.get('url', ''), 300)
+        if not handle and not url:
+            raise ValueError('Provide a handle or URL for the viral channel.')
+        radar = _load_radar(radar_path)
+        radar['channels'].append({
+            'id': uuid4().hex[:10],
+            'platform': plat,
+            'handle': handle or url,
+            'url': url,
+            'niche': _clean_niche(body.get('niche', 'horror')),
+            'why_viral': _clean_text(body.get('why_viral', ''), 300),
+            'added_at': _now_iso(),
+        })
+        write_json(radar_path, radar)
+        return _state()
+
+    if action == 'radar_remove_channel':
+        cid = str(body.get('id', ''))
+        radar = _load_radar(radar_path)
+        radar['channels'] = [c for c in radar['channels'] if c.get('id') != cid]
+        write_json(radar_path, radar)
+        return _state()
+
+    if action == 'radar_add_idea':
+        title = _clean_text(body.get('title', ''), 160)
+        if not title:
+            raise ValueError('Idea title is required.')
+        plat = str(body.get('platform', 'tiktok')).strip().lower()
+        if plat not in channel_sync.VALID_PLATFORMS:
+            raise ValueError(f'Unsupported platform: {plat}')
+        status = str(body.get('status', 'watch')).strip().lower()
+        if status not in IDEA_STATUSES:
+            status = 'watch'
+        radar = _load_radar(radar_path)
+        radar['ideas'].append({
+            'id': uuid4().hex[:10],
+            'niche': _clean_niche(body.get('niche', 'horror')),
+            'title': title,
+            'platform': plat,
+            'hook_pattern': _clean_text(body.get('hook_pattern', ''), 240),
+            'source_url': _clean_text(body.get('source_url', ''), 300),
+            'views_note': _clean_text(body.get('views_note', ''), 80),
+            'status': status,
+            'added_at': _now_iso(),
+        })
+        write_json(radar_path, radar)
+        return _state()
+
+    if action == 'radar_update_idea':
+        iid = str(body.get('id', ''))
+        status = str(body.get('status', '')).strip().lower()
+        if status not in IDEA_STATUSES:
+            raise ValueError(f'Status must be one of: {", ".join(IDEA_STATUSES)}')
+        radar = _load_radar(radar_path)
+        for idea in radar['ideas']:
+            if idea.get('id') == iid:
+                idea['status'] = status
+                break
+        write_json(radar_path, radar)
+        return _state()
+
+    if action == 'radar_remove_idea':
+        iid = str(body.get('id', ''))
+        radar = _load_radar(radar_path)
+        radar['ideas'] = [i for i in radar['ideas'] if i.get('id') != iid]
+        write_json(radar_path, radar)
+        return _state()
+
+    if action == 'harness_update':
+        _update_harness(
+            activity_path,
+            harness=str(body.get('harness', '')),
+            stage=str(body.get('stage', 'idle')),
+            status=str(body.get('status', 'idle')),
+            episode=str(body.get('episode', '')),
+            tier=str(body.get('tier', '')),
+            note=str(body.get('note', '')),
+        )
+        return _state()
+
+    if action == 'harness_clear':
+        name = _clean_text(body.get('harness', ''), 40)
+        data = _load_activity(activity_path)
+        data['harnesses'].pop(name, None)
+        write_json(activity_path, data)
+        return _state()
+
+    if action == 'routing_save':
+        incoming = body.get('routing')
+        if not isinstance(incoming, dict):
+            raise ValueError('Expected a routing object.')
+        saved = {}
+        for stage in _STAGE_ORDER:
+            raw = incoming.get(stage)
+            if not isinstance(raw, dict):
+                saved[stage] = dict(DEFAULT_ROUTING[stage])
+                continue
+            tier = str(raw.get('tier', DEFAULT_ROUTING[stage]['tier'])).strip().lower()
+            if tier not in VALID_TIERS:
+                raise ValueError(f'Invalid tier {tier!r} for {stage}.')
+            harness = _clean_text(raw.get('harness') or DEFAULT_ROUTING[stage]['harness'], 40)
+            goal = _clean_text(raw.get('goal') or DEFAULT_ROUTING[stage]['goal'], 200)
+            saved[stage] = {'harness': harness, 'tier': tier, 'goal': goal}
+        write_json(routing_path, saved)
+        if body.get('sync_handoff'):
+            producer = _clean_text(body.get('producer') or saved['model_rig']['harness'], 40)
+            writer = _clean_text(body.get('writer') or saved['script']['harness'], 40)
+            write_json(handoff_path, {'producer': producer, 'writer': writer})
+        return _state()
+
+    if action == 'stage_prompt':
+        stage = str(body.get('stage', '')).strip()
+        idea = None
+        idea_id = str(body.get('idea_id', '')).strip()
+        if idea_id:
+            radar = _load_radar(radar_path)
+            idea = next((i for i in radar['ideas'] if i.get('id') == idea_id), None)
+        return build_stage_prompt(
+            stage,
+            niche=str(body.get('niche', 'horror')),
+            episode_id=str(body.get('episode_id', '')),
+            idea=idea,
+            routing_path=routing_path,
+            loop_dir=loop_dir,
+        )
+
+    raise ValueError(f'Unknown studio action: {action}')
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command')
+
+    p_hb = sub.add_parser('heartbeat', help='Record live harness activity for the Review App')
+    p_hb.add_argument('--harness', required=True, help='Harness name (e.g. Antigravity, Claude, OMP, Freehand)')
+    p_hb.add_argument('--stage', required=True, help='Stage or task label')
+    p_hb.add_argument('--status', required=True, choices=VALID_STATUSES)
+    p_hb.add_argument('--episode', default='')
+    p_hb.add_argument('--tier', default='', choices=('', *VALID_TIERS))
+    p_hb.add_argument('--note', default='')
+
+    sub.add_parser('status', help='Print configured harnesses, routing, and radar counts')
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cmd = args.command or 'status'
+    if cmd == 'heartbeat':
+        entry = _update_harness(
+            ACTIVITY_FILE,
+            harness=args.harness,
+            stage=args.stage,
+            status=args.status,
+            episode=args.episode,
+            tier=args.tier,
+            note=args.note,
+        )
+        print(f"[{entry['harness']}] {entry['stage']} -> {entry['status']} ({entry['episode'] or 'no episode'})")
+        return 0
+    if cmd == 'status':
+        st = build_state()
+        print(f"Channels: {len(st['channels'])} | Niches: {', '.join(st['niches'])}")
+        print(f"Radar: {len(st['radar']['channels'])} channel(s), {len(st['radar']['ideas'])} idea(s)")
+        print('Harnesses:')
+        for h in st['harnesses']:
+            print(f"  {h['harness']:14} status={h['status']:8} stage={h['stage']:16} ep={h['episode'] or '-'}")
+        print('Routing:')
+        for s in st['stage_order']:
+            r = st['routing'][s]
+            print(f"  {s:16} -> {r['harness']:12} ({r['tier']})")
+        return 0
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
