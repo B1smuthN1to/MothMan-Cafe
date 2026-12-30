@@ -297,6 +297,16 @@ class SocialUploadTests(unittest.TestCase):
             self.assertIsNotNone(found)
             self.assertEqual(found[0]['id'], tt['id'])
             self.assertEqual(found[1]['access_token'], 'tt-tok')
+            self.assertTrue(social_accounts._is_token_expiring('2020-01-01T00:00:00Z'))
+            self.assertFalse(social_accounts._is_token_expiring('2099-01-01T00:00:00Z'))
+            self.assertFalse(social_accounts._is_token_expiring(''))
+            tt_ref = social_accounts.save_account({
+                'platform': 'tiktok', 'name': 'TT Refresh', 'client_id': 'tt-key',
+                'access_token': 'tt-tok-2', 'refresh_token': 'tt-ref-2',
+            })
+            found_ref = social_accounts.find_connected_account('tiktok', 'TT Refresh')
+            self.assertIsNotNone(found_ref)
+            self.assertEqual(found_ref[0]['id'], tt_ref['id'])
             self.assertIn('SELF_ONLY', tt_probe['account']['extra']['creator_info']['privacy_level_options'])
 
     def test_end_to_end_mocked_uploads_and_ticket_binding(self):

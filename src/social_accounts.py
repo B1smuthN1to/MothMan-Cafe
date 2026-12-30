@@ -895,6 +895,16 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
         return {'account': acc.summary(), 'probe': probe}
 
 
+def _is_token_expiring(expires_at: str, *, leeway_s: int = 300) -> bool:
+    if not expires_at:
+        return False
+    try:
+        dt = datetime.fromisoformat(str(expires_at).replace('Z', '+00:00'))
+        return dt <= datetime.now(timezone.utc) + timedelta(seconds=leeway_s)
+    except ValueError:
+        return False
+
+
 def find_connected_account(platform: str, handle: str = '') -> tuple[dict, dict] | None:
     """Return (account_summary, secrets) for a connected OAuth account on platform, refreshing TikTok if needed."""
     plat = platform.strip().lower()
@@ -922,7 +932,7 @@ def find_connected_account(platform: str, handle: str = '') -> tuple[dict, dict]
         if not sec.get('access_token') and not sec.get('refresh_token'):
             continue
         if plat == 'tiktok' and sec.get('refresh_token') and (
-            not sec.get('access_token') or _is_token_expiring(acc.expires_at)
+            not sec.get('access_token') or _is_token_expiring(acc.token_expires_at)
         ):
             try:
                 refresh_token(acc.id)
