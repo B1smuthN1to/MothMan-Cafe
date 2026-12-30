@@ -778,6 +778,8 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
         platform = acc.platform
         extra = dict(acc.extra)
         acct_id_val = acc.account_id
+        existing_handle = acc.handle
+        acct_scopes = list(acc.scopes)
         sec = resolve_secrets(account_id)
 
     token = sec.get('access_token', '')
@@ -829,7 +831,10 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
                        'extra': {**extra, 'ig_user_id': found_id}}
 
         else:
-            info_url = f'{api_base}/v2/user/info/?fields=open_id,display_name,username'
+            # `username` requires `user.info.profile`; `open_id,display_name` works with `user.info.basic`.
+            info_url = f'{api_base}/v2/user/info/?fields=open_id,display_name'
+            if 'user.info.profile' in acct_scopes:
+                info_url += ',username'
             status, _, raw = api_request(
                 'GET', info_url, platform,
                 headers={'Authorization': f'Bearer {token}'},
@@ -840,23 +845,32 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
             info_data = _parse_json_body(raw, 'TikTok user info probe')
             user = (info_data.get('data') or {}).get('user') or {}
             open_id = str(user.get('open_id') or extra.get('tiktok_open_id') or acct_id_val or '')
-            username = str(user.get('username') or user.get('display_name') or '')
-
-            creator_url = f'{api_base}/v2/post/publish/creator_info/query/'
-            c_status, _, c_raw = api_request(
-                'POST', creator_url, platform,
-                headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json; charset=UTF-8'},
-                body=b'{}',
-                allow_local=allow_local,
+            raw_username = str(user.get('username') or '').strip()
+            display_name = str(user.get('display_name') or '').strip()
+            resolved_handle = (
+                (f'@{raw_username}' if not raw_username.startswith('@') else raw_username)
+                if raw_username else (existing_handle or display_name)
             )
-            if not 200 <= c_status < 300:
-                raise ValueError(f'TikTok creator_info probe failed (HTTP {c_status}).')
-            creator_payload = _parse_json_body(c_raw, 'TikTok creator_info probe')
-            creator_info = creator_payload.get('data') if isinstance(creator_payload.get('data'), dict) else {}
-            probe.update(open_id=open_id, username=username, creator_info=creator_info)
+
+            creator_info: dict = {}
+            want_creator_info = (not acct_scopes) or ('video.publish' in acct_scopes)
+            if want_creator_info:
+                creator_url = f'{api_base}/v2/post/publish/creator_info/query/'
+                c_status, _, c_raw = api_request(
+                    'POST', creator_url, platform,
+                    headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json; charset=UTF-8'},
+                    body=b'{}',
+                    allow_local=allow_local,
+                )
+                if 200 <= c_status < 300:
+                    creator_payload = _parse_json_body(c_raw, 'TikTok creator_info probe')
+                    creator_info = creator_payload.get('data') if isinstance(creator_payload.get('data'), dict) else {}
+                elif c_status not in (401, 403) or 'video.publish' in acct_scopes:
+                    raise ValueError(f'TikTok creator_info probe failed (HTTP {c_status}).')
+            probe.update(open_id=open_id, username=raw_username or display_name, creator_info=creator_info)
             updates = {
                 'account_id': open_id,
-                'handle': f'@{username}' if username and not username.startswith('@') else username,
+                'handle': resolved_handle,
                 'extra': {**extra, 'tiktok_open_id': open_id, 'creator_info': creator_info},
             }
     except ValueError as exc:
