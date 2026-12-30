@@ -12,6 +12,8 @@ Use this skill only when the creator invokes the automated daily loop or runs a 
 - Report live harness status with `studio.cmd src/review_studio.py heartbeat --harness <name> --stage <stage> --status <running|waiting|blocked|done> --episode <ID>` at stage boundaries so the Review App shows what each harness is doing.
 - Never bypass CAPTCHAs, login walls, or anti-bot challenges. If TikTok or Instagram gates a public pull, report the warning and continue using cached metrics plus `channel_sync.py import`.
 - Stop strictly at `review/<slug>/` with `manifest.json` and `loop-qa.json`. Never call `publish.py approve` or publish automatically.
+- **Fix your own critique:** Never list concrete flaws you spotted and ask the creator whether to fix them. Implement fixes yourself within the 2-pass budget and re-verify before stopping at `review/<slug>/`.
+- Unused skills (such as `roblox-studio-engine` or `roblox-rigging`) can be toggled off in one click from the Review App **Skills** rail without editing bundled Markdown files.
 
 ## Loop procedure
 

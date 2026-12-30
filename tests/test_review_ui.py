@@ -196,7 +196,7 @@ class BrowserReview(unittest.TestCase):
         p.locator('#locks').fill('dialogue, music')
         copy=p.locator('#copy-request');expect(copy).to_be_enabled();copy.click()
         text=p.evaluate('navigator.clipboard.readText()')
-        self.assertEqual(text,p.locator('#preview-text').input_value())
+        self.assertEqual(text.replace('\r\n','\n'),p.locator('#preview-text').input_value())
         for word in ('00:12.400','00:15.000','[F1]','[A1]','region=', 'dialogue, music'):
             self.assertIn(word,text)
         self.assertNotIn('Unrelated reference.',text)

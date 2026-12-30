@@ -2180,6 +2180,15 @@ class ReviewHandler(BaseHTTPRequestHandler):
             valid = (valid and self.headers.get('X-Review-Token') == _LOCAL_TOKEN and
                      self.headers.get_content_type() == 'application/json')
         if not valid:
+            # Drain small bodies so Windows TCP closes cleanly instead of resetting with WinError 10053.
+            try:
+                raw_len = self.headers.get('Content-Length')
+                if raw_len and 'Transfer-Encoding' not in self.headers:
+                    n = int(raw_len)
+                    if 0 < n <= 4096:
+                        self.rfile.read(n)
+            except (ValueError, OSError):
+                pass
             self.close_connection = True
             self._send_json(403, {'error': 'Use the local Review App. Reload after restarting the server.'})
         return valid
