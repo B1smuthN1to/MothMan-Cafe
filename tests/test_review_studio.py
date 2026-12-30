@@ -290,6 +290,26 @@ class ReviewStudioTests(unittest.TestCase):
                 self.assertFalse(paused['schedule']['enabled'])
                 self.assertTrue(mock_run.called)
 
+            logged = review_studio.dispatch('channel_log_post', {
+                'platform': 'tiktok',
+                'series_format': 'analog-kaiju',
+                'bulk_text': 'Bridge Part 1, 14.5K, 68\nBridge Part 2, 2200, 64\n',
+            }, **kw)
+            self.assertEqual(logged['logged'], 2)
+            self.assertEqual(logged['state']['metrics']['platforms']['tiktok']['total_posts'], 2)
+
+            import base64, io, zipfile
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as zf:
+                zf.writestr('Overview.csv', '"Date","Video Views","Profile Views","Likes","Comments","Shares"\n"December 2","5000","200","400","10","25"\n')
+            imp = review_studio.dispatch('channel_import_file', {
+                'platform': 'tiktok',
+                'filename': 'Overview_test.zip',
+                'data_b64': base64.b64encode(buf.getvalue()).decode('ascii'),
+            }, **kw)
+            self.assertEqual(imp['imported']['kind'], 'overview')
+            self.assertEqual(imp['state']['daily_overview']['tiktok']['total_views'], 5000)
+
 
 if __name__ == '__main__':
     unittest.main()

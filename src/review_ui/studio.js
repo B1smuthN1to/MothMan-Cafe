@@ -44,10 +44,15 @@
   }
 
   function viewOverview(ctx) {
-    const { channels, radarChannels, radarIdeas, metrics, brief, lastSync, sched } = ctx;
+    const { channels, radarChannels, radarIdeas, metrics, dailyOverview, brief, lastSync, sched } = ctx;
     const plats = Object.entries(metrics.platforms || {});
     const streaks = plats.filter(([, info]) => info.streak_signal);
     const schedOn = Boolean(sched.enabled);
+    const overviewCards = Object.entries(dailyOverview || {}).map(([p, ov]) => `<div class="studio-card">
+      <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())} ${esc(ov.days || 0)}D OVERVIEW</span><span class="st-pill st-done">${esc(ov.active_days || 0)} active days</span></div>
+      <div class="studio-kpi">${esc(Number(ov.total_views || 0).toLocaleString())}</div>
+      <div class="studio-mono">views · ${esc(ov.like_rate_pct || 0)}% likes · ${esc(Number(ov.total_comments || 0).toLocaleString())} comments · ${esc(Number(ov.total_shares || 0).toLocaleString())} shares</div>
+    </div>`).join('');
     const kpis = plats.length
       ? plats.map(([p, info]) => `<div class="studio-card">
           <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())}</span>${info.streak_signal ? '<span class="st-pill st-done">Streak</span>' : '<span class="st-pill st-watch">Experiment</span>'}</div>
@@ -118,6 +123,22 @@
                 <button class="btn primary" type="submit">Save Channel</button>
               </form>
             </details>
+            ${channels.some(c => c.last_status === 'gated') ? '<div class="studio-mono">TikTok &amp; Instagram require login for automated web pulls (no bypass attempted). Paste exported counts below.</div>' : ''}
+            <details class="st-drawer">
+              <summary>Quick log / upload export (TikTok / Instagram)</summary>
+              <form class="studio-form" id="st-upload-form">
+                <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
+                <label>Format lane<input name="series_format" value="analog-kaiju"></label>
+                <label style="grid-column:1/-1">Upload Studio CSV / ZIP export<input type="file" name="file" accept=".csv,.zip,.json" required></label>
+                <button class="btn primary" type="submit">Upload Export</button>
+              </form>
+              <form class="studio-form" id="st-log-form" style="border-top:1px solid var(--line);margin-top:10px">
+                <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
+                <label>Format lane<input name="series_format" value="analog-kaiju"></label>
+                <label style="grid-column:1/-1">Or paste one post per line: <code>Title, views, seconds</code><textarea name="bulk_text" rows="3" placeholder="My Short Title, 12400, 68&#10;Part 2, 42.5K, 65" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:7px 9px;font-family:var(--mono);font-size:.8rem"></textarea></label>
+                <button class="btn ok" type="submit">Log Stats</button>
+              </form>
+            </details>
           </div>
 
           <div class="studio-card" style="gap:10px">
@@ -151,7 +172,7 @@
       </div>
 
       ${streaks.map(([p, info]) => `<div class="studio-item"><span><strong>${esc(p.toUpperCase())} HIT STREAK:</strong> ${esc(info.streak_signal)}</span></div>`).join('')}
-      <div class="studio-grid">${kpis}</div>
+      <div class="studio-grid">${overviewCards}${kpis}</div>
       ${brief ? `<div class="studio-section">
         <h3><span>Latest Brief · ${esc(brief.date)}</span><span class="st-pill st-running">${esc(brief.directive?.mode || '')}</span></h3>
         <div class="muted" style="font-size:.9rem">${esc(brief.directive?.summary || '')}</div>
@@ -353,6 +374,7 @@
       radarIdeas: ((state.radar && state.radar.ideas) || []).filter(matchNiche),
       pipelineRuns: (state.pipeline_runs || []).filter(matchNiche),
       metrics: state.metrics || { total_logged: 0, platforms: {} },
+      dailyOverview: state.daily_overview || {},
       brief: state.latest_brief,
       harnesses: state.harnesses || [],
       routing: state.routing || {},
@@ -445,6 +467,38 @@
       e.preventDefault();
       try { state = await call('channel_add', Object.fromEntries(new FormData(e.target))); toast('Channel saved privately'); paint(container); }
       catch (ex) { err(ex); }
+    });
+    on('#st-upload-form', 'onsubmit', async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const file = fd.get('file');
+      if (!file || !file.size) return toast('Choose a CSV, ZIP, or JSON export file.', true);
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        const res = await call('channel_import_file', {
+          platform: fd.get('platform'),
+          series_format: fd.get('series_format'),
+          filename: file.name,
+          data_b64: btoa(bin),
+        });
+        state = res.state;
+        const imp = res.imported || {};
+        toast(imp.kind === 'overview'
+          ? `Imported ${imp.days} days (${Number(imp.total_views || 0).toLocaleString()} views)`
+          : `Imported ${imp.count || 0} post(s)`);
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
+    on('#st-log-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try {
+        const res = await call('channel_log_post', Object.fromEntries(new FormData(e.target)));
+        state = res.state;
+        toast(`Logged ${res.logged || 0} post(s)`);
+        paint(container);
+      } catch (ex) { err(ex); }
     });
     container.querySelectorAll('[data-rm-ch]').forEach(b => b.onclick = async () => {
       try { state = await call('channel_remove', { platform: b.dataset.rmCh, url: b.dataset.rmUrl }); toast('Channel removed'); paint(container); }

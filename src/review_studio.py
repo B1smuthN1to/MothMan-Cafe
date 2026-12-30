@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -236,6 +237,7 @@ def build_state(
         'niches': niches,
         'channels': channels,
         'metrics': metrics,
+        'daily_overview': profile.get('daily_overview') if isinstance(profile.get('daily_overview'), dict) else {},
         'sync_history': history,
         'latest_brief': _latest_brief(loop_dir),
         'radar': radar,
@@ -397,6 +399,59 @@ def dispatch(
             channels_path=channels_path,
         )
         return _state()
+
+    if action == 'channel_import_file':
+        plat = str(body.get('platform', 'tiktok')).strip().lower()
+        filename = str(body.get('filename', 'export.csv')).strip() or 'export.csv'
+        raw_b64 = str(body.get('data_b64', '') or '')
+        if not raw_b64:
+            raise ValueError('Choose a CSV, ZIP, or JSON export file first.')
+        raw_bytes = base64.b64decode(raw_b64.encode('ascii'), validate=True)
+        if len(raw_bytes) > 10 * 1024 * 1024:
+            raise ValueError('Export file must be under 10 MB.')
+        fmt = _clean_text(body.get('series_format', 'default'), 60) or 'default'
+        info = channel_sync.import_bytes(plat, filename, raw_bytes, fmt, profile_path=profile_path)
+        return {'imported': info, 'state': _state()}
+
+    if action == 'channel_log_post':
+        plat = str(body.get('platform', '')).strip().lower()
+        if plat not in channel_sync.VALID_PLATFORMS:
+            raise ValueError(f'Unsupported platform: {plat}')
+        fmt = _clean_text(body.get('series_format', 'default'), 60) or 'default'
+        bulk = str(body.get('bulk_text', '') or '').strip()
+        logged = 0
+        if bulk:
+            for line in bulk.splitlines():
+                raw = line.strip()
+                if not raw:
+                    continue
+                parts = [p.strip() for p in raw.split(',')]
+                if len(parts) < 2 or not parts[0]:
+                    continue
+                title = parts[0]
+                views = channel_sync._parse_compact_count(parts[1])
+                dur = float(parts[2]) if len(parts) >= 3 and parts[2] else 0.0
+                dt = parts[3] if len(parts) >= 4 else ''
+                channel_metrics.log_post(
+                    platform=plat, title=title, views=views, series_format=fmt,
+                    duration=dur, post_date=dt, profile_path=profile_path,
+                )
+                logged += 1
+        else:
+            title = _clean_text(body.get('title', ''), 160)
+            if not title:
+                raise ValueError('Provide a post title or paste one or more "Title, views" lines.')
+            channel_metrics.log_post(
+                platform=plat,
+                title=title,
+                views=channel_sync._parse_compact_count(body.get('views', 0)),
+                series_format=fmt,
+                duration=float(body.get('duration') or 0.0),
+                post_date=str(body.get('date') or '').strip(),
+                profile_path=profile_path,
+            )
+            logged = 1
+        return {'logged': logged, 'state': _state()}
 
     if action == 'channel_pull':
         plat = str(body.get('platform', 'all')).strip().lower() or 'all'
