@@ -760,7 +760,7 @@ def _upload_tiktok(
             headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json; charset=UTF-8'},
             body=b'{}',
             allow_local=allow_local,
-            extra_host_suffixes=('tiktokapis.com', 'tiktokv.com'),
+            extra_host_suffixes=('tiktokapis.com', 'tiktokv.com', 'tiktokapis.us', 'tiktokv.us'),
             cancel=cancel,
         )
         if not 200 <= c_st < 300:
@@ -806,7 +806,7 @@ def _upload_tiktok(
         headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json; charset=UTF-8'},
         body=json.dumps(init_payload, ensure_ascii=False).encode('utf-8'),
         allow_local=allow_local,
-        extra_host_suffixes=('tiktokapis.com', 'tiktokv.com'),
+        extra_host_suffixes=('tiktokapis.com', 'tiktokv.com', 'tiktokapis.us', 'tiktokv.us'),
         cancel=cancel,
     )
     if not 200 <= st < 300:
@@ -837,7 +837,7 @@ def _upload_tiktok(
                 },
                 body=chunk,
                 allow_local=allow_local,
-                extra_host_suffixes=('tiktokapis.com', 'tiktokv.com'),
+                extra_host_suffixes=('tiktokapis.com', 'tiktokv.com', 'tiktokapis.us', 'tiktokv.us'),
                 cancel=cancel,
             )
             if u_st not in (200, 201, 206):
@@ -859,7 +859,7 @@ def _upload_tiktok(
             headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json; charset=UTF-8'},
             body=json.dumps({'publish_id': publish_id}).encode('utf-8'),
             allow_local=allow_local,
-            extra_host_suffixes=('tiktokapis.com', 'tiktokv.com'),
+            extra_host_suffixes=('tiktokapis.com', 'tiktokv.com', 'tiktokapis.us', 'tiktokv.us'),
             cancel=cancel,
         )
         if not 200 <= p_st < 300:
