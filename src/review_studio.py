@@ -76,7 +76,7 @@ DEFAULT_ROUTING = {
     },
     'render_critic': {
         'harness': 'OMP',
-        'tier': 'lightweight',
+        'tier': 'balanced',
         'goal': 'Fast VHS EEVEE budget, daily_loop.py gate, video_review.py, stop at review/.',
     },
 }
@@ -1319,7 +1319,13 @@ def dispatch(
         if kind == 'script_judge':
             return {'stage': 'pipeline_script_judge', 'harness': 'Claude', 'tier': 'lightweight',
                     'text': test_pipeline.build_script_judge_prompt(slug, pipeline_dir=pipeline_dir)}
-        return {'stage': 'pipeline_judge', 'harness': 'Claude', 'tier': 'lightweight',
+        if kind == 'prose_doctor':
+            return {'stage': 'pipeline_prose_doctor', 'harness': 'OMP', 'tier': 'heavy',
+                    'text': test_pipeline.build_prose_doctor_prompt(slug, pipeline_dir=pipeline_dir)}
+        if kind == 'post_judge':
+            return {'stage': 'pipeline_post_judge', 'harness': 'OMP', 'tier': 'balanced',
+                    'text': test_pipeline.build_post_render_judge_prompt(slug, str(body.get('video', '')), pipeline_dir=pipeline_dir)}
+        return {'stage': 'pipeline_judge', 'harness': 'Claude', 'tier': 'balanced',
                 'text': test_pipeline.build_brain_rotter_prompt(slug, pipeline_dir=pipeline_dir)}
 
     raise ValueError(f'Unknown studio action: {action}')

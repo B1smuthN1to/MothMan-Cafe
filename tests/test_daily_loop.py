@@ -681,8 +681,13 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(st['retake_counts']['model'], 3)
             self.assertTrue(st['circuit_breaker'])
             daily_loop.update_pipeline_stage('CB-Test', 'scripts_top3', 'done', 'A,C,H', loop_dir=loop_dir)
+            self.assertIn('prose_doctor', daily_loop.PIPELINE_STAGES)
+            self.assertLess(daily_loop.PIPELINE_STAGES.index('scripts_top3'), daily_loop.PIPELINE_STAGES.index('prose_doctor'))
+            self.assertLess(daily_loop.PIPELINE_STAGES.index('prose_doctor'), daily_loop.PIPELINE_STAGES.index('winner_81'))
+            daily_loop.update_pipeline_stage('CB-Test', 'prose_doctor', 'done', 'Punched up Top 3', loop_dir=loop_dir)
             reloaded = daily_loop.load_pipeline_state('CB-Test', loop_dir)
             self.assertEqual(reloaded['stages']['scripts_top3']['status'], 'done')
+            self.assertEqual(reloaded['stages']['prose_doctor']['status'], 'done')
             self.assertTrue(metrics_path.is_file())
             self.assertEqual(len(metrics_path.read_text(encoding='utf-8').splitlines()), 3)
 

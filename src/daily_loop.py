@@ -28,7 +28,7 @@ OUTCOMES_END = '<!-- OUTCOMES_END -->'
 POSTMORTEM_START = '<!-- POSTMORTEM_START -->'
 POSTMORTEM_END = '<!-- POSTMORTEM_END -->'
 MAX_AUTO_RETAKES = 2
-PIPELINE_STAGES = ('research', 'scripts_top3', 'winner_81', 'audio', 'model', 'motion', 'render', 'release')
+PIPELINE_STAGES = ('research', 'scripts_top3', 'prose_doctor', 'winner_81', 'audio', 'model', 'motion', 'render', 'release')
 TIER_MODEL_DEFAULTS = {
     'lightweight': {'model': 'claude-sonnet-5-6', 'thinking': 'low'},
     'balanced': {'model': 'claude-opus-5-6', 'thinking': 'medium'},
@@ -681,8 +681,8 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         pass
     tier_line = (
         '- **Per-stage model/effort routing:** '
-        f"lightweight (research, screenplay filter, upload copy) -> `{TIER_MODEL_DEFAULTS['lightweight']['model']}` / `{TIER_MODEL_DEFAULTS['lightweight']['thinking']}`; "
-        f"balanced (script, model/rig, animation, critic) -> `{TIER_MODEL_DEFAULTS['balanced']['model']}` / `{TIER_MODEL_DEFAULTS['balanced']['thinking']}`; "
+        f"lightweight (research, post-mortem, screenplay filter, cold reader, upload copy) -> `{TIER_MODEL_DEFAULTS['lightweight']['model']}` / `{TIER_MODEL_DEFAULTS['lightweight']['thinking']}`; "
+        f"balanced (script, brain rotter, model/rig, animation, render critic) -> `{TIER_MODEL_DEFAULTS['balanced']['model']}` / `{TIER_MODEL_DEFAULTS['balanced']['thinking']}`; "
         f"heavy (Prose & Hook Doctor on Top 3 scripts + escalations) -> `{TIER_MODEL_DEFAULTS['heavy']['model']}` / `{TIER_MODEL_DEFAULTS['heavy']['thinking']}`.\n"
     )
     return (
@@ -707,7 +707,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         + f"4a. **Stage 1 Scripts (8 Scripts -> Screenplay Judge Top 3):** Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present, including auto-synced real hits/flops). Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct text-only script angles (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs). Tag every 5-second window with a **5-second drop-off risk map** (`0-5s`, `5-10s`, ...; fix any flat `DROP-OFF RISK` stretch before rendering). Run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug <slug>`) to cut the weakest 5 and approve ONLY the **Top 3 screenplays** (`approve-scripts --variants ...`).\n"
         '4b. **Prose & Hook Doctor (heavy tier, Top 3 before Brain Rotter):** Right after `approve-scripts` and **before** storyboarding, run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the approved Top 3 scripts (~540 words total, reading `.agents/skills/media-researcher/references/prose-craft.md` + `POSTMORTEM` hits). Punch up each opening 10 words, spoken rhythm, subtext, human detail, and cold ending, then save each back with `studio.cmd src/test_pipeline.py update`.\n'
         '4c. **Storyboards & Brain Rotter (Top 3 -> 81+):** Build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3, score them side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`.\n'
-        '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID --strict-prose`. When `voice=auto` and `voice_source` is `auto` or `kokoro`, run a quick **3-voice `0-5s` hook audition cascade** (`studio.cmd src/audio.py --audition work/auditions/<slug>-hook.txt --voices <v1> <v2> <v3> --opening free`) and pick the voice with the sharpest scroll-stop pacing/WPM before synthesizing full audio (`studio.cmd src/audio.py ID`).\n'
+        '5. Run a **fresh-context Cold Reader** (narration text only) on the winning script to verify clarity in one plain pass, then validate the 61s+ script with `studio.cmd src/check.py ID --strict-prose`. When `voice=auto` and `voice_source` is `auto` or `kokoro`, run a quick **3-voice `0-5s` hook audition cascade** (`studio.cmd src/audio.py --audition work/auditions/<slug>-hook.txt --voices <v1> <v2> <v3> --opening free`) and pick the voice with the sharpest scroll-stop pacing/WPM before synthesizing full audio (`studio.cmd src/audio.py ID`).\n'
         f"6. **Model Gate:** {MODEL_GATE_STEPS[p['monster_mode']]} "
         'Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"

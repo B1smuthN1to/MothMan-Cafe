@@ -309,6 +309,7 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('--comment-bait', rp['text'])
             self.assertIn('prose_doctor', review_studio.DEFAULT_ROUTING)
             self.assertEqual(review_studio.DEFAULT_ROUTING['prose_doctor']['tier'], 'heavy')
+            self.assertEqual(review_studio.DEFAULT_ROUTING['render_critic']['tier'], 'balanced')
             dp = review_studio.build_stage_prompt('prose_doctor', niche='horror', idea=i2, routing_path=root / 'routing.json', loop_dir=root / 'loop')
             self.assertEqual(dp['tier'], 'heavy')
             self.assertIn('prompt-prose-doctor', dp['text'])

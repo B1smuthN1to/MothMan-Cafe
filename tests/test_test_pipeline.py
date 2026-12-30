@@ -203,10 +203,18 @@ class TestPipelineTests(unittest.TestCase):
 
             jp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'judge'}, **kw)
             self.assertIn('TikTok Brain Rotter', jp['text'])
+            self.assertEqual(jp['tier'], 'balanced')
             vp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'variants'}, **kw)
             self.assertIn('8-Variant Script & Storyboard Builder', vp['text'])
             sjp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'script_judge'}, **kw)
             self.assertIn('Screenplay Judge', sjp['text'])
+            self.assertEqual(sjp['tier'], 'lightweight')
+            pdp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'prose_doctor'}, **kw)
+            self.assertIn('Prose & Hook Doctor', pdp['text'])
+            self.assertEqual(pdp['tier'], 'heavy')
+            pjp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'post_judge'}, **kw)
+            self.assertIn('Post-Render TikTok Brain Rotter', pjp['text'])
+            self.assertEqual(pjp['tier'], 'balanced')
             self.assertEqual(len(st['pipeline_runs'][0]['variants']), 8)
 
             res = review_studio.dispatch('pipeline_promote', {'slug': 'office-ghost'}, **kw)

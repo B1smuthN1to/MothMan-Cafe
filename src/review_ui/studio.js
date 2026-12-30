@@ -461,6 +461,7 @@
               <div class="studio-bar-group">
                 <button class="btn ghost" type="button" data-pipe-prompt="variants" data-pipe-slug="${esc(run.slug)}">Build Prompt</button>
                 <button class="btn ghost" type="button" data-pipe-prompt="script_judge" data-pipe-slug="${esc(run.slug)}">Script Judge Prompt</button>
+                <button class="btn ghost" type="button" data-pipe-prompt="prose_doctor" data-pipe-slug="${esc(run.slug)}">Prose Doctor Prompt</button>
                 <button class="btn primary" type="button" data-pipe-prompt="judge" data-pipe-slug="${esc(run.slug)}">Brain Rotter Prompt</button>
                 <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.ready_to_promote && run.status !== 'promoted' ? '' : 'disabled'} title="Only winners scoring above 80 (81+) can be promoted">Promote Winner</button>
               </div>
