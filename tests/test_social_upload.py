@@ -276,6 +276,16 @@ class SocialUploadTests(unittest.TestCase):
             tt = social_accounts.save_account({
                 'platform': 'tiktok', 'name': 'TT Primary', 'client_id': 'tt-key', 'access_token': 'tt-tok',
             })
+            tt_oauth = social_accounts.start_oauth(tt['id'], redirect_uri='http://127.0.0.1:8765/oauth/callback/tiktok')
+            tt_qs = parse_qs(urlsplit(tt_oauth['auth_url']).query)
+            tt_chal = tt_qs['code_challenge'][0]
+            self.assertEqual(len(tt_chal), 64)
+            self.assertTrue(all(ch in '0123456789abcdef' for ch in tt_chal))
+            with self.assertRaisesRegex(ValueError, 'invalid_grant: bad verifier'):
+                social_accounts._apply_token_response(
+                    social_accounts._all()[tt['id']],
+                    {'error': 'invalid_grant', 'error_description': 'bad verifier'},
+                )
             tt_probe = social_accounts.test_account(tt['id'], endpoints={'api': base_url})
             self.assertEqual(tt_probe['account']['account_id'], 'tt_open_99')
             self.assertEqual(tt_probe['account']['handle'], '@mothman_tt')

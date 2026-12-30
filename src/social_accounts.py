@@ -561,7 +561,9 @@ def start_oauth(account_id: str, *, redirect_uri: str, scopes: list[str] | None 
         scope_list = scopes if scopes is not None else (acc.scopes or list(PLATFORM_HOSTS[acc.platform]['default_scopes']))
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(48)
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode('ascii')
+        digest_bytes = hashlib.sha256(verifier.encode('ascii')).digest()
+        # TikTok Login Kit for Desktop requires hex-encoded SHA-256 instead of RFC 7636 base64url.
+        challenge = digest_bytes.hex() if acc.platform == 'tiktok' else base64.urlsafe_b64encode(digest_bytes).rstrip(b'=').decode('ascii')
         _oauth_states[state] = {
             'account_id': acc.id,
             'platform': acc.platform,
@@ -613,6 +615,11 @@ def start_oauth(account_id: str, *, redirect_uri: str, scopes: list[str] | None 
 def _apply_token_response(acc: _Account, data: dict) -> None:
     access_token = str(data.get('access_token') or '').strip()
     if not access_token:
+        err = str(data.get('error') or '').strip()
+        desc = str(data.get('error_description') or '').strip()
+        if err or desc:
+            detail = f'{err}: {desc}' if (err and desc) else (desc or err)
+            raise ValueError(f'OAuth token error ({detail}).')
         raise ValueError('OAuth token response did not include an access_token.')
     acc.secrets['access_token'] = access_token
     refresh = str(data.get('refresh_token') or '').strip()
