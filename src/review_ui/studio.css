@@ -84,6 +84,8 @@ body[data-tab="studio"] #queue-button{display:none!important}
 .st-waiting,.st-watch{background:var(--warn-soft);border-color:var(--warn-line);color:var(--warn)}
 .st-stale{background:var(--warn-soft);border:1px dashed var(--warn-line);color:var(--warn)}
 .studio-mono{font-family:var(--mono);font-size:.76rem;color:var(--muted)}
+.perf-title{font-size:.9rem;font-weight:600;color:var(--text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.perf-title-cell{max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
 .studio-empty{padding:20px;text-align:center;color:var(--muted);background:var(--panel2);border:1px dashed var(--line2);border-radius:var(--r-lg);font-size:.86rem}
 
 /* Compact Prompt Creator progressive-disclosure drawers (M3 Tonal Cards) */

@@ -859,6 +859,17 @@ def dispatch(
             platform=plat,
             fetcher=fetcher,
         )
+        try:
+            prof_after = channel_metrics.load_profile(profile_path)
+            rep_after = channel_metrics.generate_report(prof_after)
+            pb_target = (
+                daily_loop.DEFAULT_PLAYBOOK
+                if profile_path == channel_metrics.DEFAULT_PROFILE
+                else (loop_dir / 'scroll-judge-playbook.md')
+            )
+            daily_loop.sync_playbook_outcomes(rep_after, playbook_path=pb_target)
+        except Exception:
+            pass
         return {'pull': pull, 'state': _state()}
 
     if action == 'loop_prepare':

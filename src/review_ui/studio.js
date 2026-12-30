@@ -4,6 +4,8 @@
   let state = null;
   let subtab = 'overview';
   let nicheFilter = 'all';
+  let perfPlatform = 'all';
+  let perfSort = 'recent';
   let promptOut = '';
   let promptMeta = '';
   let scheduleInfo = null;
@@ -366,6 +368,59 @@
 
       ${streaks.map(([p, info]) => `<div class="studio-item"><span><strong>${esc(p.toUpperCase())} HIT STREAK:</strong> ${esc(info.streak_signal)}</span></div>`).join('')}
       <div class="studio-grid">${overviewCards}${kpis}</div>
+      ${(() => {
+        const allVideos = plats.flatMap(([p, info]) => (info.recent || []).map(v => ({ ...v, platform: v.platform || p })));
+        if (!allVideos.length) return '';
+        const availPlats = plats.filter(([, info]) => (info.recent || []).length).map(([p]) => p);
+        const filtered = allVideos.filter(v => perfPlatform === 'all' || v.platform === perfPlatform);
+        const sorted = [...filtered].sort((a, b) => {
+          if (perfSort === 'views') return (Number(b.views) || 0) - (Number(a.views) || 0);
+          if (perfSort === 'ratio') return (Number(b.ratio) || 0) - (Number(a.ratio) || 0);
+          return String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.views) || 0) - (Number(a.views) || 0);
+        });
+        const topHit = [...filtered].filter(v => ['HIT', 'BREAKOUT'].includes(v.tier)).sort((a, b) => (Number(b.ratio) || 0) - (Number(a.ratio) || 0))[0];
+        const lowPost = [...filtered].filter(v => v.tier === 'LOW' && Number(v.views) > 0).sort((a, b) => (Number(a.ratio) || 0) - (Number(b.ratio) || 0))[0];
+        const tierCls = t => (t === 'BREAKOUT' || t === 'HIT') ? 'st-done' : (t === 'LOW' ? 'st-blocked' : '');
+        const highlights = (topHit || lowPost)
+          ? `<div class="studio-grid-2">
+              ${topHit ? `<div class="studio-card"><div class="studio-card-head"><span class="studio-mono">TOP HIT · ${esc(topHit.platform.toUpperCase())}</span><span class="st-pill st-done">${esc(Number(topHit.ratio || 0).toFixed(2))}x · ${esc(topHit.tier)}</span></div><div class="perf-title" title="${esc(topHit.title || '')}">${esc(topHit.title || '')}</div><div class="studio-mono">${esc(Number(topHit.views || 0).toLocaleString())} views${topHit.duration ? ' · ' + Math.round(topHit.duration) + 's' : ''}${topHit.date ? ' · ' + esc(topHit.date) : ''}</div></div>` : ''}
+              ${lowPost ? `<div class="studio-card"><div class="studio-card-head"><span class="studio-mono">LOWEST RECENT · ${esc(lowPost.platform.toUpperCase())}</span><span class="st-pill st-blocked">${esc(Number(lowPost.ratio || 0).toFixed(2))}x · LOW</span></div><div class="perf-title" title="${esc(lowPost.title || '')}">${esc(lowPost.title || '')}</div><div class="studio-mono">${esc(Number(lowPost.views || 0).toLocaleString())} views${lowPost.duration ? ' · ' + Math.round(lowPost.duration) + 's' : ''}${lowPost.date ? ' · ' + esc(lowPost.date) : ''}</div></div>` : ''}
+            </div>`
+          : '';
+        return `<div class="studio-section">
+          <h3>
+            <span>Recent Videos Performance</span>
+            <span class="studio-bar-group">
+              <span class="chips" style="margin:0">
+                <button type="button" class="chip ${perfPlatform === 'all' ? 'on' : ''}" data-perf-plat="all">All (${allVideos.length})</button>
+                ${availPlats.map(p => `<button type="button" class="chip ${perfPlatform === p ? 'on' : ''}" data-perf-plat="${esc(p)}">${esc(p.charAt(0).toUpperCase() + p.slice(1))}</button>`).join('')}
+              </span>
+              <select id="st-perf-sort" class="st-select" aria-label="Sort recent videos">
+                <option value="recent"${perfSort === 'recent' ? ' selected' : ''}>Most Recent</option>
+                <option value="views"${perfSort === 'views' ? ' selected' : ''}>Top Views</option>
+                <option value="ratio"${perfSort === 'ratio' ? ' selected' : ''}>Best vs Median</option>
+              </select>
+            </span>
+          </h3>
+          <div class="studio-mono">Live outcomes auto-sync into <code>scroll-judge-playbook.md</code> on every Pull Stats so the Script Writer and Brain Rotter learn from real views.</div>
+          ${highlights}
+          <div style="overflow:auto">
+            <table class="studio-table">
+              <thead><tr><th>Platform</th><th>Title</th><th>Views</th><th>vs Median</th><th>Length</th><th>Date</th></tr></thead>
+              <tbody>
+                ${sorted.slice(0, 20).map(v => `<tr>
+                  <td><span class="source-tag">${esc(v.platform)}</span></td>
+                  <td class="perf-title-cell" title="${esc(v.title || '')}">${esc(v.title || '')}</td>
+                  <td class="studio-mono"><strong>${esc(Number(v.views || 0).toLocaleString())}</strong></td>
+                  <td><span class="st-pill ${tierCls(v.tier)}">${esc(Number(v.ratio || 0).toFixed(2))}x · ${esc(v.tier || 'NORMAL')}</span></td>
+                  <td class="studio-mono">${v.duration ? Math.round(Number(v.duration)) + 's' : '-'}</td>
+                  <td class="studio-mono">${esc(v.date || '-')}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+      })()}
       ${brief ? `<div class="studio-section">
         <h3><span>Latest Brief · ${esc(brief.date)}</span><span class="st-pill st-running">${esc(brief.directive?.mode || '')}</span></h3>
         <div class="muted" style="font-size:.9rem">${esc(brief.directive?.summary || '')}</div>
@@ -640,6 +695,8 @@
     const on = (sel, evt, fn) => { const n = q(sel); if (n) n[evt] = fn; };
 
     on('#st-niche', 'onchange', e => { nicheFilter = e.target.value; paint(container); });
+    container.querySelectorAll('[data-perf-plat]').forEach(b => b.onclick = () => { perfPlatform = b.dataset.perfPlat; paint(container); });
+    on('#st-perf-sort', 'onchange', e => { perfSort = e.target.value; paint(container); });
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     if (state?.omp?.running && container.isConnected && S.tab === 'studio') {
       pollTimer = setTimeout(async () => {
