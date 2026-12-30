@@ -32,7 +32,11 @@
     loading = true;
     try {
       state = await call('state');
-      if (state.schedule && !scheduleInfo) scheduleInfo = state.schedule;
+      if (state.schedule && !scheduleInfo) {
+        scheduleInfo = state.schedule;
+        if (state.schedule.omp_model) ompModel = state.schedule.omp_model;
+        if (state.schedule.omp_thinking) ompThinking = state.schedule.omp_thinking;
+      }
       paint(container);
     } catch (e) { err(e); }
     finally { loading = false; }
@@ -51,6 +55,7 @@
     const plats = Object.entries(metrics.platforms || {});
     const streaks = plats.filter(([, info]) => info.streak_signal);
     const schedOn = Boolean(sched.enabled);
+    const autoChainOn = Boolean(sched.auto_next_on_approve);
     const ompRunning = Boolean(omp && omp.running);
     const overviewCards = Object.entries(dailyOverview || {}).map(([p, ov]) => `<div class="studio-card">
       <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())} ${esc(ov.days || 0)}D OVERVIEW</span><span class="st-pill st-done">${esc(ov.active_days || 0)} active days</span></div>
@@ -100,6 +105,7 @@
                   <option value="max"${ompThinking === 'max' ? ' selected' : ''}>Max</option>
                 </select>
                 <button class="btn primary" id="st-omp-start" type="button">Start Claude (OMP)</button>`}
+            <button class="btn ${autoChainOn ? 'ok' : 'ghost'}" id="st-auto-chain" type="button" title="When ON, approving a video automatically launches the next run in Claude (OMP)">Auto-next on approve: ${autoChainOn ? 'ON' : 'OFF'}</button>
             <button class="btn ghost" id="st-run-now" type="button">Prepare Brief Only</button>
             <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
           </div>
@@ -123,7 +129,7 @@
           <div class="pf-step"><strong>3. 3x Scripts &amp; Boards</strong><span>Variants A / B / C</span></div>
           <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score 0-100 (&gt;=75)</span></div>
           <div class="pf-step"><strong>5. Model &amp; Motion QA</strong><span>Max 2 retakes</span></div>
-          <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>Human publish gate</span></div>
+          <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>${autoChainOn ? 'Approve -> auto-starts next video' : 'Human publish gate'}</span></div>
         </div>
       </section>
 
@@ -471,9 +477,19 @@
     on('#st-omp-thinking', 'onchange', e => { ompThinking = e.target.value; });
     on('#st-omp-start', 'onclick', async () => {
       try {
-        const res = await call('omp_start', { model: ompModel, thinking: ompThinking, prewalk: true, new_console: true });
+        const res = await call('omp_start', { model: ompModel, thinking: ompThinking, prewalk: true, new_console: true, auto_next_on_approve: true });
         state = res.state;
         toast(`Opened Claude (OMP) terminal (${ompModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-auto-chain', 'onclick', async () => {
+      const nextVal = !Boolean(state?.schedule?.auto_next_on_approve);
+      try {
+        const res = await call('auto_chain', { enabled: nextVal, model: ompModel, thinking: ompThinking });
+        state = res.state;
+        scheduleInfo = state.schedule;
+        toast(`Auto-next on approve: ${nextVal ? 'ON' : 'OFF'}`);
         paint(container);
       } catch (e) { err(e); }
     });

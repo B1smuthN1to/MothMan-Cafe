@@ -433,6 +433,110 @@ class ReviewStudioTests(unittest.TestCase):
             review_studio._OMP_PROC = None
             review_studio._OMP_LOG_FH = None
 
+    def test_auto_chain_on_approve(self):
+        class FakeProc:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.kwargs = kwargs
+                self.pid = 51515
+                self._rc = None
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+        captured = []
+
+        def fake_popen(cmd, **kwargs):
+            p = FakeProc(cmd, **kwargs)
+            captured.append(p)
+            return p
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            with mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'):
+                off = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-One',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertFalse(off['triggered'])
+                self.assertEqual(off['reason'], 'disabled')
+
+                toggled = review_studio.dispatch('auto_chain', {
+                    'enabled': True,
+                    'model': 'claude-opus-5-6',
+                    'thinking': 'medium',
+                }, **kw)
+                self.assertTrue(toggled['schedule']['auto_next_on_approve'])
+                self.assertEqual(toggled['schedule']['omp_model'], 'claude-opus-5-6')
+                self.assertEqual(toggled['schedule']['omp_thinking'], 'medium')
+                self.assertTrue(toggled['state']['schedule']['auto_next_on_approve'])
+
+                res = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-One',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertTrue(res['triggered'])
+                self.assertEqual(res['approved_slug'], 'Ep-One')
+                self.assertEqual(res['omp']['pid'], 51515)
+                prompt_text = Path(res['brief']['files']['agent_prompt']).read_text(encoding='utf-8')
+                self.assertIn('Ep-One', prompt_text)
+                self.assertIn('claude-opus-5-6', captured[0].cmd)
+                self.assertIn('medium', captured[0].cmd)
+
+                dup = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-Two',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertFalse(dup['triggered'])
+                self.assertEqual(dup['reason'], 'already_running')
+
+                with mock.patch('review_studio.subprocess.run'):
+                    stopped = review_studio.dispatch('omp_stop', {}, **kw)
+                self.assertFalse(stopped['state']['schedule']['auto_next_on_approve'])
+
+                after_stop = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-Three',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertFalse(after_stop['triggered'])
+                self.assertEqual(after_stop['reason'], 'disabled')
+            review_studio._OMP_PROC = None
+            review_studio._OMP_LOG_FH = None
+
 
 if __name__ == '__main__':
     unittest.main()

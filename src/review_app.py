@@ -889,7 +889,11 @@ def handle_video_approve(ep_id: str, body: dict) -> tuple[int, dict]:
         return _json_error(409, str(exc))
     publish._update_note_frontmatter(ep.slug, {'review_status': 'approved'})
     publish.sync_vault()
-    return 200, {'ok': True, 'episode': _episode_payload(ep)}
+    try:
+        auto_next = review_studio.maybe_auto_start_next(approved_slug=ep.slug)
+    except Exception as exc:
+        auto_next = {'triggered': False, 'error': str(exc)}
+    return 200, {'ok': True, 'episode': _episode_payload(ep), 'auto_next': auto_next}
 
 
 def handle_video_publish(ep_id: str, body: dict) -> tuple[int, dict]:
@@ -2037,7 +2041,14 @@ window.toggleNote=async(id,nid)=>{
 window.approveVideo=async id=>{
   const cut=el('cut-sel')?.value||'tiktok';
   const copy=Boolean(el('copy-mode')?.checked);
-  try{await api(`/api/video/${id}/approve`,{cut,copy});toast('Promoted to ready-to-publish');await load(true);}
+  try{
+    const res=await api(`/api/video/${id}/approve`,{cut,copy});
+    if(res.auto_next?.triggered){toast(`Promoted to ready-to-publish · Started next video in Claude (OMP) (PID ${res.auto_next.omp?.pid||'?'})`);}
+    else if(res.auto_next?.reason==='already_running'){toast('Promoted to ready-to-publish (Claude OMP already running)');}
+    else if(res.auto_next?.error){toast(`Promoted to ready-to-publish (auto-next skipped: ${res.auto_next.error})`);}
+    else{toast('Promoted to ready-to-publish');}
+    await load(true);
+  }
   catch(e){toast(e.message,true);}
 };
 window.scrapScript=async id=>{

@@ -243,6 +243,69 @@ def stop_omp(*, log_path: Path = OMP_LOG_FILE, activity_path: Path = ACTIVITY_FI
     )
     return _omp_status(log_path)
 
+
+def set_auto_chain(
+    enabled: bool,
+    *,
+    model: str | None = None,
+    thinking: str | None = None,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+) -> dict:
+    """Persist whether approving a video automatically launches the next OMP run."""
+    sched = daily_loop.load_schedule(loop_dir)
+    sched['auto_next_on_approve'] = bool(enabled)
+    if model is not None:
+        sched['omp_model'] = _clean_text(model, 80) or DEFAULT_OMP_MODEL
+    if thinking is not None:
+        clean_thinking = _clean_text(thinking, 20).lower() or DEFAULT_OMP_THINKING
+        if clean_thinking not in VALID_OMP_THINKING:
+            raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
+        sched['omp_thinking'] = clean_thinking
+    daily_loop.save_schedule(sched, loop_dir)
+    return sched
+
+
+def maybe_auto_start_next(
+    approved_slug: str = '',
+    *,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+    profile_path: Path = channel_metrics.DEFAULT_PROFILE,
+    history_path: Path = channel_sync.DEFAULT_HISTORY,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+    activity_path: Path = ACTIVITY_FILE,
+    popen=subprocess.Popen,
+) -> dict:
+    """Kick off the next autonomous OMP run when auto-chaining is enabled and OMP is idle."""
+    sched = daily_loop.load_schedule(loop_dir)
+    if not sched.get('auto_next_on_approve'):
+        return {'triggered': False, 'reason': 'disabled'}
+    status = _omp_status(loop_dir / 'omp-run.log')
+    if status['running']:
+        return {'triggered': False, 'reason': 'already_running', 'pid': status['pid']}
+    brief = daily_loop.prepare_daily_brief(
+        channels_path=channels_path,
+        profile_path=profile_path,
+        history_path=history_path,
+        loop_dir=loop_dir,
+        skip_pull=True,
+        previous_approved=approved_slug,
+    )
+    prompt_path = Path(brief['files']['agent_prompt'])
+    omp_info = start_omp(
+        prompt_path,
+        model=sched.get('omp_model') or DEFAULT_OMP_MODEL,
+        thinking=sched.get('omp_thinking') or DEFAULT_OMP_THINKING,
+        prewalk=True,
+        new_console=True,
+        log_path=loop_dir / 'omp-run.log',
+        activity_path=activity_path,
+        popen=popen,
+    )
+    sched['last_run_at'] = _now_iso()
+    sched['last_run_status'] = 'auto_chained'
+    daily_loop.save_schedule(sched, loop_dir)
+    return {'triggered': True, 'approved_slug': approved_slug, 'omp': omp_info, 'brief': brief}
+
 _STAGE_ORDER = ('research_radar', 'script', 'model_rig', 'animation_qa', 'render_critic')
 _STAGE_LABELS = {
     'research_radar': 'Research & Viral Radar',
@@ -693,11 +756,23 @@ def dispatch(
             activity_path=activity_path,
             popen=body.get('_popen', subprocess.Popen),
         )
+        if body.get('auto_next_on_approve', True):
+            set_auto_chain(True, model=model, thinking=thinking, loop_dir=loop_dir)
         return {'omp': omp_info, 'brief': brief, 'state': _state()}
 
     if action == 'omp_stop':
         omp_info = stop_omp(log_path=loop_dir / 'omp-run.log', activity_path=activity_path)
+        set_auto_chain(False, loop_dir=loop_dir)
         return {'omp': omp_info, 'state': _state()}
+
+    if action == 'auto_chain':
+        sched = set_auto_chain(
+            bool(body.get('enabled', False)),
+            model=body.get('model'),
+            thinking=body.get('thinking'),
+            loop_dir=loop_dir,
+        )
+        return {'schedule': sched, 'state': _state()}
 
     if action == 'omp_log':
         return {'omp': _omp_status(loop_dir / 'omp-run.log')}

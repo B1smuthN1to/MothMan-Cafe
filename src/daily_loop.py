@@ -24,7 +24,16 @@ MAX_AUTO_RETAKES = 2
 
 def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
     path = loop_dir / 'schedule.json'
-    defaults = {'enabled': False, 'time': '08:00', 'agent_cmd': '', 'last_run_at': '', 'last_run_status': ''}
+    defaults = {
+        'enabled': False,
+        'time': '08:00',
+        'agent_cmd': '',
+        'last_run_at': '',
+        'last_run_status': '',
+        'auto_next_on_approve': False,
+        'omp_model': 'claude-opus-5-6',
+        'omp_thinking': 'medium',
+    }
     if not path.is_file():
         return defaults
     try:
@@ -70,6 +79,16 @@ def _scan_review_slugs(review_root: Path) -> list[str]:
     return sorted(p.name for p in review_root.iterdir() if p.is_dir())
 
 
+def _scan_existing_slugs(*roots: Path) -> list[str]:
+    slugs = set()
+    for root in roots:
+        if root.is_dir():
+            for p in root.iterdir():
+                if p.is_dir():
+                    slugs.add(p.name)
+    return sorted(slugs)
+
+
 def _approved_monsters(catalog_path: Path) -> list[dict]:
     data = monsters.load_catalog(catalog_path)
     out = []
@@ -95,6 +114,7 @@ def prepare_daily_brief(
     skip_pull: bool = False,
     fetcher=None,
     today: str | None = None,
+    previous_approved: str = '',
 ) -> dict:
     """Pull daily stats (unless skipped) and emit private brief + autonomous agent prompt files."""
     day = today or date.today().isoformat()
@@ -144,6 +164,7 @@ def prepare_daily_brief(
 
     vault = _approved_monsters(monsters_path)
     in_review = _scan_review_slugs(rev_root)
+    completed = _scan_existing_slugs(ROOT / 'ready-to-publish', ROOT / 'published-videos') if review_root is None else []
     brief = {
         'date': day,
         'generated_at': _now_iso(),
@@ -155,6 +176,8 @@ def prepare_daily_brief(
         'top_performers': top,
         'approved_monsters': vault,
         'existing_review_slugs': in_review,
+        'completed_slugs': completed,
+        'previous_approved': previous_approved.strip(),
         'max_auto_retakes': MAX_AUTO_RETAKES,
         'stop_boundary': 'review_only_never_publish',
     }
@@ -226,13 +249,25 @@ def _render_brief_md(brief: dict) -> str:
         lines.extend(f'- `{s}`' for s in brief['existing_review_slugs'])
     else:
         lines.append('- None.')
+
+    lines.extend(['', '## Already Approved / Published (avoid duplicates)'])
+    if brief.get('completed_slugs'):
+        lines.extend(f'- `{s}`' for s in brief['completed_slugs'])
+    else:
+        lines.append('- None.')
     return '\n'.join(lines) + '\n'
 
 
 def _render_agent_prompt(brief: dict, md_path: Path) -> str:
+    prev = brief.get('previous_approved', '').strip()
+    chain_note = (
+        f"Previous video `{prev}` was just approved by the creator; pick a fresh concept that does not duplicate any slug in `review/`, `ready-to-publish/`, or `published-videos/`.\n\n"
+        if prev else ''
+    )
     return (
         f"# Daily Autonomous Production Prompt ({brief['date']})\n\n"
-        'Follow `AGENTS.md` and `.agents/skills/daily-autonomous-loop/SKILL.md` end-to-end.\n\n'
+        + chain_note
+        + 'Follow `AGENTS.md` and `.agents/skills/daily-autonomous-loop/SKILL.md` end-to-end.\n\n'
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
         '2. Research recent viral videos on TikTok, Instagram Reels, and YouTube Shorts. Log each video\'s TikTok song/sound (`title + artist/creator` + exact TikTok search phrase) alongside hook shape and pacing in `work/viral-radar.json` or `studio/Roblox Studio/research/viral-benchmarks.md`.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
@@ -415,6 +450,9 @@ def schedule_command(
         'agent_cmd': cmd_val.strip(),
         'last_run_at': saved.get('last_run_at', ''),
         'last_run_status': saved.get('last_run_status', ''),
+        'auto_next_on_approve': bool(saved.get('auto_next_on_approve', False)),
+        'omp_model': saved.get('omp_model', 'claude-opus-5-6'),
+        'omp_thinking': saved.get('omp_thinking', 'medium'),
         'schtasks_command': subprocess.list2cmdline(cmd),
         'applied': applied,
         'slash_schedule_prompt': (
