@@ -140,6 +140,7 @@
 !/tests/test_review_speech.py
 !/tests/test_review_studio.py
 !/tests/test_test_pipeline.py
+!/tests/test_thumbnail.py
 !/tests/test_review_workspace.py
 !/tests/test_review_opening.py
 !/tests/test_review_ui.py
