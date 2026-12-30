@@ -302,10 +302,12 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(b_wild['experiment']['niche'], 'sci-fi')
             self.assertIn('95% (Wild Lab)', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
             self.assertIn('for `sci-fi`', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
+            self.assertIn('Blender EEVEE vs. Three.js', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
             self.assertIn('95% (Wild Lab)', Path(b_wild['files']['markdown']).read_text(encoding='utf-8'))
 
-            norm = daily_loop.normalize_presets({'style': 'analog', 'voice_source': 'elevenlabs', 'voice': 'invalid', 'direction_note': '  crisp   deadpan  '})
+            norm = daily_loop.normalize_presets({'style': 'analog', 'renderer': 'three', 'voice_source': 'elevenlabs', 'voice': 'invalid', 'direction_note': '  crisp   deadpan  '})
             self.assertEqual(norm['style'], 'analog')
+            self.assertEqual(norm['renderer'], 'three')
             self.assertEqual(norm['voice_source'], 'elevenlabs')
             self.assertEqual(norm['voice'], 'auto')
             self.assertEqual(norm['direction_note'], 'crisp deadpan')
@@ -319,12 +321,16 @@ class DailyLoopTests(unittest.TestCase):
                 loop_dir=loop_dir,
                 skip_pull=True,
                 today='2027-01-01',
+                experiment_level=95,
                 presets=norm,
             )
             self.assertEqual(b_pre['presets']['voice_source'], 'elevenlabs')
+            self.assertEqual(b_pre['presets']['renderer'], 'three')
             pre_prompt = Path(b_pre['files']['agent_prompt']).read_text(encoding='utf-8')
             self.assertIn('voice_source=`elevenlabs`', pre_prompt)
             self.assertIn('style=`analog`', pre_prompt)
+            self.assertIn('renderer=`three`', pre_prompt)
+            self.assertNotIn('Blender EEVEE vs. Three.js', pre_prompt)
             self.assertIn('crisp deadpan', pre_prompt)
             self.assertIn('## Automation Presets', Path(b_pre['files']['markdown']).read_text(encoding='utf-8'))
 

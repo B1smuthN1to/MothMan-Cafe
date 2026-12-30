@@ -171,7 +171,7 @@ class ReviewStudioTests(unittest.TestCase):
             js = resp.read().decode('utf-8')
             self.assertEqual(resp.status, 200)
             self.assertIn('StudioHub', js)
-            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form'):
+            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"'):
                 self.assertIn(marker, js)
             conn.close()
 
@@ -557,6 +557,7 @@ class ReviewStudioTests(unittest.TestCase):
                 pre_res = review_studio.dispatch('auto_presets', {
                     'presets': {
                         'style': 'roblox',
+                        'renderer': 'eevee',
                         'voice_source': 'elevenlabs',
                         'voice': 'auto',
                         'cast_mode': 'dialogue',
@@ -565,6 +566,7 @@ class ReviewStudioTests(unittest.TestCase):
                     },
                 }, **kw)
                 self.assertEqual(pre_res['presets']['voice_source'], 'elevenlabs')
+                self.assertEqual(pre_res['presets']['renderer'], 'eevee')
                 self.assertEqual(pre_res['presets']['cast_mode'], 'dialogue')
                 self.assertEqual(pre_res['state']['schedule']['presets']['direction_note'], 'snappy pacing')
             review_studio._OMP_PROC = None

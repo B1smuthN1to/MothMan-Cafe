@@ -23,6 +23,7 @@ MAX_AUTO_RETAKES = 2
 
 PRESET_CHOICES = {
     'style': ('auto', 'roblox', 'analog', 'lowpoly'),
+    'renderer': ('auto', 'eevee', 'three'),
     'voice_source': ('auto', 'kokoro', 'elevenlabs', 'provider_speech', 'none'),
     'voice': ('auto', 'classic', 'adam', 'deep', 'gruff', 'soft', 'mom', 'girl'),
     'cast_mode': ('auto', 'solo', 'dialogue', 'diegetic_only'),
@@ -34,6 +35,7 @@ PRESET_CHOICES = {
 }
 DEFAULT_AUTO_PRESETS = {
     'style': 'auto',
+    'renderer': 'auto',
     'voice_source': 'auto',
     'voice': 'auto',
     'cast_mode': 'auto',
@@ -346,7 +348,7 @@ def _render_brief_md(brief: dict) -> str:
     lines.extend([
         '',
         '## Automation Presets',
-        f"- Style: `{p['style']}` | Format: `{p['format']}` | Aspect: `{p['aspect']}` | Assets: `{p['monster_mode']}`",
+        f"- Style: `{p['style']}` | Renderer: `{p['renderer']}` | Format: `{p['format']}` | Aspect: `{p['aspect']}` | Assets: `{p['monster_mode']}`",
         f"- Voice engine: `{p['voice_source']}` | Voice profile: `{p['voice']}` | Cast: `{p['cast_mode']}` | FX: `{p['voice_fx']}` | Mix: `{p['audio_mix']}`",
     ])
     if p['direction_note']:
@@ -358,11 +360,16 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
     exp = brief.get('experiment') or experiment_profile(50)
     p = normalize_presets(brief.get('presets'))
     preset_line = (
-        f"   - **Production Presets:** style=`{p['style']}`, format=`{p['format']}`, aspect=`{p['aspect']}`, "
+        f"   - **Production Presets:** style=`{p['style']}`, renderer=`{p['renderer']}`, format=`{p['format']}`, aspect=`{p['aspect']}`, "
         f"assets=`{p['monster_mode']}`, voice_source=`{p['voice_source']}`, voice=`{p['voice']}`, "
         f"cast_mode=`{p['cast_mode']}`, voice_fx=`{p['voice_fx']}`, audio_mix=`{p['audio_mix']}`. "
         'Respect every locked setting; treat `auto` as freedom to pick the best fit across the 8 variants.\n'
     )
+    if p['renderer'] == 'auto' and exp['level'] >= 61:
+        preset_line += (
+            '   - **Engine comparison (Bold/Wild):** Test **Blender EEVEE vs. Three.js** (`lowpoly`/`analog` or EEVEE looks) '
+            'across the 8 variants so the Scroll Judge (`>80`) picks the stronger visual engine.\n'
+        )
     if p['direction_note']:
         preset_line += f"   - **Direction note:** {p['direction_note']}\n"
     prev = brief.get('previous_approved', '').strip()

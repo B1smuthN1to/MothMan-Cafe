@@ -42,6 +42,7 @@
   let ompExperiment = 50;
   let ompPresets = {
     style: 'auto',
+    renderer: 'auto',
     voice_source: 'auto',
     voice: 'auto',
     cast_mode: 'auto',
@@ -52,7 +53,7 @@
     monster_mode: 'reuse_vault',
     direction_note: '',
   };
-  const presetSummary = p => `${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.audio_mix} · ${p.aspect}`;
+  const presetSummary = p => `${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.renderer || 'auto'} renderer · ${p.audio_mix} · ${p.aspect}`;
 
   const activeSliderNiche = () => {
     if (nicheFilter && nicheFilter !== 'all') return nicheFilter;
@@ -212,6 +213,11 @@
               <option value="roblox"${ompPresets.style === 'roblox' ? ' selected' : ''}>Roblox 3D (EEVEE)</option>
               <option value="analog"${ompPresets.style === 'analog' ? ' selected' : ''}>Analog VHS / CRT</option>
               <option value="lowpoly"${ompPresets.style === 'lowpoly' ? ' selected' : ''}>PS1 Low-Poly</option>
+            </select></label>
+            <label>Renderer<select name="renderer">
+              <option value="auto"${ompPresets.renderer === 'auto' ? ' selected' : ''}>Auto (EEVEE vs Three.js)</option>
+              <option value="eevee"${ompPresets.renderer === 'eevee' ? ' selected' : ''}>Blender EEVEE</option>
+              <option value="three"${ompPresets.renderer === 'three' ? ' selected' : ''}>Three.js</option>
             </select></label>
             <label>Voice Engine<select name="voice_source">
               <option value="auto"${ompPresets.voice_source === 'auto' ? ' selected' : ''}>Auto (best available)</option>
