@@ -127,7 +127,9 @@
       const p = engine(card.profile);
       const usable = p?.usable;
       const voices = p?.voices || [];
-      const voice = voices.length && !voices.includes(card.voice) ? '' : card.voice;
+      const customVoice = !!p?.custom_voice;
+      const voiceLabels = p?.voice_labels || {};
+      const voice = voices.length && !customVoice && !voices.includes(card.voice) ? '' : card.voice;
       const local = card.profile === 'kokoro';
       const notes = p?.controls.includes('instructions');
       const speed = p?.controls.includes('speed');
@@ -137,9 +139,9 @@
         <div class="form-grid">
           <label>Speech profile<select name="profile">${!p ? option(card.profile, 'Unavailable profile', true, true) : ''}
             ${profiles.map(q => option(q.id, `${q.name}${q.usable ? '' : ' (connect first)'}`, q.id === card.profile, !q.usable)).join('')}</select></label>
-          <label>Voice${voices.length ? `<select name="voice" required>${!voice ? option('', 'Choose a voice', true) : ''}
+          <label>Voice${voices.length && !customVoice ? `<select name="voice" required>${!voice ? option('', 'Choose a voice', true) : ''}
             ${voices.map(v => option(v, local ? `${v} (${state.playback[v]}% playback)` : v, v === voice)).join('')}</select>` :
-            `<input type="text" required maxlength="128" name="voice" value="${esc(voice)}">`}</label>
+            `<input type="text" required maxlength="128" name="voice"${voices.length ? ' list="speech-voices"' : ''} value="${esc(voice)}">${voices.length ? `<datalist id="speech-voices">${voices.map(v => option(v, voiceLabels[v] ? `${voiceLabels[v]} (${v})` : v, false)).join('')}</datalist>` : ''}`}</label>
           ${speed ? `<label>Native speed (x)<input type="number" name="speed" step="any" required min="${local ? .5 : .25}" max="${local ? 2 : 4}" value="${esc(card.speed ?? 1)}"></label>` : ''}
           <label>Local mix gain (dB)<input type="number" name="gain" min="-18" max="12" required step="any" value="${esc(card.gain)}"></label>
         </div>
@@ -158,7 +160,7 @@
       for (const b of editor.querySelectorAll('[data-action]:not([data-action="inherit"])')) b.disabled = !usable;
       editor.elements.profile.onchange = () => {
         const q = current();
-        renderEditor({profile: q.id, voice: q.voices[0] || '', gain: editor.elements.gain.value,
+        renderEditor({profile: q.id, voice: q.probe_voice || q.voices[0] || '', gain: editor.elements.gain.value,
           pronunciation: editor.elements.pronunciation.value});
         editor.elements.profile.focus();
       };

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import threading
 import unittest
@@ -65,9 +67,11 @@ class ReviewStudioTests(unittest.TestCase):
                 'title': 'Office Printer Union',
                 'hook_pattern': 'Printer jams on payday',
                 'views_note': '1.4M in 2d',
+                'sound': 'Quiet Alarm by Demo Artist (search: quiet alarm slowed)',
             }, **kw)
             idea_id = st['radar']['ideas'][0]['id']
             self.assertEqual(st['radar']['ideas'][0]['status'], 'watch')
+            self.assertEqual(st['radar']['ideas'][0]['sound'], 'Quiet Alarm by Demo Artist (search: quiet alarm slowed)')
 
             st = review_studio.dispatch('radar_update_idea', {'id': idea_id, 'status': 'queued'}, **kw)
             self.assertEqual(st['radar']['ideas'][0]['status'], 'queued')
@@ -79,11 +83,13 @@ class ReviewStudioTests(unittest.TestCase):
                 'idea_id': idea_id,
             }, **kw)
             self.assertIn('Office Printer Union', prompt['text'])
+            self.assertIn('Quiet Alarm by Demo Artist', prompt['text'])
             self.assertIn('heartbeat', prompt['text'])
             self.assertIn('comedy', prompt['text'])
 
             radar_prompt = review_studio.dispatch('stage_prompt', {'stage': 'radar_research', 'niche': 'comedy'}, **kw)
             self.assertIn('comedy', radar_prompt['text'])
+            self.assertIn('TikTok song/sound', radar_prompt['text'])
 
             st = review_studio.dispatch('harness_update', {
                 'harness': 'Freehand',
@@ -165,6 +171,8 @@ class ReviewStudioTests(unittest.TestCase):
             js = resp.read().decode('utf-8')
             self.assertEqual(resp.status, 200)
             self.assertIn('StudioHub', js)
+            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form'):
+                self.assertIn(marker, js)
             conn.close()
 
             conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
@@ -218,13 +226,15 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('No continuous narrator', rich[key])
             self.assertIn('no_score', rich[key])
             self.assertIn('eevee_vhs', rich[key])
-            self.assertIn('3 distinct scripts and 3 storyboards', rich[key])
+            self.assertIn('8 distinct scripts and 8 lightweight storyboards', rich[key])
+            self.assertIn('81+/100', rich[key])
             self.assertIn('test_pipeline.py', rich[key])
             self.assertIn('daily_loop.py gate', rich[key])
             self.assertIn('heartbeat --harness "Claude"', rich[key])
             self.assertIn('without pausing to ask the creator', rich[key])
             self.assertIn('implement them yourself', rich[key])
             self.assertNotIn('Stop separately for script, storyboard, motion', rich[key])
+            self.assertNotIn('without approving, rendering or publishing', rich[key])
             self.assertEqual(rich['seed'], 'Found footage from the trestle.')
 
     def test_skills_one_click_toggle(self):
@@ -309,6 +319,256 @@ class ReviewStudioTests(unittest.TestCase):
             }, **kw)
             self.assertEqual(imp['imported']['kind'], 'overview')
             self.assertEqual(imp['state']['daily_overview']['tiktok']['total_views'], 5000)
+
+    def test_user_env_restores_studio_orig_vars(self):
+        tools_cache = str(review_studio.ROOT / '.tools' / 'cache')
+        base = {
+            'HOME': str(review_studio.ROOT / '.tools' / 'home'),
+            'USERPROFILE': str(review_studio.ROOT / '.tools' / 'home'),
+            'APPDATA': str(review_studio.ROOT / '.tools' / 'home' / 'Roaming'),
+            'LOCALAPPDATA': str(review_studio.ROOT / '.tools' / 'home' / 'Local'),
+            'XDG_CACHE_HOME': tools_cache,
+            'STUDIO_ORIG_USERPROFILE': r'C:\Users\tester',
+            'STUDIO_ORIG_APPDATA': r'C:\Users\tester\AppData\Roaming',
+            'STUDIO_ORIG_LOCALAPPDATA': r'C:\Users\tester\AppData\Local',
+        }
+        env = review_studio._user_env(base)
+        self.assertEqual(env['USERPROFILE'], r'C:\Users\tester')
+        self.assertEqual(env['HOME'], r'C:\Users\tester')
+        self.assertEqual(env['APPDATA'], r'C:\Users\tester\AppData\Roaming')
+        self.assertEqual(env['LOCALAPPDATA'], r'C:\Users\tester\AppData\Local')
+        self.assertNotIn('XDG_CACHE_HOME', env)
+
+        with_home = dict(base, STUDIO_ORIG_HOME=r'C:\Users\custom-home')
+        env2 = review_studio._user_env(with_home)
+        self.assertEqual(env2['HOME'], r'C:\Users\custom-home')
+
+    def test_omp_start_log_stop_lifecycle(self):
+        class FakeProc:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.kwargs = kwargs
+                self.pid = 42424
+                self._rc = None
+                if kwargs.get('stdout'):
+                    kwargs['stdout'].write('OMP fake started\n')
+                    kwargs['stdout'].flush()
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+        captured = []
+
+        def fake_popen(cmd, **kwargs):
+            p = FakeProc(cmd, **kwargs)
+            captured.append(p)
+            return p
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            fake_env = {
+                'HOME': str(review_studio.ROOT / '.tools' / 'home'),
+                'USERPROFILE': str(review_studio.ROOT / '.tools' / 'home'),
+                'STUDIO_ORIG_USERPROFILE': r'C:\Users\tester',
+                'XDG_CACHE_HOME': str(review_studio.ROOT / '.tools' / 'cache'),
+            }
+            with (
+                mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'),
+                mock.patch.dict('review_studio.os.environ', fake_env, clear=False),
+            ):
+                # Default console launch (opus 5.6, medium thinking, real user env)
+                res = review_studio.dispatch('omp_start', {'skip_pull': True, '_popen': fake_popen}, **kw)
+                self.assertTrue(res['omp']['running'])
+                self.assertEqual(res['omp']['pid'], 42424)
+                self.assertEqual(res['omp']['model'], 'claude-opus-5-6')
+                self.assertEqual(res['omp']['thinking'], 'medium')
+                p0 = captured[0]
+                self.assertIn('--model', p0.cmd)
+                self.assertIn('claude-opus-5-6', p0.cmd)
+                self.assertIn('--thinking', p0.cmd)
+                self.assertIn('medium', p0.cmd)
+                self.assertIn('--prewalk', p0.cmd)
+                self.assertEqual(p0.kwargs['env']['USERPROFILE'], r'C:\Users\tester')
+                self.assertEqual(p0.kwargs['env']['HOME'], r'C:\Users\tester')
+                self.assertNotIn('XDG_CACHE_HOME', p0.kwargs['env'])
+                if os.name == 'nt':
+                    self.assertEqual(res['omp']['mode'], 'console')
+                    self.assertEqual(p0.kwargs.get('creationflags'), subprocess.CREATE_NEW_CONSOLE)
+                    self.assertNotIn('stdout', p0.kwargs)
+                    self.assertEqual(res['omp']['log_tail'], '')
+                omp_h = next(h for h in res['state']['harnesses'] if h['harness'] == 'OMP')
+                self.assertEqual(omp_h['status'], 'running')
+                self.assertIn('claude-opus-5-6', omp_h['note'])
+                self.assertIn('medium', omp_h['note'])
+
+                with self.assertRaisesRegex(ValueError, 'already running'):
+                    review_studio.dispatch('omp_start', {'skip_pull': True, '_popen': fake_popen}, **kw)
+
+                with mock.patch('review_studio.subprocess.run') as mock_kill:
+                    stopped = review_studio.dispatch('omp_stop', {}, **kw)
+                    self.assertFalse(stopped['omp']['running'])
+                    if mock_kill.called:
+                        self.assertIn('42424', mock_kill.call_args[0][0])
+                    omp_h2 = next(h for h in stopped['state']['harnesses'] if h['harness'] == 'OMP')
+                    self.assertEqual(omp_h2['status'], 'idle')
+
+                # Headless log-capture fallback when new_console=False (also verify alternate model + xhigh)
+                res_log = review_studio.dispatch('omp_start', {
+                    'skip_pull': True,
+                    'model': 'gpt-6.3-astra',
+                    'thinking': 'xhigh',
+                    'new_console': False,
+                    '_popen': fake_popen,
+                }, **kw)
+                self.assertTrue(res_log['omp']['running'])
+                self.assertEqual(res_log['omp']['mode'], 'log')
+                self.assertEqual(res_log['omp']['model'], 'gpt-6.3-astra')
+                self.assertEqual(res_log['omp']['thinking'], 'xhigh')
+                self.assertIn('gpt-6.3-astra', captured[-1].cmd)
+                self.assertIn('xhigh', captured[-1].cmd)
+                self.assertIn('OMP fake started', res_log['omp']['log_tail'])
+                with mock.patch('review_studio.subprocess.run'):
+                    review_studio.dispatch('omp_stop', {}, **kw)
+            review_studio._OMP_PROC = None
+            review_studio._OMP_LOG_FH = None
+
+    def test_auto_chain_on_approve(self):
+        class FakeProc:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.kwargs = kwargs
+                self.pid = 51515
+                self._rc = None
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+        captured = []
+
+        def fake_popen(cmd, **kwargs):
+            p = FakeProc(cmd, **kwargs)
+            captured.append(p)
+            return p
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            with mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'):
+                off = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-One',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertFalse(off['triggered'])
+                self.assertEqual(off['reason'], 'disabled')
+
+                toggled = review_studio.dispatch('auto_chain', {
+                    'enabled': True,
+                    'model': 'claude-opus-5-6',
+                    'thinking': 'medium',
+                }, **kw)
+                self.assertTrue(toggled['schedule']['auto_next_on_approve'])
+                self.assertEqual(toggled['schedule']['omp_model'], 'claude-opus-5-6')
+                self.assertEqual(toggled['schedule']['omp_thinking'], 'medium')
+                self.assertTrue(toggled['state']['schedule']['auto_next_on_approve'])
+
+                res = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-One',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertTrue(res['triggered'])
+                self.assertEqual(res['approved_slug'], 'Ep-One')
+                self.assertEqual(res['omp']['pid'], 51515)
+                prompt_text = Path(res['brief']['files']['agent_prompt']).read_text(encoding='utf-8')
+                self.assertIn('Ep-One', prompt_text)
+                self.assertIn('claude-opus-5-6', captured[0].cmd)
+                self.assertIn('medium', captured[0].cmd)
+
+                dup = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-Two',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertFalse(dup['triggered'])
+                self.assertEqual(dup['reason'], 'already_running')
+
+                with mock.patch('review_studio.subprocess.run'):
+                    stopped = review_studio.dispatch('omp_stop', {}, **kw)
+                self.assertFalse(stopped['state']['schedule']['auto_next_on_approve'])
+
+                after_stop = review_studio.maybe_auto_start_next(
+                    approved_slug='Ep-Three',
+                    channels_path=kw['channels_path'],
+                    profile_path=kw['profile_path'],
+                    history_path=kw['history_path'],
+                    loop_dir=kw['loop_dir'],
+                    activity_path=kw['activity_path'],
+                    popen=fake_popen,
+                )
+                self.assertFalse(after_stop['triggered'])
+                self.assertEqual(after_stop['reason'], 'disabled')
+
+                exp_res = review_studio.dispatch('experiment_level', {'level': 80, 'niche': 'comedy'}, **kw)
+                self.assertEqual(exp_res['experiment']['level'], 80)
+                self.assertEqual(exp_res['experiment']['band'], 'Bold')
+                self.assertEqual(exp_res['experiment']['niche'], 'comedy')
+                self.assertEqual(exp_res['state']['schedule']['experiment_level'], 80)
+
+                pre_res = review_studio.dispatch('auto_presets', {
+                    'presets': {
+                        'style': 'roblox',
+                        'voice_source': 'elevenlabs',
+                        'voice': 'auto',
+                        'cast_mode': 'dialogue',
+                        'audio_mix': 'clean_tiktok',
+                        'direction_note': 'snappy pacing',
+                    },
+                }, **kw)
+                self.assertEqual(pre_res['presets']['voice_source'], 'elevenlabs')
+                self.assertEqual(pre_res['presets']['cast_mode'], 'dialogue')
+                self.assertEqual(pre_res['state']['schedule']['presets']['direction_note'], 'snappy pacing')
+            review_studio._OMP_PROC = None
+            review_studio._OMP_LOG_FH = None
 
 
 if __name__ == '__main__':

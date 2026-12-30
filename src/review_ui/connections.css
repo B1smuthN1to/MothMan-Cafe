@@ -1,19 +1,82 @@
-.connections {min-width:0;overflow-wrap:anywhere;line-height:1.5}
-.connections .conn-picker {display:flex;align-items:end;flex-wrap:wrap;gap:8px}
-.connections .conn-picker label {flex:1 1 16rem}
-.connections label {display:grid;gap:5px;min-width:0;font-weight:600;font-size:13px}
-.connections .conn-check {display:flex;align-items:center;gap:8px;min-height:36px;font-weight:400;cursor:pointer}
-.connections .conn-check input {width:17px;height:17px;flex:none;margin:0;accent-color:var(--accent)}
-.connections :is(input,select,.btn):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
-.connections :is(select,input,.btn) {min-width:0;max-width:100%}
-.connections .btn {white-space:normal}
+.connections,
+.social-accounts {min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.connections .conn-picker,
+.social-accounts .conn-picker {display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.connections .conn-picker label,
+.social-accounts .conn-picker label {flex:1 1 16rem}
+.connections label,
+.social-accounts label {display:grid;gap:5px;min-width:0;font-weight:600;font-size:13px}
+.connections .conn-check,
+.social-accounts .conn-check {display:flex;align-items:center;gap:8px;min-height:36px;font-weight:400;cursor:pointer}
+.connections .conn-check input,
+.social-accounts .conn-check input {width:17px;height:17px;flex:none;margin:0;accent-color:var(--accent)}
+.connections :is(input,select,.btn):focus-visible,
+.social-accounts :is(input,select,.btn):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.connections :is(select,input,.btn),
+.social-accounts :is(select,input,.btn) {min-width:0;max-width:100%}
+.connections .btn,
+.social-accounts .btn {white-space:normal}
 .connections .conn-route {display:grid;gap:6px;padding-block:12px;border-block:1px solid var(--line2)}
 .connections .conn-route code {font-family:var(--mono);font-size:13px;white-space:normal;overflow-wrap:anywhere}
-.connections .conn-state[data-state=verified] {color:var(--ok)}
-.connections .conn-state[data-state=failed] {color:var(--bad)}
+.connections .conn-state[data-state=verified],
+.social-accounts .conn-state[data-state=verified] {color:var(--ok)}
+.connections .conn-state[data-state=failed],
+.social-accounts .conn-state[data-state=failed] {color:var(--bad)}
+.connections .conn-state[data-state=connected],
+.social-accounts .conn-state[data-state=connected] {color:var(--accent)}
 .connections .conn-test {display:grid;gap:6px}
 .connections .conn-test samp {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+
+/* Searchable Model ID dropdown & endpoint model polling */
+.connections .model-field {position:relative;display:grid;gap:5px;min-width:0}
+.connections .model-field > .model-label-row {display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600;font-size:13px}
+.connections .model-field > .model-label-row > label {display:block;color:var(--muted);font-weight:600;font-size:13px}
+.connections .model-input-row {display:flex;align-items:stretch;gap:6px;min-width:0}
+.connections .model-input-row input {flex:1 1 auto;min-width:0;font-family:var(--mono);font-size:13px}
+.connections .model-toggle {flex:none;padding:0 10px;min-width:36px;display:inline-flex;align-items:center;justify-content:center}
+.connections .model-menu {
+  position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;
+  background:var(--panel2);border:1px solid var(--line2);border-radius:var(--r-md);
+  box-shadow:var(--shadow-float);padding:8px;display:grid;gap:8px;min-width:min(100%,18rem);
+}
+.connections .model-menu[hidden] {display:none}
+.connections .model-menu-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.connections .model-search {flex:1 1 10rem;min-width:0;font-size:13px}
+.connections .model-poll-btn {flex:none;font-size:12px;padding:6px 10px}
+.connections .model-menu-meta {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.connections .model-autopoll {display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:400;color:var(--muted);cursor:pointer;min-height:24px}
+.connections .model-autopoll input {width:14px;height:14px;flex:none;margin:0;accent-color:var(--accent)}
+.connections .model-list {
+  list-style:none;margin:0;padding:0;max-height:230px;overflow-y:auto;
+  display:grid;gap:2px;overscroll-behavior:contain;
+}
+.connections .model-item {
+  width:100%;text-align:left;background:transparent;color:var(--text);border:1px solid transparent;
+  border-radius:var(--r-sm);padding:7px 9px;cursor:pointer;display:flex;align-items:center;
+  justify-content:space-between;gap:8px;min-width:0;font-size:13px;line-height:1.35;
+}
+.connections .model-item:hover,
+.connections .model-item[data-active=true] {background:var(--panel3);border-color:var(--line2)}
+.connections .model-item[aria-selected=true] {background:var(--accent-soft);border-color:var(--accent-line)}
+.connections .model-item-main {display:grid;gap:2px;min-width:0;flex:1}
+.connections .model-item-id {font-family:var(--mono);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.connections .model-item-sub {font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.connections .model-badge {
+  flex:none;font-family:var(--mono);font-size:10.5px;font-weight:600;padding:2px 6px;
+  border-radius:999px;border:1px solid var(--line2);color:var(--muted);text-transform:uppercase;
+}
+.connections .model-badge[data-src=endpoint] {color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
+.connections .model-empty {padding:10px 8px;font-size:12.5px;color:var(--muted);text-align:center}
+
+/* Ready-to-Publish Social Upload polish */
+.social-char-count {font-family:var(--mono);font-size:11.5px;color:var(--muted);font-weight:400;margin-left:6px}
+.social-char-count[data-over=warn] {color:var(--warn)}
+.social-char-count[data-over=error] {color:var(--bad)}
+
 @media (pointer:coarse), (max-width:600px) {
-  .connections :is(.btn,.conn-check,select,input:not([type=checkbox])) {min-height:44px}
-  .connections :is(select,input:not([type=checkbox])) {font-size:16px}
+  .connections :is(.btn,.conn-check,select,input:not([type=checkbox])),
+  .social-accounts :is(.btn,.conn-check,select,input:not([type=checkbox])) {min-height:44px}
+  .connections :is(select,input:not([type=checkbox])),
+  .social-accounts :is(select,input:not([type=checkbox])) {font-size:16px}
+  .connections .model-item {min-height:42px;padding:9px 10px}
 }

@@ -41,4 +41,4 @@ Always tag intentional breaks in your timeline metadata (`cuts`, `holds`, `impac
 studio.cmd src/motion_qa.py --telemetry work/previews/<id>_telemetry.json --frames-dir work/previews/<id>_frames --strip-out review/<slug>/motion_strip.jpg --report-out work/previews/<id>_qa.json
 ```
 
-Read [references/qa-calibration.md](references/qa-calibration.md) when calibrating tolerances for massive creatures, tight close-ups, or non-standard frame rates. Never rely on automated checks alone — inspect the resulting preview clip/strip with your own eyes.
+Read [references/qa-calibration.md](references/qa-calibration.md) when calibrating tolerances for massive creatures, tight close-ups, or non-standard frame rates. Never rely on automated checks alone; inspect the resulting preview clip and strip with your own eyes.

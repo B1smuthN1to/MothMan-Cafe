@@ -5,8 +5,12 @@ import argparse
 import base64
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import threading
 from uuid import uuid4
 
 import channel_metrics
@@ -20,6 +24,19 @@ RADAR_FILE = ROOT / 'work' / 'viral-radar.json'
 ACTIVITY_FILE = ROOT / 'work' / 'harness-activity.json'
 ROUTING_FILE = ROOT / 'work' / 'agent-routing.json'
 HANDOFF_FILE = ROOT / 'work' / 'script-handoff.json'
+OMP_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'omp-run.log'
+
+DEFAULT_OMP_MODEL = 'claude-opus-5-6'
+DEFAULT_OMP_THINKING = 'medium'
+VALID_OMP_THINKING = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
+
+_OMP_LOCK = threading.Lock()
+_OMP_PROC = None
+_OMP_LOG_FH = None
+_OMP_LAST_EXIT: int | None = None
+_OMP_MODE: str = 'console'
+_OMP_MODEL: str = DEFAULT_OMP_MODEL
+_OMP_THINKING: str = DEFAULT_OMP_THINKING
 
 KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand')
 VALID_STATUSES = ('idle', 'running', 'waiting', 'blocked', 'done')
@@ -29,31 +46,295 @@ DEFAULT_NICHES = ('horror', 'comedy')
 
 DEFAULT_ROUTING = {
     'research_radar': {
-        'harness': 'Antigravity',
+        'harness': 'OMP',
         'tier': 'lightweight',
         'goal': 'Pull daily stats, scan viral niche channels/ideas, pick 1 experiment.',
     },
     'script': {
-        'harness': 'Antigravity',
+        'harness': 'OMP',
         'tier': 'balanced',
         'goal': 'Draft 61s+ script, run check.py + cold read, zero bloat.',
     },
     'model_rig': {
-        'harness': 'Claude',
+        'harness': 'OMP',
         'tier': 'balanced',
         'goal': 'Reuse Monster Vault or build/validate rigged model; 1 clean still.',
     },
     'animation_qa': {
-        'harness': 'Claude',
+        'harness': 'OMP',
         'tier': 'balanced',
         'goal': 'Block motion, 2-5s previews, motion_qa.py, max 2 targeted retakes.',
     },
     'render_critic': {
-        'harness': 'Claude',
+        'harness': 'OMP',
         'tier': 'lightweight',
         'goal': 'Fast VHS EEVEE budget, daily_loop.py gate, video_review.py, stop at review/.',
     },
 }
+
+
+def _tail_text(path: Path, max_bytes: int = 8000) -> str:
+    if not path.is_file():
+        return ''
+    try:
+        raw = path.read_bytes()
+        if len(raw) > max_bytes:
+            raw = raw[-max_bytes:]
+        return raw.decode('utf-8', errors='replace')
+    except OSError:
+        return ''
+
+
+def _user_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Restore the user's real profile env vars so external CLIs find existing logins."""
+    env = dict(os.environ if base_env is None else base_env)
+    for k, v in list(env.items()):
+        if k.startswith('STUDIO_ORIG_') and v:
+            env[k.removeprefix('STUDIO_ORIG_')] = v
+    if env.get('STUDIO_ORIG_USERPROFILE') and not env.get('STUDIO_ORIG_HOME'):
+        env['HOME'] = env['USERPROFILE']
+    xdg = env.get('XDG_CACHE_HOME', '')
+    if xdg:
+        tools_root = (ROOT / '.tools').resolve()
+        try:
+            xdg_path = Path(xdg).resolve()
+            if xdg_path == tools_root or tools_root in xdg_path.parents:
+                env.pop('XDG_CACHE_HOME', None)
+        except OSError:
+            pass
+    return env
+
+
+def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
+    with _OMP_LOCK:
+        running = False
+        pid = None
+        exit_code = _OMP_LAST_EXIT
+        if _OMP_PROC is not None:
+            rc = _OMP_PROC.poll()
+            if rc is None:
+                running = True
+                pid = getattr(_OMP_PROC, 'pid', None)
+                exit_code = None
+            else:
+                exit_code = rc
+                _OMP_LAST_EXIT = rc
+                _OMP_PROC = None
+                if _OMP_LOG_FH is not None:
+                    try:
+                        _OMP_LOG_FH.close()
+                    except OSError:
+                        pass
+                    _OMP_LOG_FH = None
+        mode = _OMP_MODE
+        model = _OMP_MODEL
+        thinking = _OMP_THINKING
+    return {
+        'running': running,
+        'pid': pid,
+        'exit_code': exit_code,
+        'mode': mode,
+        'model': model,
+        'thinking': thinking,
+        'log_file': str(log_path),
+        'log_tail': '' if mode == 'console' else _tail_text(log_path),
+    }
+
+
+def start_omp(
+    prompt_file: Path,
+    *,
+    model: str = DEFAULT_OMP_MODEL,
+    thinking: str = DEFAULT_OMP_THINKING,
+    prewalk: bool = True,
+    new_console: bool = True,
+    log_path: Path = OMP_LOG_FILE,
+    activity_path: Path = ACTIVITY_FILE,
+    popen=subprocess.Popen,
+) -> dict:
+    """Launch Claude inside OMP on prompt_file using the user's real PC login."""
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT, _OMP_MODE, _OMP_MODEL, _OMP_THINKING
+    status = _omp_status(log_path)
+    if status['running']:
+        raise ValueError(f"OMP is already running (PID {status['pid']}). Stop it before starting another run.")
+    omp_bin = shutil.which('omp')
+    if not omp_bin:
+        raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
+    clean_model = _clean_text(model, 80) or DEFAULT_OMP_MODEL
+    clean_thinking = _clean_text(thinking, 20).lower() or DEFAULT_OMP_THINKING
+    if clean_thinking not in VALID_OMP_THINKING:
+        raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
+    cmd = [omp_bin, '--model', clean_model, '--thinking', clean_thinking]
+    if prewalk:
+        cmd.append('--prewalk')
+    cmd.append(f'@{prompt_file}')
+    env = _user_env()
+    if new_console and os.name == 'nt':
+        mode = 'console'
+        log_fh = None
+        proc = popen(
+            cmd,
+            cwd=str(ROOT),
+            env=env,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+    else:
+        mode = 'log'
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_fh = log_path.open('w', encoding='utf-8', errors='replace')
+        try:
+            proc = popen(
+                cmd,
+                cwd=str(ROOT),
+                env=env,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+            )
+        except Exception:
+            log_fh.close()
+            raise
+    with _OMP_LOCK:
+        _OMP_PROC = proc
+        _OMP_LOG_FH = log_fh
+        _OMP_LAST_EXIT = None
+        _OMP_MODE = mode
+        _OMP_MODEL = clean_model
+        _OMP_THINKING = clean_thinking
+    _update_harness(
+        activity_path,
+        harness='OMP',
+        stage='autonomous_loop',
+        status='running',
+        tier='balanced',
+        note=f'Running {clean_model} ({clean_thinking}, PID {getattr(proc, "pid", "?")})',
+    )
+    return _omp_status(log_path)
+
+
+def stop_omp(*, log_path: Path = OMP_LOG_FILE, activity_path: Path = ACTIVITY_FILE) -> dict:
+    """Stop the active OMP background process cleanly."""
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
+    with _OMP_LOCK:
+        proc = _OMP_PROC
+        fh = _OMP_LOG_FH
+        _OMP_PROC = None
+        _OMP_LOG_FH = None
+    if proc is not None and proc.poll() is None:
+        pid = getattr(proc, 'pid', None)
+        if os.name == 'nt' and isinstance(pid, int):
+            subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], check=False, capture_output=True)
+        else:
+            proc.terminate()
+        with _OMP_LOCK:
+            _OMP_LAST_EXIT = proc.poll()
+    if fh is not None:
+        try:
+            fh.close()
+        except OSError:
+            pass
+    _update_harness(
+        activity_path,
+        harness='OMP',
+        stage='idle',
+        status='idle',
+        note='Stopped by creator',
+    )
+    return _omp_status(log_path)
+
+
+def set_auto_chain(
+    enabled: bool,
+    *,
+    model: str | None = None,
+    thinking: str | None = None,
+    experiment_level: int | None = None,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+) -> dict:
+    """Persist whether approving a video automatically launches the next OMP run."""
+    sched = daily_loop.load_schedule(loop_dir)
+    sched['auto_next_on_approve'] = bool(enabled)
+    if model is not None:
+        sched['omp_model'] = _clean_text(model, 80) or DEFAULT_OMP_MODEL
+    if thinking is not None:
+        clean_thinking = _clean_text(thinking, 20).lower() or DEFAULT_OMP_THINKING
+        if clean_thinking not in VALID_OMP_THINKING:
+            raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
+        sched['omp_thinking'] = clean_thinking
+    if experiment_level is not None:
+        sched['experiment_level'] = daily_loop.experiment_profile(experiment_level)['level']
+    daily_loop.save_schedule(sched, loop_dir)
+    return sched
+
+
+def set_experiment_level(
+    level: int | float,
+    *,
+    niche: str = '',
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+) -> dict:
+    """Persist the 0-100 experimentation slider value in schedule.json."""
+    sched = daily_loop.load_schedule(loop_dir)
+    profile = daily_loop.experiment_profile(level, niche=niche)
+    sched['experiment_level'] = profile['level']
+    daily_loop.save_schedule(sched, loop_dir)
+    return {'schedule': sched, 'experiment': profile}
+
+
+def set_auto_presets(
+    presets: dict | None,
+    *,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+) -> dict:
+    """Persist normalized Automation Presets (voice, style, audio mix, format, etc.)."""
+    sched = daily_loop.load_schedule(loop_dir)
+    normalized = daily_loop.normalize_presets(presets)
+    sched['presets'] = normalized
+    daily_loop.save_schedule(sched, loop_dir)
+    return normalized
+
+
+def maybe_auto_start_next(
+    approved_slug: str = '',
+    *,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+    profile_path: Path = channel_metrics.DEFAULT_PROFILE,
+    history_path: Path = channel_sync.DEFAULT_HISTORY,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+    activity_path: Path = ACTIVITY_FILE,
+    popen=subprocess.Popen,
+) -> dict:
+    """Kick off the next autonomous OMP run when auto-chaining is enabled and OMP is idle."""
+    sched = daily_loop.load_schedule(loop_dir)
+    if not sched.get('auto_next_on_approve'):
+        return {'triggered': False, 'reason': 'disabled'}
+    status = _omp_status(loop_dir / 'omp-run.log')
+    if status['running']:
+        return {'triggered': False, 'reason': 'already_running', 'pid': status['pid']}
+    brief = daily_loop.prepare_daily_brief(
+        channels_path=channels_path,
+        profile_path=profile_path,
+        history_path=history_path,
+        loop_dir=loop_dir,
+        skip_pull=True,
+        previous_approved=approved_slug,
+    )
+    prompt_path = Path(brief['files']['agent_prompt'])
+    omp_info = start_omp(
+        prompt_path,
+        model=sched.get('omp_model') or DEFAULT_OMP_MODEL,
+        thinking=sched.get('omp_thinking') or DEFAULT_OMP_THINKING,
+        prewalk=True,
+        new_console=True,
+        log_path=loop_dir / 'omp-run.log',
+        activity_path=activity_path,
+        popen=popen,
+    )
+    sched['last_run_at'] = _now_iso()
+    sched['last_run_status'] = 'auto_chained'
+    daily_loop.save_schedule(sched, loop_dir)
+    return {'triggered': True, 'approved_slug': approved_slug, 'omp': omp_info, 'brief': brief}
 
 _STAGE_ORDER = ('research_radar', 'script', 'model_rig', 'animation_qa', 'render_critic')
 _STAGE_LABELS = {
@@ -66,8 +347,10 @@ _STAGE_LABELS = {
 _STAGE_INSTRUCTIONS = {
     'research_radar': (
         'Run `studio.cmd src/daily_loop.py prepare` (or read `work/daily-loop/brief-*.md`). '
-        'Research 3-5 recent viral videos on TikTok, Instagram Reels, and YouTube Shorts for this niche. '
-        'Log standout channels and hook patterns into the Viral Niche Radar (or return JSON/bullets in <=12 lines) '
+        'Check `studio/Roblox Studio/research/viral-benchmarks.md` (`<= 14` days old) and `work/viral-radar.json` first; '
+        'only run fresh web search when the niche is missing or stale. '
+        'Append standout channels, hook patterns, and each video\'s TikTok song/sound (`title + artist` + exact search phrase) '
+        'compactly into `viral-benchmarks.md` / Viral Niche Radar (no duplicate `<slug>-research.md` files; <=12 lines) '
         'and pick ONE original 61s+ experiment. Stop before scripting.'
     ),
     'script': (
@@ -94,8 +377,11 @@ _STAGE_INSTRUCTIONS = {
         '`use_motion_blur=False`, `volumetric_tile_size=\'4\'`, `volumetric_samples=96`, '
         '`use_persistent_data=True`, PNG `compression=1`). Reuse approved `motion-tests/` frames. '
         'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
-        '`video_review.py` contact sheets, do at most 2 targeted retakes, update `manifest.json` (`publish.py`), '
-        'and STOP at `review/<slug>/`. Never auto-approve or auto-publish.'
+        '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
+        'Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup '
+        'TikTok song matched from earlier researched videos (write `tiktok.sound_search_hint` in `upload-package.json`, '
+        'plus title/artist, search phrase, match rationale, and `8-15%` in-app volume in `tiktok-upload.txt`). '
+        'Update `manifest.json` (`publish.py`), and STOP at `review/<slug>/`. Never auto-approve or auto-publish.'
     ),
 }
 
@@ -252,6 +538,7 @@ def build_state(
             apply=False,
             loop_dir=loop_dir,
         ),
+        'omp': _omp_status(loop_dir / 'omp-run.log'),
         'handoff': handoff,
     }
 
@@ -305,7 +592,7 @@ def build_stage_prompt(
             "Token budget: lightweight. Return concise findings only (<=20 lines). Do not script or render.\n\n"
             f"1. Find 3-5 recent viral short-form channels/videos on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}`.\n"
             "2. For each channel list: platform, handle/URL, and why it performs (hook speed, visual style, series format).\n"
-            "3. For each viral video/idea list: title, hook pattern (first 3s), estimated view tier, and ONE original twist we can test.\n"
+            "3. For each viral video/idea list: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), and ONE original twist we can test.\n"
             "4. Stop after returning the radar list so I can add winners into the Review App."
         )
         return {'stage': stage, 'harness': 'Antigravity', 'tier': 'lightweight', 'text': text}
@@ -340,6 +627,8 @@ def build_stage_prompt(
             f"- Platform: {idea.get('platform', '')} | Hook pattern: {idea.get('hook_pattern', '')}",
             f"- Views note: {idea.get('views_note', '')}",
         ])
+        if idea.get('sound'):
+            lines.append(f"- TikTok sound: {idea['sound']}")
     lines.extend([
         '',
         '## Token-efficiency & safety rules',
@@ -475,6 +764,69 @@ def dispatch(
         )
         return {'brief': brief, 'state': _state()}
 
+    if action == 'omp_start':
+        if body.get('experiment_level') is not None:
+            set_experiment_level(body.get('experiment_level'), niche=str(body.get('niche') or ''), loop_dir=loop_dir)
+        if isinstance(body.get('presets'), dict):
+            set_auto_presets(body.get('presets'), loop_dir=loop_dir)
+        brief = daily_loop.prepare_daily_brief(
+            channels_path=channels_path,
+            profile_path=profile_path,
+            history_path=history_path,
+            loop_dir=loop_dir,
+            skip_pull=bool(body.get('skip_pull', False)),
+            fetcher=fetcher,
+            niche=str(body.get('niche') or ''),
+        )
+        prompt_path = Path(brief['files']['agent_prompt'])
+        model = _clean_text(body.get('model', DEFAULT_OMP_MODEL), 80) or DEFAULT_OMP_MODEL
+        thinking = _clean_text(body.get('thinking', DEFAULT_OMP_THINKING), 20) or DEFAULT_OMP_THINKING
+        prewalk = bool(body.get('prewalk', True))
+        new_console = bool(body.get('new_console', True))
+        omp_info = start_omp(
+            prompt_path,
+            model=model,
+            thinking=thinking,
+            prewalk=prewalk,
+            new_console=new_console,
+            log_path=loop_dir / 'omp-run.log',
+            activity_path=activity_path,
+            popen=body.get('_popen', subprocess.Popen),
+        )
+        if body.get('auto_next_on_approve', True):
+            set_auto_chain(True, model=model, thinking=thinking, loop_dir=loop_dir)
+        return {'omp': omp_info, 'brief': brief, 'state': _state()}
+
+    if action == 'omp_stop':
+        omp_info = stop_omp(log_path=loop_dir / 'omp-run.log', activity_path=activity_path)
+        set_auto_chain(False, loop_dir=loop_dir)
+        return {'omp': omp_info, 'state': _state()}
+
+    if action == 'auto_chain':
+        sched = set_auto_chain(
+            bool(body.get('enabled', False)),
+            model=body.get('model'),
+            thinking=body.get('thinking'),
+            loop_dir=loop_dir,
+        )
+        return {'schedule': sched, 'state': _state()}
+
+    if action == 'experiment_level':
+        raw_niche = str(body.get('niche') or '').strip()
+        if not raw_niche:
+            configured = channel_sync.load_channels(channels_path).get('channels') or []
+            raw_niche = ', '.join(sorted({str(c.get('niche') or '').strip().lower() for c in configured if str(c.get('niche') or '').strip()}))
+        res = set_experiment_level(body.get('level', 50), niche=raw_niche, loop_dir=loop_dir)
+        return {**res, 'state': _state()}
+
+    if action == 'auto_presets':
+        raw_presets = body.get('presets') if isinstance(body.get('presets'), dict) else body
+        saved = set_auto_presets(raw_presets, loop_dir=loop_dir)
+        return {'presets': saved, 'state': _state()}
+
+    if action == 'omp_log':
+        return {'omp': _omp_status(loop_dir / 'omp-run.log')}
+
     if action == 'loop_run_now':
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
@@ -553,6 +905,7 @@ def dispatch(
             'hook_pattern': _clean_text(body.get('hook_pattern', ''), 240),
             'source_url': _clean_text(body.get('source_url', ''), 300),
             'views_note': _clean_text(body.get('views_note', ''), 80),
+            'sound': _clean_text(body.get('sound', ''), 160),
             'status': status,
             'added_at': _now_iso(),
         })
@@ -642,7 +995,7 @@ def dispatch(
             str(body.get('slug', '')),
             niche=_clean_niche(body.get('niche', 'horror')),
             concept=str(body.get('concept', '')),
-            count=int(body.get('count', 3) or 3),
+            count=int(body.get('count', test_pipeline.DEFAULT_VARIANT_COUNT) or test_pipeline.DEFAULT_VARIANT_COUNT),
             pipeline_dir=pipeline_dir,
         )
         return _state()
@@ -656,6 +1009,7 @@ def dispatch(
             storyboard_path=body.get('storyboard_path'),
             frame1_path=body.get('frame1_path'),
             pacing_notes=body.get('pacing_notes'),
+            voice_plan=body.get('voice_plan'),
             pipeline_dir=pipeline_dir,
         )
         return _state()

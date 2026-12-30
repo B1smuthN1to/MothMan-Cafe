@@ -21,7 +21,10 @@ TRACKED_ARTIFACTS = (
     'storyboard.jpg',
     'storyboard-16x9.jpg',
     'frame1-hook.png',
+    'thumbnail.png',
     'thumbnail-youtube.png',
+    'youtube-chapters.txt',
+    'upload-package.json',
 )
 CUT_FILES = {
     'tiktok': ('TikTok.mp4',),
@@ -88,6 +91,25 @@ def _read_manifest(folder: Path) -> dict | None:
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding='utf-8'))
+
+
+def verify_manifest_hashes(folder: Path, manifest: dict | None) -> tuple[bool, list[str]]:
+    """Verify all files recorded in manifest.json exist in folder and match SHA-256."""
+    if not manifest:
+        return False, ['Missing manifest.json']
+    files = manifest.get('files')
+    if not isinstance(files, dict):
+        return False, ['Invalid manifest files map']
+    bad: list[str] = []
+    for name, info in files.items():
+        target = folder / name
+        if not target.is_file():
+            bad.append(f'Missing {name}')
+            continue
+        expected = info.get('sha256') if isinstance(info, dict) else None
+        if expected and _sha256(target) != expected:
+            bad.append(f'SHA-256 mismatch: {name}')
+    return len(bad) == 0, bad
 
 
 def _note_path_for_slug(slug: str) -> Path:
@@ -304,26 +326,53 @@ def approve(story: str, cut: str, copy_mode: bool, force: bool) -> None:
     if board.exists():
         shutil.copy2(board, pub / 'storyboard.jpg')
 
+    for extra_name in ('thumbnail.png', 'thumbnail-youtube.png', 'youtube-chapters.txt', 'upload-package.json', 'tiktok-upload.txt'):
+        extra_src = rev / extra_name
+        if extra_src.is_file():
+            shutil.copy2(extra_src, pub / extra_name)
+
+    pkg_path = pub / 'upload-package.json'
+    if not pkg_path.is_file():
+        import social_upload
+        social_upload.save_package(pub, social_upload.default_package(ep, pub))
+
+    for extra_name in ('thumbnail.png', 'thumbnail-youtube.png', 'youtube-chapters.txt', 'upload-package.json'):
+        extra_dst = pub / extra_name
+        if extra_dst.is_file():
+            promoted[extra_name] = {'size': extra_dst.stat().st_size, 'sha256': _sha256(extra_dst)}
+
     approved_at = _now_iso()
-    hook = ep.script[0][1] if ep.script else ''
-    upload_notes = [
-        f'Episode: {ep.slug}',
-        f'Runtime: {ep.duration}s (30 fps, 1080x1920)',
-        f'Opening hook: {hook}',
-        f'Approved cuts: {", ".join(wanted)}',
-        f'Approved at: {approved_at}',
-        '',
-    ]
-    if 'TikTok.mp4' in wanted and ep.music_in_tiktok:
-        upload_notes.extend(['TikTok.mp4 already has its own music. Post it without adding a sound.', ''])
-    elif 'TikTok.mp4' in wanted:
-        upload_notes.extend([
-            'TikTok audio tip:',
-            'Use TikTok.mp4 when adding "Numbers" by TEMPOREX in TikTok Add sound (5 to 10% volume, keep narration clear).',
-            'If the track is unavailable in your region, use Scored.mp4 directly.',
+    upload_sheet = pub / 'tiktok-upload.txt'
+    if not upload_sheet.is_file():
+        hook = ep.script[0][1] if ep.script else ''
+        sound_hint = ''
+        try:
+            pkg_data = json.loads(pkg_path.read_text(encoding='utf-8')) if pkg_path.is_file() else {}
+            sound_hint = str(((pkg_data.get('tiktok') or {}).get('sound_search_hint') or '')).strip()
+        except (OSError, json.JSONDecodeError):
+            sound_hint = ''
+        upload_notes = [
+            f'Episode: {ep.slug}',
+            f'Runtime: {ep.duration}s (30 fps, 1080x1920)',
+            f'Opening hook: {hook}',
+            f'Approved cuts: {", ".join(wanted)}',
+            f'Approved at: {approved_at}',
             '',
-        ])
-    (pub / 'tiktok-upload.txt').write_text('\n'.join(upload_notes), encoding='utf-8')
+        ]
+        if 'TikTok.mp4' in wanted and ep.music_in_tiktok:
+            upload_notes.extend(['TikTok.mp4 already has its own music. Post it without adding a sound.', ''])
+        elif 'TikTok.mp4' in wanted:
+            if sound_hint:
+                tip = f'Use TikTok.mp4 and search "{sound_hint}" in TikTok Add sound (8 to 15% volume, keep narration clear).'
+            else:
+                tip = 'Use TikTok.mp4 when adding your researched TikTok sound in Add sound (8 to 15% volume, keep narration clear).'
+            upload_notes.extend([
+                'TikTok audio tip:',
+                tip,
+                'If the track is unavailable in your region, use Scored.mp4 directly.',
+                '',
+            ])
+        upload_sheet.write_text('\n'.join(upload_notes), encoding='utf-8')
 
     pub_manifest = {
         'id': ep.id,
@@ -345,6 +394,21 @@ def approve(story: str, cut: str, copy_mode: bool, force: bool) -> None:
     )
     sync_vault()
     print(f'Approved {ep.slug} -> {pub} ({", ".join(wanted)}, {pub_manifest["mode"]})')
+
+
+def record_upload(story: str, platform: str, receipt: dict) -> dict:
+    """Record a platform upload receipt inside ready-to-publish/<slug>/manifest.json."""
+    pub = publish_dir(story)
+    pub_m = _read_manifest(pub)
+    if pub_m is None:
+        raise FileNotFoundError(f'Missing {pub / "manifest.json"}. Approve into ready-to-publish/ first.')
+    pubs = dict(pub_m.get('publications') or {})
+    pubs[platform] = dict(receipt)
+    pub_m['publications'] = pubs
+    if platform == 'tiktok' and isinstance(receipt, dict) and receipt.get('url'):
+        pub_m['tiktok_url'] = str(receipt['url']).strip()
+    (pub / 'manifest.json').write_text(json.dumps(pub_m, indent=2) + '\n', encoding='utf-8')
+    return pub_m
 
 
 def mark_published(story: str, clean_review: bool = False, url: str = '') -> Path:
@@ -371,8 +435,20 @@ def mark_published(story: str, clean_review: bool = False, url: str = '') -> Pat
     done_manifest = dict(pub_m)
     done_manifest['status'] = 'published'
     done_manifest['published_at'] = published_at
-    done_manifest['tiktok_url'] = clean_url
     done_manifest['media_purged'] = False
+
+    fm_updates = {'status': 'published', 'published_at': published_at}
+    pubs = done_manifest.get('publications') if isinstance(done_manifest.get('publications'), dict) else {}
+    for plat, fm_key in (('youtube', 'youtube_url'), ('instagram', 'instagram_url'), ('tiktok', 'tiktok_url')):
+        rec = pubs.get(plat)
+        rec_url = str(rec.get('url') or '').strip() if isinstance(rec, dict) else ''
+        if rec_url:
+            fm_updates[fm_key] = rec_url
+    if clean_url:
+        done_manifest['tiktok_url'] = clean_url
+        fm_updates['tiktok_url'] = clean_url
+    elif not done_manifest.get('tiktok_url'):
+        done_manifest['tiktok_url'] = fm_updates.get('tiktok_url', '')
     (done / 'manifest.json').write_text(json.dumps(done_manifest, indent=2) + '\n', encoding='utf-8')
 
     if clean_review:
@@ -380,9 +456,6 @@ def mark_published(story: str, clean_review: bool = False, url: str = '') -> Pat
         if rev.is_dir():
             shutil.rmtree(rev)
 
-    fm_updates = {'status': 'published', 'published_at': published_at}
-    if clean_url:
-        fm_updates['tiktok_url'] = clean_url
     _update_note_frontmatter(ep.slug, fm_updates)
     sync_vault()
     print(f'Published {ep.slug} -> {done}')

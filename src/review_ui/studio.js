@@ -7,7 +7,66 @@
   let promptOut = '';
   let promptMeta = '';
   let scheduleInfo = null;
+  const OMP_MODEL_GROUPS = [
+    ['Claude (Anthropic)', [
+      ['claude-opus-5-6', 'Claude Opus 5.6'],
+      ['claude-opus-5-5', 'Claude Opus 5.5'],
+      ['claude-sonnet-5-6', 'Claude Sonnet 5.6'],
+      ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
+      ['claude-sonnet-4-6', 'Claude Sonnet 4.6'],
+      ['opus', 'Latest Opus'],
+      ['sonnet', 'Latest Sonnet'],
+    ]],
+    ['OpenAI / Codex (Astra & Sol)', [
+      ['gpt-6.3-astra', 'GPT 6.3 Astra'],
+      ['gpt-6.2-astra', 'GPT 6.2 Astra'],
+      ['gpt-6-astra', 'GPT 6 Astra'],
+      ['gpt-6.2-sol', 'GPT 6.2 Sol'],
+      ['gpt-6.1-sol', 'GPT 6.1 Sol'],
+      ['gpt-6-sol', 'GPT 6 Sol'],
+    ]],
+    ['Gemini (Google)', [
+      ['gemini-4-neon', 'Gemini Neon'],
+      ['gemini-helium-high', 'Gemini Helium'],
+      ['gemini-2.5-pro', 'Gemini 2.5 Pro'],
+      ['gemini-2.5-flash', 'Gemini 2.5 Flash'],
+    ]],
+  ];
+  const KNOWN_OMP_MODELS = new Set(OMP_MODEL_GROUPS.flatMap(([, items]) => items.map(([id]) => id)));
+
   let loading = false;
+  let pollTimer = null;
+  let ompModel = 'claude-opus-5-6';
+  let ompThinking = 'medium';
+  let ompCustomMode = false;
+  let ompExperiment = 50;
+  let ompPresets = {
+    style: 'auto',
+    voice_source: 'auto',
+    voice: 'auto',
+    cast_mode: 'auto',
+    voice_fx: 'auto',
+    audio_mix: 'clean_tiktok',
+    format: 'standalone',
+    aspect: '9:16',
+    monster_mode: 'reuse_vault',
+    direction_note: '',
+  };
+  const presetSummary = p => `${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.audio_mix} · ${p.aspect}`;
+
+  const activeSliderNiche = () => {
+    if (nicheFilter && nicheFilter !== 'all') return nicheFilter;
+    const chNiches = [...new Set((state?.channels || []).map(c => String(c.niche || '').trim().toLowerCase()).filter(Boolean))].sort();
+    return chNiches.join(', ') || 'your niche';
+  };
+  const expInfo = (raw, niche) => {
+    const val = Math.max(0, Math.min(100, Math.round(Number(raw ?? 50))));
+    const label = (niche || '').trim() || 'your niche';
+    if (val <= 25) return { level: val, band: 'Safe / Proven', hint: `7-8 proven ${label} lane, tweak hook or twist` };
+    if (val <= 60) return { level: val, band: 'Balanced', hint: `5-6 proven ${label} + 2-3 fresh hooks, tonal contrast, or voices` };
+    if (val <= 85) return { level: val, band: 'Bold', hint: `4-5 bold ${label} twists, genre blends, or alternate casts` };
+    return { level: val, band: 'Wild Lab', hint: `All 8 test bold ${label} sub-genres, POV flips & voices for >=3x hits` };
+  };
 
   const call = (action, body = {}) => api('/api/studio/' + action, body);
   const activeNiche = () => (nicheFilter === 'all' ? 'horror' : nicheFilter);
@@ -29,7 +88,15 @@
     loading = true;
     try {
       state = await call('state');
-      if (state.schedule && !scheduleInfo) scheduleInfo = state.schedule;
+      if (state.schedule && !scheduleInfo) {
+        scheduleInfo = state.schedule;
+        if (state.schedule.omp_model) ompModel = state.schedule.omp_model;
+        if (state.schedule.omp_thinking) ompThinking = state.schedule.omp_thinking;
+        if (state.schedule.experiment_level != null) ompExperiment = Number(state.schedule.experiment_level);
+        if (state.schedule.presets && typeof state.schedule.presets === 'object') {
+          ompPresets = { ...ompPresets, ...state.schedule.presets };
+        }
+      }
       paint(container);
     } catch (e) { err(e); }
     finally { loading = false; }
@@ -44,10 +111,12 @@
   }
 
   function viewOverview(ctx) {
-    const { channels, radarChannels, radarIdeas, metrics, dailyOverview, brief, lastSync, sched } = ctx;
+    const { channels, radarChannels, radarIdeas, metrics, dailyOverview, brief, lastSync, sched, omp } = ctx;
     const plats = Object.entries(metrics.platforms || {});
     const streaks = plats.filter(([, info]) => info.streak_signal);
     const schedOn = Boolean(sched.enabled);
+    const autoChainOn = Boolean(sched.auto_next_on_approve);
+    const ompRunning = Boolean(omp && omp.running);
     const overviewCards = Object.entries(dailyOverview || {}).map(([p, ov]) => `<div class="studio-card">
       <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())} ${esc(ov.days || 0)}D OVERVIEW</span><span class="st-pill st-done">${esc(ov.active_days || 0)} active days</span></div>
       <div class="studio-kpi">${esc(Number(ov.total_views || 0).toLocaleString())}</div>
@@ -68,31 +137,143 @@
       return `<span class="st-pill ${cls}" title="${esc(c.last_message || '')}">${esc(txt)}</span>`;
     };
 
+    const isCustomModel = ompCustomMode || !KNOWN_OMP_MODELS.has(ompModel);
+    const modelOptionsHtml = OMP_MODEL_GROUPS.map(([group, items]) =>
+      `<optgroup label="${esc(group)}">${items.map(([id, label]) =>
+        `<option value="${esc(id)}"${!isCustomModel && ompModel === id ? ' selected' : ''}>${esc(label)}</option>`
+      ).join('')}</optgroup>`
+    ).join('') + `<option value="__custom__"${isCustomModel ? ' selected' : ''}>Custom model ID...</option>`;
+
     return `
       <section class="auto-hero" aria-label="Automated daily pipeline">
         <div class="auto-hero-top">
           <div>
             <h2>
-              <span>Automated Pipeline</span>
-              <span class="st-pill ${schedOn ? 'st-done' : ''}">${schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Daily OFF'}</span>
+              <span>Automated Pipeline (OMP)</span>
+              <span class="st-pill ${ompRunning ? 'st-running' : (schedOn ? 'st-done' : '')}">${ompRunning ? `Running · PID ${esc(omp.pid || '?')}` : (schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Idle (manual start)')}</span>
             </h2>
             <div class="studio-mono" style="margin-top:4px">
               Last sync: ${esc(fmtStamp(lastSync?.timestamp))} · Last run: ${esc(fmtStamp(sched.last_run_at))} · Stops strictly at review/&lt;slug&gt;/
             </div>
           </div>
           <div class="studio-bar-group">
-            <button class="btn primary" id="st-run-now" type="button">Run Automation Now</button>
-            <button class="btn ${schedOn ? 'ghost-bad' : 'ok'}" id="st-sched-toggle" type="button">${schedOn ? 'Pause Daily Loop' : 'Activate Daily Loop'}</button>
+            ${ompRunning
+              ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop OMP</button>`
+              : `<select id="st-omp-model" aria-label="OMP model" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
+                  ${modelOptionsHtml}
+                </select>
+                ${isCustomModel ? `<input id="st-omp-model-custom" type="text" aria-label="Custom OMP model ID" value="${esc(ompModel)}" placeholder="e.g. openai/gpt-6.3-astra" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem;width:168px;font-family:var(--mono)">` : ''}
+                <select id="st-omp-thinking" aria-label="OMP thinking effort" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
+                  <option value="low"${ompThinking === 'low' ? ' selected' : ''}>Low</option>
+                  <option value="medium"${ompThinking === 'medium' ? ' selected' : ''}>Medium</option>
+                  <option value="high"${ompThinking === 'high' ? ' selected' : ''}>High</option>
+                  <option value="xhigh"${ompThinking === 'xhigh' ? ' selected' : ''}>XHigh</option>
+                  <option value="max"${ompThinking === 'max' ? ' selected' : ''}>Max</option>
+                </select>
+                <button class="btn primary" id="st-omp-start" type="button">Start OMP</button>`}
+            <button class="btn ${autoChainOn ? 'ok' : 'ghost'}" id="st-auto-chain" type="button" title="When ON, approving a video automatically launches the next run in OMP">Auto-next on approve: ${autoChainOn ? 'ON' : 'OFF'}</button>
+            <button class="btn ghost" id="st-run-now" type="button">Prepare Brief Only</button>
             <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
           </div>
         </div>
+        ${ompRunning && omp.mode === 'console' ? `<div class="studio-card" style="gap:4px">
+          <div class="studio-card-head">
+            <span class="studio-mono"><strong>OMP Terminal Active</strong> · ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)} · PID ${esc(omp.pid || '?')}</span>
+          </div>
+          <div class="studio-mono">OMP is open in a separate terminal window (PID ${esc(omp.pid || '?')}, ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)}). Watch or interact in that window, or click Stop OMP to close it.</div>
+        </div>` : ''}
+        ${((ompRunning && omp.mode !== 'console') || (omp && omp.log_tail)) ? `<div class="studio-card" style="gap:6px">
+          <div class="studio-card-head">
+            <span class="studio-mono"><strong>Live OMP Log</strong>${omp.exit_code != null && !ompRunning ? ` · exited (${esc(omp.exit_code)})` : ''}</span>
+            <button class="btn ghost" id="st-omp-refresh" type="button" style="padding:2px 8px;font-size:.74rem">Refresh Log</button>
+          </div>
+          <textarea class="studio-prompt" id="st-omp-log" readonly style="min-height:130px">${esc(omp.log_tail || 'Starting OMP...')}</textarea>
+        </div>` : ''}
+        ${(() => {
+          const sNiche = activeSliderNiche();
+          const exp = expInfo(ompExperiment, sNiche);
+          return `<div class="studio-card" style="gap:6px;padding:10px 12px">
+            <div class="studio-card-head">
+              <span class="studio-mono"><strong id="st-exp-label">Experimentation: ${exp.level}% (${esc(exp.band)}) · ${esc(sNiche)}</strong></span>
+              <span class="studio-mono" id="st-exp-hint">${esc(exp.hint)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="studio-mono">Safe 0%</span>
+              <input id="st-exp-slider" type="range" min="0" max="100" step="5" value="${exp.level}" aria-label="Experimentation level" style="flex:1;accent-color:var(--accent,#ffe047)">
+              <span class="studio-mono">Wild 100%</span>
+            </div>
+          </div>`;
+        })()}
+        <details class="st-drawer" id="st-presets-drawer">
+          <summary>Automation Presets <span class="studio-mono" id="st-presets-summary" style="margin-left:8px;opacity:.8">${esc(presetSummary(ompPresets))}</span></summary>
+          <form class="studio-form" id="st-presets-form" style="margin-top:8px">
+            <label>Visual Style<select name="style">
+              <option value="auto"${ompPresets.style === 'auto' ? ' selected' : ''}>Auto (pick best fit)</option>
+              <option value="roblox"${ompPresets.style === 'roblox' ? ' selected' : ''}>Roblox 3D (EEVEE)</option>
+              <option value="analog"${ompPresets.style === 'analog' ? ' selected' : ''}>Analog VHS / CRT</option>
+              <option value="lowpoly"${ompPresets.style === 'lowpoly' ? ' selected' : ''}>PS1 Low-Poly</option>
+            </select></label>
+            <label>Voice Engine<select name="voice_source">
+              <option value="auto"${ompPresets.voice_source === 'auto' ? ' selected' : ''}>Auto (best available)</option>
+              <option value="kokoro"${ompPresets.voice_source === 'kokoro' ? ' selected' : ''}>Kokoro offline</option>
+              <option value="elevenlabs"${ompPresets.voice_source === 'elevenlabs' ? ' selected' : ''}>ElevenLabs</option>
+              <option value="provider_speech"${ompPresets.voice_source === 'provider_speech' ? ' selected' : ''}>Speech provider</option>
+              <option value="none"${ompPresets.voice_source === 'none' ? ' selected' : ''}>None / Diegetic SFX</option>
+            </select></label>
+            <label>Voice Profile<select name="voice">
+              <option value="auto"${ompPresets.voice === 'auto' ? ' selected' : ''}>Auto (vary per variant)</option>
+              <option value="classic"${ompPresets.voice === 'classic' ? ' selected' : ''}>classic (1.3x)</option>
+              <option value="adam"${ompPresets.voice === 'adam' ? ' selected' : ''}>adam (1.0x)</option>
+              <option value="deep"${ompPresets.voice === 'deep' ? ' selected' : ''}>deep (0.84x)</option>
+              <option value="gruff"${ompPresets.voice === 'gruff' ? ' selected' : ''}>gruff (1.12x)</option>
+              <option value="soft"${ompPresets.voice === 'soft' ? ' selected' : ''}>soft (1.04x)</option>
+              <option value="mom"${ompPresets.voice === 'mom' ? ' selected' : ''}>mom (1.12x)</option>
+              <option value="girl"${ompPresets.voice === 'girl' ? ' selected' : ''}>girl (1.5x)</option>
+            </select></label>
+            <label>Cast Style<select name="cast_mode">
+              <option value="auto"${ompPresets.cast_mode === 'auto' ? ' selected' : ''}>Auto (match script)</option>
+              <option value="solo"${ompPresets.cast_mode === 'solo' ? ' selected' : ''}>Solo narrator</option>
+              <option value="dialogue"${ompPresets.cast_mode === 'dialogue' ? ' selected' : ''}>Multi-character cast</option>
+              <option value="diegetic_only"${ompPresets.cast_mode === 'diegetic_only' ? ' selected' : ''}>Sparse diegetic / radio</option>
+            </select></label>
+            <label>Acoustic / voice_fx<select name="voice_fx">
+              <option value="auto"${ompPresets.voice_fx === 'auto' ? ' selected' : ''}>Auto (match scene)</option>
+              <option value="clean"${ompPresets.voice_fx === 'clean' ? ' selected' : ''}>Clean / dry</option>
+              <option value="radio"${ompPresets.voice_fx === 'radio' ? ' selected' : ''}>Radio</option>
+              <option value="phone"${ompPresets.voice_fx === 'phone' ? ' selected' : ''}>Phone / voicemail</option>
+              <option value="vhs_mic"${ompPresets.voice_fx === 'vhs_mic' ? ' selected' : ''}>VHS camcorder mic</option>
+              <option value="room"${ompPresets.voice_fx === 'room' ? ' selected' : ''}>Echoey room</option>
+              <option value="intercom"${ompPresets.voice_fx === 'intercom' ? ' selected' : ''}>Intercom / PA</option>
+            </select></label>
+            <label>Audio Mix<select name="audio_mix">
+              <option value="clean_tiktok"${ompPresets.audio_mix === 'clean_tiktok' ? ' selected' : ''}>TikTok clean (for in-app sound)</option>
+              <option value="scored_tiktok"${ompPresets.audio_mix === 'scored_tiktok' ? ' selected' : ''}>Bake score in TikTok</option>
+              <option value="no_score"${ompPresets.audio_mix === 'no_score' ? ' selected' : ''}>No score (SFX only)</option>
+            </select></label>
+            <label>Format<select name="format">
+              <option value="standalone"${ompPresets.format === 'standalone' ? ' selected' : ''}>Standalone (61-85s)</option>
+              <option value="series"${ompPresets.format === 'series' ? ' selected' : ''}>Series (61-89s each)</option>
+            </select></label>
+            <label>Aspect<select name="aspect">
+              <option value="9:16"${ompPresets.aspect === '9:16' ? ' selected' : ''}>9:16 vertical</option>
+              <option value="both"${ompPresets.aspect === 'both' ? ' selected' : ''}>Both 9:16 + 16:9</option>
+            </select></label>
+            <label>Assets / Monsters<select name="monster_mode">
+              <option value="reuse_vault"${ompPresets.monster_mode === 'reuse_vault' ? ' selected' : ''}>Reuse Monster Vault</option>
+              <option value="new_rigged"${ompPresets.monster_mode === 'new_rigged' ? ' selected' : ''}>New rigged creature</option>
+              <option value="human_cast"${ompPresets.monster_mode === 'human_cast' ? ' selected' : ''}>Human cast</option>
+            </select></label>
+            <label style="grid-column:1/-1">Direction note (optional)<input name="direction_note" value="${esc(ompPresets.direction_note || '')}" maxlength="240" placeholder="e.g. crisp lighting, tight pacing, dry delivery..."></label>
+            <button class="btn ok" type="submit">Save Presets</button>
+          </form>
+        </details>
         <div class="pipeline-flow" aria-label="Automated flow">
           <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
           <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
-          <div class="pf-step"><strong>3. 3x Scripts &amp; Boards</strong><span>Variants A / B / C</span></div>
-          <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score 0-100 (&gt;=75)</span></div>
+          <div class="pf-step"><strong>3. 8x Scripts &amp; Boards</strong><span>Variants A - H</span></div>
+          <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score &gt;80 (81+)</span></div>
           <div class="pf-step"><strong>5. Model &amp; Motion QA</strong><span>Max 2 retakes</span></div>
-          <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>Human publish gate</span></div>
+          <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>${autoChainOn ? 'Approve -> auto-starts next video' : 'Human publish gate'}</span></div>
         </div>
       </section>
 
@@ -160,12 +341,12 @@
           </div>
         </div>
         <details class="st-drawer">
-          <summary>Schedule settings (${esc(sched.time || '08:00')})</summary>
+          <summary>Optional daily schedule (${schedOn ? 'ON · ' : 'OFF · '}${esc(sched.time || '08:00')})</summary>
           <div class="studio-form">
             <label>Daily time (24h HH:MM)<input id="st-sched-time" value="${esc(sched.time || '08:00')}"></label>
-            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="optional command"></label>
+            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="omp --model opus --prewalk @work/daily-loop/agent-prompt.md"></label>
             <button class="btn ghost" id="st-sched-preview" type="button">Preview</button>
-            <button class="btn ok" id="st-sched-apply" type="button">Save &amp; Register Task</button>
+            <button class="btn ${schedOn ? 'ghost-bad' : 'ok'}" id="st-sched-toggle" type="button">${schedOn ? 'Pause Daily Loop' : 'Activate Daily Loop'}</button>
           </div>
           ${sched.slash_schedule_prompt ? `<div class="studio-mono" style="margin-top:8px"><strong>/schedule:</strong> ${esc(sched.slash_schedule_prompt)}</div>` : ''}
         </details>
@@ -183,7 +364,7 @@
     const { pipelineRuns } = ctx;
     return `
       <div class="studio-section">
-        <h3><span>3-Variant Storyboard Gate</span><span class="studio-mono">Score A/B/C with TikTok Brain Rotter before full render</span></h3>
+        <h3><span>8-Variant Storyboard Gate</span><span class="studio-mono">Score A-H with TikTok Brain Rotter (must score &gt;80 / 81+ to promote)</span></h3>
         <div class="studio-list">
           ${pipelineRuns.map(run => `<div class="studio-card" style="gap:10px">
             <div class="studio-card-head">
@@ -195,7 +376,7 @@
               <div class="studio-bar-group">
                 <button class="btn ghost" type="button" data-pipe-prompt="variants" data-pipe-slug="${esc(run.slug)}">Build Prompt</button>
                 <button class="btn primary" type="button" data-pipe-prompt="judge" data-pipe-slug="${esc(run.slug)}">Brain Rotter Prompt</button>
-                <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.leader_id && run.status !== 'promoted' ? '' : 'disabled'}>Promote Winner</button>
+                <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.ready_to_promote && run.status !== 'promoted' ? '' : 'disabled'} title="Only winners scoring above 80 (81+) can be promoted">Promote Winner</button>
               </div>
             </div>
             ${run.concept ? `<div class="muted" style="font-size:.84rem">${esc(run.concept)}</div>` : ''}
@@ -207,20 +388,21 @@
                     <strong>Variant ${esc(v.id)}</strong>
                     ${rev ? `<span class="st-pill ${verdictCls(rev.verdict)}">${esc(rev.total_score)}/100 · ${esc(rev.verdict)}</span>` : '<span class="st-pill">unscored</span>'}
                   </div>
-                  <div class="studio-mono">${esc(v.lens || '')}</div>
+                  <div class="studio-mono">${esc(v.lens || '')}${v.voice_plan ? ' · voice: ' + esc(v.voice_plan) : ''}</div>
                   <div style="font-size:.83rem">${v.hook ? '"' + esc(v.hook) + '"' : '<span class="muted">Hook pending</span>'}</div>
                   ${rev?.note ? `<div class="muted" style="font-size:.8rem">${esc(rev.note)}</div>` : ''}
                 </div>`;
               }).join('')}
             </div>
-          </div>`).join('') || '<div class="studio-empty">No 3-variant test runs yet. Start one below before spending render time.</div>'}
+          </div>`).join('') || '<div class="studio-empty">No 8-variant test runs yet. Start one below before spending render time.</div>'}
         </div>
         <details class="st-drawer" ${pipelineRuns.length ? '' : 'open'}>
-          <summary>Start a new 3-variant run</summary>
+          <summary>Start a new 8-variant run</summary>
           <form class="studio-form" id="st-pipe-form">
             <label>Run slug<input name="slug" placeholder="pier-signal-test" required></label>
             <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
-            <label style="grid-column:span 2">Concept<input name="concept" placeholder="Core premise to spin into A/B/C variants"></label>
+            <label>Variants<input name="count" type="number" min="2" max="10" value="8"></label>
+            <label style="grid-column:span 2">Concept<input name="concept" placeholder="Core premise to spin into A-H variants"></label>
             <button class="btn primary" type="submit">Create Run</button>
           </form>
         </details>
@@ -228,7 +410,7 @@
           <summary>Manual quick-score a variant</summary>
           <form class="studio-form" id="st-score-form">
             <label>Slug<input name="slug" placeholder="run slug" required></label>
-            <label>Variant<select name="variant"><option>A</option><option>B</option><option>C</option></select></label>
+            <label>Variant<select name="variant">${['A','B','C','D','E','F','G','H','I','J'].map(v => `<option>${v}</option>`).join('')}</select></label>
             <label>Scroll stop<input name="scroll_stop" type="number" min="0" max="20" value="15"></label>
             <label>Hook punch<input name="hook_punch" type="number" min="0" max="20" value="15"></label>
             <label>Pacing<input name="pacing_resets" type="number" min="0" max="20" value="15"></label>
@@ -279,7 +461,7 @@
               ${radarIdeas.map(idea => `<div class="studio-item">
                 <div class="studio-item-meta">
                   <strong>${esc(idea.title)} <span class="st-pill st-${esc(idea.status)}">${esc(idea.status)}</span></strong>
-                  <span class="studio-mono">[${esc(idea.platform)}] ${esc(idea.niche)}${idea.views_note ? ' · ' + esc(idea.views_note) : ''}${idea.hook_pattern ? ' · ' + esc(idea.hook_pattern) : ''}</span>
+                  <span class="studio-mono">[${esc(idea.platform)}] ${esc(idea.niche)}${idea.views_note ? ' · ' + esc(idea.views_note) : ''}${idea.hook_pattern ? ' · ' + esc(idea.hook_pattern) : ''}${idea.sound ? ' · sound: ' + esc(idea.sound) : ''}</span>
                 </div>
                 <div class="studio-bar-group">
                   <select class="st-select" data-idea-status="${esc(idea.id)}" aria-label="Idea status">
@@ -298,6 +480,7 @@
                 <label style="grid-column:1/-1">Idea title<input name="title" placeholder="Concise concept or twist" required></label>
                 <label>Hook pattern<input name="hook_pattern" placeholder="First 3s visual + line"></label>
                 <label>Views note<input name="views_note" placeholder="e.g. 2.1M in 4d"></label>
+                <label style="grid-column:1/-1">TikTok sound<input name="sound" placeholder="Track + artist / search term"></label>
                 <button class="btn primary" type="submit">Add Idea</button>
               </form>
             </details>
@@ -382,6 +565,7 @@
       knownHarnesses: state.known_harnesses || ['Antigravity', 'Claude', 'OMP', 'Freehand'],
       lastSync: (state.sync_history || [])[0],
       sched: scheduleInfo || state.schedule || {},
+      omp: state.omp || { running: false, log_tail: '' },
     };
     const runningCount = ctx.harnesses.filter(h => h.status === 'running').length;
     const tabs = [
@@ -423,6 +607,102 @@
     const on = (sel, evt, fn) => { const n = q(sel); if (n) n[evt] = fn; };
 
     on('#st-niche', 'onchange', e => { nicheFilter = e.target.value; paint(container); });
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (state?.omp?.running && container.isConnected && S.tab === 'studio') {
+      pollTimer = setTimeout(async () => {
+        if (!container.isConnected || S.tab !== 'studio') return;
+        try {
+          const res = await call('omp_log', {});
+          if (state) state.omp = res.omp;
+          paint(container);
+        } catch {}
+      }, 3000);
+    }
+    on('#st-omp-model', 'onchange', e => {
+      if (e.target.value === '__custom__') {
+        ompCustomMode = true;
+        paint(container);
+        q('#st-omp-model-custom')?.focus();
+      } else {
+        ompCustomMode = false;
+        ompModel = e.target.value;
+        paint(container);
+      }
+    });
+    on('#st-omp-model-custom', 'oninput', e => { ompModel = e.target.value.trim(); });
+    on('#st-omp-thinking', 'onchange', e => { ompThinking = e.target.value; });
+    on('#st-exp-slider', 'oninput', e => {
+      const sNiche = activeSliderNiche();
+      const info = expInfo(e.target.value, sNiche);
+      ompExperiment = info.level;
+      const lbl = q('#st-exp-label');
+      const hint = q('#st-exp-hint');
+      if (lbl) lbl.textContent = `Experimentation: ${info.level}% (${info.band}) · ${sNiche}`;
+      if (hint) hint.textContent = info.hint;
+    });
+    on('#st-exp-slider', 'onchange', async e => {
+      const sNiche = activeSliderNiche();
+      const info = expInfo(e.target.value, sNiche);
+      ompExperiment = info.level;
+      try {
+        const res = await call('experiment_level', { level: info.level, niche: nicheFilter === 'all' ? '' : nicheFilter });
+        state = res.state;
+        scheduleInfo = state.schedule;
+        toast(`Experimentation set to ${info.level}% (${info.band}) for ${res.experiment?.niche || sNiche}`);
+      } catch (ex) { err(ex); }
+    });
+    on('#st-presets-form', 'onsubmit', async e => {
+      e.preventDefault();
+      const next = Object.fromEntries(new FormData(e.target));
+      try {
+        const res = await call('auto_presets', { presets: next });
+        state = res.state;
+        ompPresets = { ...ompPresets, ...(res.presets || next) };
+        scheduleInfo = state.schedule;
+        const sum = q('#st-presets-summary');
+        if (sum) sum.textContent = presetSummary(ompPresets);
+        toast('Automation presets saved');
+      } catch (ex) { err(ex); }
+    });
+    on('#st-omp-start', 'onclick', async () => {
+      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
+      ompModel = selectedModel;
+      const form = q('#st-presets-form');
+      if (form) ompPresets = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
+      try {
+        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: true });
+        state = res.state;
+        toast(`Opened OMP terminal (${selectedModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-auto-chain', 'onclick', async () => {
+      const nextVal = !Boolean(state?.schedule?.auto_next_on_approve);
+      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
+      ompModel = selectedModel;
+      try {
+        const res = await call('auto_chain', { enabled: nextVal, model: selectedModel, thinking: ompThinking });
+        state = res.state;
+        scheduleInfo = state.schedule;
+        toast(`Auto-next on approve: ${nextVal ? 'ON' : 'OFF'}`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-omp-stop', 'onclick', async () => {
+      try {
+        const res = await call('omp_stop', {});
+        state = res.state;
+        toast('Stopped OMP');
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-omp-refresh', 'onclick', async () => {
+      try {
+        const res = await call('omp_log', {});
+        if (state) state.omp = res.omp;
+        paint(container);
+      } catch (e) { err(e); }
+    });
     on('#st-run-now', 'onclick', async () => {
       try {
         const res = await call('loop_run_now', { skip_pull: false });
@@ -520,7 +800,7 @@
 
     on('#st-pipe-form', 'onsubmit', async e => {
       e.preventDefault();
-      try { state = await call('pipeline_create', Object.fromEntries(new FormData(e.target))); toast('3-variant run created'); paint(container); }
+      try { state = await call('pipeline_create', Object.fromEntries(new FormData(e.target))); toast('8-variant run created'); paint(container); }
       catch (ex) { err(ex); }
     });
     on('#st-score-form', 'onsubmit', async e => {
@@ -604,7 +884,7 @@
 
   window.StudioHub = {
     render(container) {
-      if (state) paint(container);
+      paint(container);
       refresh(container);
     },
   };

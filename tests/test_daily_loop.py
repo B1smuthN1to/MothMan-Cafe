@@ -262,7 +262,71 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(b1['existing_review_slugs'], ['Existing-Cut'])
             self.assertEqual(len(b1['approved_monsters']), 1)
             self.assertTrue(Path(b1['files']['markdown']).is_file())
-            self.assertTrue(Path(b1['files']['agent_prompt']).is_file())
+            prompt_text = Path(b1['files']['agent_prompt']).read_text(encoding='utf-8')
+            self.assertIn('TikTok song/sound', prompt_text)
+            self.assertIn('tiktok.sound_search_hint', prompt_text)
+            self.assertIn('tiktok-upload.txt', prompt_text)
+            self.assertIn('viral-benchmarks.md', prompt_text)
+            self.assertIn('<= 14', prompt_text)
+            self.assertIn('--voice-plan', prompt_text)
+            self.assertIn('Experimentation level: `50% (Balanced)`', prompt_text)
+            self.assertNotIn('deadpan/dark-comedy', prompt_text)
+
+            self.assertEqual(daily_loop.experiment_profile(-10)['level'], 0)
+            self.assertEqual(daily_loop.experiment_profile(15)['band'], 'Safe / Proven')
+            self.assertEqual(daily_loop.experiment_profile(75, niche='horror')['blend_hint'], 'deadpan/dark-comedy contrast')
+            comedy_exp = daily_loop.experiment_profile(75, niche='comedy')
+            self.assertEqual(comedy_exp['band'], 'Bold')
+            self.assertEqual(comedy_exp['niche'], 'comedy')
+            self.assertNotIn('comedy-horror', comedy_exp['guidance'])
+            self.assertIn('comedy', comedy_exp['guidance'])
+            scifi_exp = daily_loop.experiment_profile(75, niche='sci-fi')
+            self.assertIn('sci-fi', scifi_exp['guidance'])
+            self.assertNotIn('comedy-horror', scifi_exp['guidance'])
+            self.assertEqual(daily_loop.experiment_profile(120)['band'], 'Wild Lab')
+            self.assertEqual(daily_loop.experiment_profile(120)['level'], 100)
+
+            channel_sync.save_channels({'version': 1, 'channels': [{'platform': 'youtube', 'url': 'https://www.youtube.com/@SciFiDemo', 'handle': '@SciFiDemo', 'niche': 'sci-fi'}]}, ch_path)
+            b_wild = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2026-12-31',
+                experiment_level=95,
+            )
+            self.assertEqual(b_wild['experiment']['band'], 'Wild Lab')
+            self.assertEqual(b_wild['experiment']['niche'], 'sci-fi')
+            self.assertIn('95% (Wild Lab)', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
+            self.assertIn('for `sci-fi`', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
+            self.assertIn('95% (Wild Lab)', Path(b_wild['files']['markdown']).read_text(encoding='utf-8'))
+
+            norm = daily_loop.normalize_presets({'style': 'analog', 'voice_source': 'elevenlabs', 'voice': 'invalid', 'direction_note': '  crisp   deadpan  '})
+            self.assertEqual(norm['style'], 'analog')
+            self.assertEqual(norm['voice_source'], 'elevenlabs')
+            self.assertEqual(norm['voice'], 'auto')
+            self.assertEqual(norm['direction_note'], 'crisp deadpan')
+
+            b_pre = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2027-01-01',
+                presets=norm,
+            )
+            self.assertEqual(b_pre['presets']['voice_source'], 'elevenlabs')
+            pre_prompt = Path(b_pre['files']['agent_prompt']).read_text(encoding='utf-8')
+            self.assertIn('voice_source=`elevenlabs`', pre_prompt)
+            self.assertIn('style=`analog`', pre_prompt)
+            self.assertIn('crisp deadpan', pre_prompt)
+            self.assertIn('## Automation Presets', Path(b_pre['files']['markdown']).read_text(encoding='utf-8'))
 
             for idx, v in enumerate((1000, 1100, 900, 6200)):
                 channel_metrics.log_post(

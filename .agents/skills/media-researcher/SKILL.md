@@ -10,11 +10,19 @@ Run this procedure before writing dialogue, synthesizing audio, or coding 3D sce
 
 Before researching pitches or drafting narration, check the `channel-growth` Stage A brief (hooks, niche angle, target style `roblox`/`lowpoly`/`analog`, and the 3 music/sound recommendations). Feed the selected hook shape and music/sound mood directly into each pitch card's `hook`, `beats`, and `notes` (`music direction`) below.
 
-## 1. Live online research
+## 1. Cache-first research (avoid duplicate notes)
 
-Use live web search to study 2 to 3 real works in the target genre plus 60-second short-form narrative structures. Cite sources in the private research note:
+Check existing local notes first: `studio/Roblox Studio/research/viral-benchmarks.md`, `work/viral-radar.json`, and any matching genre or series note in `studio/Roblox Studio/research/`.
+- Reuse existing notes when the niche/format is already covered and `viral-benchmarks.md` is fresh (`<= 14` days old). Reference that existing path in `research_file` instead of running new web searches or creating a duplicate `<slug>-research.md`.
+- Run fresh live web search **only** when:
+  1. The niche or format is not covered in local notes yet, OR
+  2. `viral-benchmarks.md` is stale (`> 14` days old) or the creator explicitly asks for a fresh trend scan, OR
+  3. The episode is a **3D Roblox true story** (`style='roblox'`), where primary names, dates, and facts must be verified.
+
+When live search runs, study 2 to 3 real works in the target genre plus 60-second short-form narrative structures. Cite sources in the private research note:
 
 - **Horror anthology:** Goosebumps (`Say Cheese and Die!`, `The Haunted Mask`, `Piano Lessons Can Be Murder`), Creepshow (`Father's Day`, `Something to Tide You Over`, `The Crate`), and 60-second expanded two-sentence horror scripts.
+- **Dark-comedy / deadpan horror:** Most viral horror shorts mix dread with dry understatement, absurdly specific mundane rules, or relatable human reactions that lower the viewer's guard before the scare snaps in (great for comments and shares). Lean freely into deadpan/absurd beats on 3D Roblox rule-horror; keep humor subtle or strictly bureaucratic on VHS/CRT analog horror so found-footage realism stays intact unless the creator asks for comedy-horror.
 - **Creepypasta and internet horror:** Check the creator's preferred channels in local Creative direction. Use their episode lists to discover stories, then follow the credits to the original author. Cite both the coverage and the story. Note what you actually read or watched. Extract one device, such as a routine that reveals an intruder. Leave behind the signature ritual, plot, dialogue, host delivery and recordings.
 - **LitRPG and progression fantasy:** Unsouled, The Primal Hunter, 1% Lifesteal, He Who Fights with Monsters.
 - **Wuxia:** Test a martial oath against a personal debt or a rival school's code.
@@ -22,7 +30,7 @@ Use live web search to study 2 to 3 real works in the target genre plus 60-secon
 - **Anime, manga and manhwa:** Identify the specific appeal, such as a ranking reversal, a costly power or a second chance. These formats span many genres. Follow the creator's requested tone.
 - **3D Roblox true stories (`style='roblox'` only):** Research primary published accounts (news reports, hospital/official records, eyewitness quotes) and cite them in the private research note. Verify every name, date, headcount, and motive (never invent "by accident" when someone acted deliberately, never inflate numbers, and name real heroes respectfully). Treat real tragedies with dignity: never give real-world attackers cartoon villain grins or trivialize real deaths.
 
-Save citations and mechanics in `studio/Roblox Studio/research/<slug>-research.md`. Name the broad premise fans will recognize and what changes in our version. Keep source titles in research, not in the story. Invent the cast, setting, visual symbols, rule details, decisions and ending. If a scene-by-scene comparison still matches, start over.
+Append compact trend, hook, and TikTok song/sound updates directly to `studio/Roblox Studio/research/viral-benchmarks.md` and `work/viral-radar.json` instead of creating a new multi-kilobyte file per episode. Create a new `studio/Roblox Studio/research/<slug>-research.md` only for fact-checked true stories or brand-new genres. Name the broad premise fans will recognize and what changes in our version. Keep source titles in research, not in the story. Invent the cast, setting, visual symbols, rule details, decisions and ending. If a scene-by-scene comparison still matches, start over.
 
 ### Pitch round before scripting
 
@@ -64,6 +72,16 @@ Every script must pass all five checks before audio synthesis or 3D scene coding
 4. **Mute-watch legibility & caption chunking (3D Roblox shorts):** Every beat maps to an unmistakable physical change on block avatars, flush faces, or props. Chunk spoken lines into short `1-3` word caption beats with `1` stressed emphasis word, and sync captions to the actual synthesized voice timestamps (if TTS alters a word, update the caption to match spoken audio).
 5. **Independent cold-read test:** Give one fresh reader only the narration, with no outline or design notes. Ask for a plain retelling and any unclear beats. If they hesitate or misread a beat, get a revision and repeat the cold read. Choose word count from the approved pace and time available for speech. Never fill a pause just to hit a target.
 
-## 3. Script sign-off and unslop
+## 3. Spoken prose pass and beat state ledger
 
-Read the selected script aloud and edit the local notes. Remove filler, unexplained jargon and vague cause and effect. Use the `unslop` skill if available. Stop for script approval before running `studio.cmd src/audio.py <id>` or building scenes.
+Before locking narration, run a tight spoken-prose pass using [references/prose-craft.md](references/prose-craft.md) and read every cue aloud:
+
+- **Rule 8 formatting:** Straight quotes only, zero em or en dashes, no decorative ellipses (`...`), active verbs, and concrete mechanisms.
+- **Physical evidence over emotion labels and autonomic cliches:** Replace named feelings ("felt terrified") and stock body reactions ("heart pounded") with visible prop or avatar actions that read muted on a phone screen.
+- **Filter-verb purge:** Cut `felt`, `saw`, `heard`, `noticed`, `realized`, and `seemed` so the viewer hits the object, sound, or movement directly.
+- **Root-cause structural anti-slop:** Remove binary negation contrasts ("not X, it was Y"), rhythmic triplets (tricolons), trailing `-ing` explanatory clauses, and summary morals. End cold on the final concrete fact or rule.
+- **Spent-move progression and urgency cadence:** Never replay the same hesitation or scare move twice. Escalate to a new physical action on every beat and shorten sentence length as stakes climb.
+- **Spoken voice exemplar anchoring:** Lock 2-3 reference lines per speaker (rhythm, contraction habit, register) and hold that voice steady through the climax so speakers never flatten into generic trailer prose.
+- **Separated Private Beat State Ledger:** Track `cue | place | light/prop state | who knows what` in private episode notes outside the script so stage directions never leak into narration or captions, and hand the ledger forward to `directing-craft` and `video-critic`.
+
+Stop for script approval before running `studio.cmd src/audio.py <id>` or building scenes.

@@ -71,4 +71,4 @@ local sample = MotionLib.Rig.sampleTelemetry(rig, t, { cut = false }, pose)
 
 - Put **general-purpose** new clips (applicable across 2+ genres/episodes) into `src/three_engine/motion.js` (and mirror into `src/motion.py` when Python telemetry needs it) or `src/roblox_motion.luau`.
 - Keep **episode-specific props/story beats** inside local private scene modules (`src/productions/<scene>.js` or private Studio scripts) driving `Timeline` layers cleanly.
-- Never add empty stubs, placeholder no-ops, or untested functions — add an entry to `test_animation_suite.py` or a synthetic check whenever adding a reusable clip.
+- Never add empty stubs, placeholder no-ops, or untested functions; verify every new reusable clip through `src/motion_qa.py` and a unit test under `tests/`.

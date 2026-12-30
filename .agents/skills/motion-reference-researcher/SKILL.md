@@ -9,7 +9,7 @@ Use this skill when studying a reference clip to improve **how characters or cre
 
 ## 1. Movement analysis workflow
 
-Inspect only the specific beats that need sharper motion (one action or transition per pass — never transcribe whole unrelated videos):
+Inspect only the specific beats that need sharper motion (one action or transition per pass; never transcribe whole unrelated videos):
 
 1. **Isolate the beat:** Note exact start/end timestamps (`t0` -> `t1`, total duration in seconds and `30 fps` frames).
 2. **Identify the 4 mechanical phases:**

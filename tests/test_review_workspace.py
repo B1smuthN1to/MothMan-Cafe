@@ -9,6 +9,7 @@ from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
+import check
 import publish
 import review_app as app
 from review_fixture import studio, selection, retakes
@@ -416,3 +417,92 @@ class WorkspaceTests(unittest.TestCase):
                         app._post_workspace('speech',action,{'episode':ep.id})
             finally:
                 server.shutdown();server.server_close();worker.join()
+
+    def test_depth0_turn_gate_follows_context_and_attachments(self):
+        values = {
+            'creator.locks': 'Keep the opening prefix verbatim.',
+            'creator.request': 'Tighten cue two.',
+            'context': 'Pinned context marker.',
+            'attachments': '[C1] Cue two (cue)',
+        }
+        story_prompt = prompts.compile_prompt('script', values, template='Revise {{creator.request}}')
+        ctx_pos = story_prompt.index('Pinned context marker.')
+        att_pos = story_prompt.index('[C1] Cue two (cue)')
+        gate_pos = story_prompt.index('Turn gate:')
+        self.assertLess(ctx_pos, att_pos)
+        self.assertLess(att_pos, gate_pos)
+        gate = story_prompt[gate_pos:]
+        for token in ('hard creator locks', 'attached sources', 'Rule 8', 'concrete visible actions', 'human decision gate'):
+            self.assertIn(token, gate)
+
+        dailies_prompt = prompts.compile_prompt('dailies', values, template='Check {{creator.request}}')
+        self.assertGreater(dailies_prompt.index('Turn gate:'), dailies_prompt.index('[C1] Cue two (cue)'))
+        self.assertNotIn('Rule 8', dailies_prompt[dailies_prompt.index('Turn gate:'):])
+
+    def test_validate_response_rejects_rule8_punctuation_in_cues_and_pitches(self):
+        bad_chars = ('\u2014', '\u2013', '\u201c', '\u201d', '\u2018', '\u2019')
+        with studio() as ep:
+            c = Conversation(ep, 'script-review')
+            c.prepare(items=[cue(ep, 1)], request='Tighten line.', mode='revise')
+            for ch in bad_chars:
+                with self.subTest(kind='cue', ch=repr(ch)):
+                    bad = {'proposals': [proposal('cue', 'C1', f'Count{ch}slowly.')]}
+                    with self.assertRaisesRegex(ValueError, 'Rule 8'):
+                        c.accept_reply(bad)
+
+            app.handle_upsert_pitch({'id': 'r8', 'title': 'Old', 'hook': 'In this town, listen.'})
+            pc = Conversation(skill='pitch-revision', pitch='r8')
+            pc.prepare(request='Sharpen title.')
+            for ch in bad_chars:
+                with self.subTest(kind='pitch', ch=repr(ch)):
+                    bad = {'proposals': [proposal('pitch', 'title', f'New{ch}Title')]}
+                    with self.assertRaisesRegex(ValueError, 'Rule 8'):
+                        pc.accept_reply(bad)
+
+            bc = Conversation(skill='media-researcher')
+            bc.prepare(request='Pitch five stories.', intro={'opening_policy': 'free'})
+            batch = {'brief': 'One lane', 'research': 'pending', 'sounds': ['a', 'b', 'c'],
+                     'hooks': [{'spoken': f'Hook {i}.', 'muted': 'Prop'} for i in range(3)],
+                     'cards': [{k: f'{k} {i}' for k in [*prompts.PITCH_FIELDS, 'dilemma']} for i in range(5)]}
+            bad_card = {**batch, 'cards': [{**batch['cards'][0], 'twist': 'Bad \u2014 twist'}, *batch['cards'][1:]]}
+            with self.assertRaisesRegex(ValueError, 'Rule 8'):
+                bc.accept_reply(bad_card)
+
+    def test_check_script_catches_rule8_punctuation_defects(self):
+        with studio() as ep:
+            for ch in ('\u2014', '\u2013', '\u201c', '\u201d', '\u2018', '\u2019'):
+                with self.subTest(ch=repr(ch)):
+                    bad_ep = replace(ep, script=[(0.0, f'In this town, stop{ch}now.')])
+                    with self.assertRaisesRegex(ValueError, 'Rule 8'):
+                        check.check_script(bad_ep)
+            clean_ep = replace(ep, script=[(0.0, "In this town, don't blink.")])
+            labels, count = check.check_script(clean_ep)
+            self.assertGreater(count, 0)
+            self.assertTrue(labels)
+
+    def test_bundled_studio_skills_and_frontmatter_parsing(self):
+        expected = {
+            'media-researcher': ('brainstorm', 'beat state ledger'),
+            'channel-growth': ('brainstorm', 'Semantic ID'),
+            'directing-craft': ('dailies', 'Anti-Wallpaper Staging'),
+            'video-critic': ('dailies', 'One-Shot Scope'),
+            'upload-package': ('dailies', 'upload-package.json'),
+        }
+        for key, (stage, marker) in expected.items():
+            with self.subTest(skill=key):
+                skill = skills.BUNDLED[key]
+                self.assertEqual(skill['stage'], stage)
+                self.assertIn(marker, skill['prompt'])
+                self.assertNotEqual(skill['prompt'], skills._BASE)
+                validated = skills.validate(skill)
+                rendered = skills.render(validated, {'creator.request': 'Check this.'})
+                self.assertIn(marker, rendered)
+        self.assertEqual(skills.BUNDLED['upload-package']['tools'], [])
+        self.assertIn('ready-to-publish', skills.BUNDLED['upload-package']['stop'])
+        self.assertIn('speaker objective', skills.BUNDLED['voice-direction']['prompt'])
+        self.assertIn('Rule 8', skills.BUNDLED['script-review']['prompt'])
+
+        folded = "---\nname: demo\ndescription: >-\n  First line of copy\n  and second line.\n---\n# Body"
+        self.assertEqual(skills._frontmatter_description(folded, 'fallback'), 'First line of copy and second line.')
+        quoted = "---\nname: demo\ndescription: \"Quoted: \\\"value\\\" across\n  two lines\"\n---\n# Body"
+        self.assertEqual(skills._frontmatter_description(quoted, 'fallback'), 'Quoted: "value" across two lines')

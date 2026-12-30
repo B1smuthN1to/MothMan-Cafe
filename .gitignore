@@ -12,6 +12,8 @@
 !/.agents/skills/
 !/.agents/skills/media-researcher/
 !/.agents/skills/media-researcher/SKILL.md
+!/.agents/skills/media-researcher/references/
+!/.agents/skills/media-researcher/references/prose-craft.md
 !/.agents/skills/channel-growth/
 !/.agents/skills/channel-growth/SKILL.md
 !/.agents/skills/daily-autonomous-loop/
@@ -115,6 +117,8 @@
 !/src/review_providers.py
 !/src/review_speech.py
 !/src/review_studio.py
+!/src/social_accounts.py
+!/src/social_upload.py
 !/src/review_ui/
 !/src/review_ui/studio.js
 !/src/review_ui/studio.css
@@ -128,6 +132,7 @@
 !/src/review_ui/media.css
 !/src/review_ui/speech.js
 !/src/review_ui/speech.css
+!/src/review_ui/social.js
 !/tests/
 !/tests/test_daily_loop.py
 !/tests/test_review_media.py
@@ -135,10 +140,12 @@
 !/tests/test_review_speech.py
 !/tests/test_review_studio.py
 !/tests/test_test_pipeline.py
+!/tests/test_thumbnail.py
 !/tests/test_review_workspace.py
 !/tests/test_review_opening.py
 !/tests/test_review_ui.py
 !/tests/review_fixture.py
+!/tests/test_social_upload.py
 !/src/roblox_motion.luau
 !/src/roblox_studio_mcp.cmd
 !/src/roblox_studio_mcp.py

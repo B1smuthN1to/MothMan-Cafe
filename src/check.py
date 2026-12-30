@@ -10,6 +10,16 @@ from narration import Narrator, PROFILES
 from stories import EPISODES, audio_dir, get_episode
 
 
+RULE8_PUNCT = (
+    ('\u2014', 'em dash'),
+    ('\u2013', 'en dash'),
+    ('\u201c', 'curly double quote'),
+    ('\u201d', 'curly double quote'),
+    ('\u2018', 'curly single quote'),
+    ('\u2019', 'curly single quote'),
+)
+
+
 def check_script(ep):
     ep.validate_script()
     if ep.voice not in PROFILES:
@@ -22,6 +32,9 @@ def check_script(ep):
         end = ep.duration if last else ep.script[i + 1][0]
         if end - start <= (.42 if last else .16):
             raise ValueError(f'No speech time left at {start}s')
+        for char, label in RULE8_PUNCT:
+            if char in text:
+                raise ValueError(f'Rule 8 violation at {start}s: replace {label} with straight ASCII punctuation')
         spoken = text.translate(TRANSLATE)
         if not tokenizer.tokenize(tokenizer.phonemize(spoken)):
             raise ValueError(f'No speakable text at {start}s')

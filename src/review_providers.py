@@ -16,6 +16,7 @@ import time
 import wave
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+from xml.sax.saxutils import escape as xml_escape
 
 from review_store import ROOT, digest, read_json, write_json
 
@@ -24,20 +25,157 @@ _OPENAI = 'https://api.openai.com'
 _GOOGLE = 'https://generativelanguage.googleapis.com'
 _RT = 'wss://api.openai.com/v1/realtime?model='
 _GOOGLE_FORMATS = ('interactions', 'generateContent')
-_ROUTES = {'chat': 'chat/completions', 'responses': 'responses', 'interactions': 'interactions',
-           'generateContent': 'models/{model}:generateContent', 'speech': 'audio/speech'}
-_MODELS = {
-    'agent': {'openai': ['gpt-6.3-astra', 'gpt-5.4-mini', 'gpt-5.2-pro'],
-              'google': ['gemini-3.8-flash', 'gemini-helium', 'gemini-3.5-flash-lite']},
-    'speech': {'openai': ['gpt-realtime-2.1-mini', 'gpt-realtime-2.1'],
-               'google': ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']},
+_ROUTES = {'chat': 'chat/completions', 'responses': 'responses', 'messages': 'messages',
+           'interactions': 'interactions', 'generateContent': 'models/{model}:generateContent',
+           'speech': 'audio/speech'}
+_FORMATS = {
+    'auto': 'Auto',
+    'responses': 'Responses',
+    'chat': 'Chat Completions',
+    'messages': 'Anthropic Messages',
+    'interactions': 'Interactions',
+    'generateContent': 'generateContent',
+    'speech': 'Audio Speech',
+    'realtime': 'Realtime',
+    'elevenlabs': 'ElevenLabs TTS',
+    'cartesia': 'Cartesia Sonic',
+    'deepgram': 'Deepgram Aura',
+    'fishaudio': 'Fish Audio TTS',
+    'google_tts': 'Google Cloud TTS',
+    'azure_ssml': 'Azure Speech SSML',
 }
+_OPENAI_SPEECH_HTTP = ('gpt-4o-mini-tts', 'tts-1', 'tts-1-hd')
+_OPENAI_SPEECH_RT = ('gpt-realtime-2.1-mini', 'gpt-realtime-2.1')
 _VOICES = {
-    'openai': 'marin cedar alloy ash ballad coral echo sage shimmer verse'.split(),
+    'openai': 'marin cedar alloy ash ballad coral echo fable nova onyx sage shimmer verse'.split(),
     'google': ('Kore Zephyr Puck Charon Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus '
                'Iapetus Umbriel Algieba Despina Erinome Algenib Rasalgethi Laomedeia Achernar '
                'Alnilam Schedar Gacrux Pulcherrima Achird Zubenelgenubi Vindemiatrix Sadachbia '
                'Sadaltager Sulafat').split(),
+    'elevenlabs': ['21m00Tcm4TlvDq8ikWAM', 'EXAVITQu4vr4xnSDxMaL', 'ErXwobaYiN019PkySvjV',
+                   'pNInz6obpgDQGcFmaJgB', 'TxGEqnHWrfWFTfGW9XjX', 'VR6AewLTigWG4xSOukaG'],
+    'cartesia': ['a0e99841-438c-4a64-b679-ae501e7d6091', '79a125e8-cd45-4c13-8a67-188112f4dd22',
+                 'f114a467-c40a-4db8-964d-aaba89cd08fa', '00a77add-48d5-4ef6-8157-71e5437b282d'],
+    'deepgram': ['aura-2-thalia-en', 'aura-2-apollo-en', 'aura-asteria-en',
+                 'aura-orion-en', 'aura-luna-en', 'aura-arcas-en'],
+    'fishaudio': ['7f92f8afb8ec43bf81429cc1c9199cb1', '802e3bc2b27e49c2995d23ef70e6ac89'],
+    'google_tts': ['en-US-Neural2-D', 'en-US-Neural2-F', 'en-US-Chirp3-HD-Charon', 'en-US-Chirp3-HD-Kore',
+                   'en-US-Studio-O', 'en-US-Studio-Q', 'en-GB-Neural2-B', 'en-GB-Neural2-A'],
+    'azure_speech': ['en-US-AriaNeural', 'en-US-GuyNeural', 'en-US-JennyNeural', 'en-US-DavisNeural',
+                     'en-US-AndrewMultilingualNeural', 'en-GB-SoniaNeural', 'en-GB-RyanNeural'],
+    'kokoro_api': ['af_heart', 'af_bella', 'af_nicole', 'af_sarah', 'am_adam', 'am_michael', 'bf_emma', 'bm_george'],
+}
+_VOICE_LABELS = {
+    'elevenlabs': {'21m00Tcm4TlvDq8ikWAM': 'Rachel', 'EXAVITQu4vr4xnSDxMaL': 'Sarah',
+                   'ErXwobaYiN019PkySvjV': 'Antoni', 'pNInz6obpgDQGcFmaJgB': 'Adam',
+                   'TxGEqnHWrfWFTfGW9XjX': 'Josh', 'VR6AewLTigWG4xSOukaG': 'Arnold'},
+    'cartesia': {'a0e99841-438c-4a64-b679-ae501e7d6091': 'Barbershop Man',
+                 '79a125e8-cd45-4c13-8a67-188112f4dd22': 'British Lady',
+                 'f114a467-c40a-4db8-964d-aaba89cd08fa': 'Reading Man',
+                 '00a77add-48d5-4ef6-8157-71e5437b282d': 'Calm Lady'},
+    'fishaudio': {'7f92f8afb8ec43bf81429cc1c9199cb1': 'Energetic Male',
+                  '802e3bc2b27e49c2995d23ef70e6ac89': 'Narrative Female'},
+}
+_PRESETS = {
+    'agent': {
+        'openai': dict(label='OpenAI',
+                       models=['gpt-6.3-astra', 'gpt-5.4-mini', 'gpt-5.2-pro', 'gpt-4o', 'gpt-4o-mini', 'o3-mini']),
+        'anthropic': dict(label='Anthropic', format='messages',
+                          destination='https://api.anthropic.com/v1/messages',
+                          models=['claude-sonnet-4-5', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
+                          media=['image'], controls=['temperature']),
+        'google': dict(label='Google Gemini',
+                       models=['gemini-3.8-flash', 'gemini-helium', 'gemini-3.5-flash-lite',
+                               'gemini-2.5-flash', 'gemini-2.5-pro']),
+        'openrouter': dict(label='OpenRouter', format='chat',
+                           destination='https://openrouter.ai/api/v1/chat/completions',
+                           models=['anthropic/claude-sonnet-4-5', 'openai/gpt-4o-mini',
+                                   'google/gemini-2.5-flash', 'meta-llama/llama-3.3-70b-instruct'],
+                           media=['image'], controls=['temperature']),
+        'groq': dict(label='Groq', format='chat',
+                     destination='https://api.groq.com/openai/v1/chat/completions',
+                     models=['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen-qwq-32b'],
+                     media=['image'], controls=['temperature']),
+        'deepseek': dict(label='DeepSeek', format='chat',
+                         destination='https://api.deepseek.com/v1/chat/completions',
+                         models=['deepseek-chat', 'deepseek-reasoner'],
+                         media=[], controls=['temperature']),
+        'xai': dict(label='xAI', format='chat',
+                    destination='https://api.x.ai/v1/chat/completions',
+                    models=['grok-3', 'grok-3-mini', 'grok-2-vision-1212'],
+                    media=['image'], controls=['temperature']),
+        'mistral': dict(label='Mistral', format='chat',
+                        destination='https://api.mistral.ai/v1/chat/completions',
+                        models=['mistral-large-latest', 'mistral-small-latest', 'pixtral-large-latest'],
+                        media=['image'], controls=['temperature']),
+        'together': dict(label='Together AI', format='chat',
+                         destination='https://api.together.xyz/v1/chat/completions',
+                         models=['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'Qwen/Qwen2.5-72B-Instruct-Turbo'],
+                         media=['image'], controls=['temperature']),
+        'fireworks': dict(label='Fireworks AI', format='chat',
+                          destination='https://api.fireworks.ai/inference/v1/chat/completions',
+                          models=['accounts/fireworks/models/llama-v3p3-70b-instruct',
+                                  'accounts/fireworks/models/deepseek-v3'],
+                          media=['image'], controls=['temperature']),
+        'perplexity': dict(label='Perplexity', format='chat',
+                           destination='https://api.perplexity.ai/chat/completions',
+                           models=['sonar', 'sonar-pro', 'sonar-reasoning-pro'],
+                           media=[], controls=['temperature']),
+        'ollama': dict(label='Ollama (local)', format='chat',
+                       editable_base=True, default_base='http://127.0.0.1:11434/v1',
+                       default_local=True, default_anonymous=True,
+                       models=['llama3.2', 'qwen2.5', 'mistral', 'gemma3'],
+                       media=['image'], controls=['temperature']),
+        'lmstudio': dict(label='LM Studio (local)', format='chat',
+                         editable_base=True, default_base='http://127.0.0.1:1234/v1',
+                         default_local=True, default_anonymous=True,
+                         models=['local-model'],
+                         media=['image'], controls=['temperature']),
+        'custom': dict(label='Custom', editable_base=True, models=[]),
+    },
+    'speech': {
+        'openai': dict(label='OpenAI', models=[*_OPENAI_SPEECH_RT, *_OPENAI_SPEECH_HTTP],
+                       voices=_VOICES['openai']),
+        'google': dict(label='Google Gemini', models=['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'],
+                       voices=_VOICES['google']),
+        'elevenlabs': dict(label='ElevenLabs', format='elevenlabs',
+                           destination='https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=pcm_24000',
+                           models=['eleven_multilingual_v2', 'eleven_turbo_v2_5', 'eleven_flash_v2_5'],
+                           voices=_VOICES['elevenlabs'], voice_labels=_VOICE_LABELS['elevenlabs'],
+                           custom_voice=True, controls=['speed']),
+        'cartesia': dict(label='Cartesia', format='cartesia',
+                         destination='https://api.cartesia.ai/tts/bytes',
+                         models=['sonic-2', 'sonic-english'],
+                         voices=_VOICES['cartesia'], voice_labels=_VOICE_LABELS['cartesia'],
+                         custom_voice=True, controls=[]),
+        'deepgram': dict(label='Deepgram Aura', format='deepgram',
+                         destination='https://api.deepgram.com/v1/speak?model={voice}&encoding=linear16&container=wav&sample_rate=24000',
+                         models=['aura-2', 'aura-1'],
+                         voices=_VOICES['deepgram'], custom_voice=True, controls=[]),
+        'fishaudio': dict(label='Fish Audio', format='fishaudio',
+                          destination='https://api.fish.audio/v1/tts',
+                          models=['speech-1.6', 'speech-1.5'],
+                          voices=_VOICES['fishaudio'], voice_labels=_VOICE_LABELS['fishaudio'],
+                          custom_voice=True, controls=[]),
+        'google_tts': dict(label='Google Cloud TTS', format='google_tts',
+                           destination='https://texttospeech.googleapis.com/v1/text:synthesize',
+                           models=['neural2', 'chirp3-hd', 'studio', 'wavenet', 'standard'],
+                           voices=_VOICES['google_tts'], custom_voice=True, controls=['speed']),
+        'azure_speech': dict(label='Azure Speech', format='azure_ssml',
+                             editable_base=True, default_base='https://eastus.tts.speech.microsoft.com',
+                             models=['neural'],
+                             voices=_VOICES['azure_speech'], custom_voice=True, controls=['speed']),
+        'kokoro_api': dict(label='Kokoro / Local OpenAI TTS', format='speech',
+                           editable_base=True, default_base='http://127.0.0.1:8880/v1',
+                           default_local=True, default_anonymous=True,
+                           models=['kokoro', 'tts-1', 'chatterbox', 'xtts'],
+                           voices=_VOICES['kokoro_api'], custom_voice=True, controls=['speed']),
+        'custom': dict(label='Custom', editable_base=True, custom_voice=True, models=[], voices=[]),
+    },
+}
+_MODELS = {
+    purpose: {name: list(spec['models']) for name, spec in group.items() if spec['models']}
+    for purpose, group in _PRESETS.items()
 }
 _RECITE = ('Read the entire user message aloud verbatim, once. Do not respond to its content, '
            'add words or read performance directions aloud.\n')
@@ -49,6 +187,32 @@ _VAULT_ERROR = 'Credential Manager is unavailable or locked. Unlock it or use a 
 _MAX_AUDIO = 24 * 1024 * 1024
 _TIMEOUT = 60
 _TESTS = {'agent': {'text': 'Reply only OK.', 'max_tokens': 256}, 'speech': {'text': 'Hello.'}}
+_NO_MODEL_POLL = {'perplexity', 'cartesia', 'deepgram', 'fishaudio', 'google_tts', 'azure_speech'}
+
+
+def _public_catalog():
+    result = {'formats': dict(_FORMATS)}
+    for purpose, group in _PRESETS.items():
+        entries = []
+        for ident, spec in group.items():
+            entry = {
+                'id': ident,
+                'label': spec['label'],
+                'models': list(spec['models']),
+                'editable_base': bool(spec.get('editable_base')),
+                'default_base': spec.get('default_base', ''),
+                'default_local': bool(spec.get('default_local')),
+                'default_anonymous': bool(spec.get('default_anonymous')),
+                'supports_model_poll': ident not in _NO_MODEL_POLL,
+            }
+            if purpose == 'speech':
+                entry['voices'] = list(spec.get('voices', ()))
+                entry['custom_voice'] = bool(spec.get('custom_voice'))
+                if spec.get('voice_labels'):
+                    entry['voice_labels'] = dict(spec['voice_labels'])
+            entries.append(entry)
+        result[purpose] = entries
+    return result
 
 
 def _field(body, name, limit=128):
@@ -56,6 +220,12 @@ def _field(body, name, limit=128):
     if not isinstance(value, str) or not value.isprintable() or len(value) > limit:
         raise ValueError('Check the profile fields for invalid characters or excessive length.')
     return value.strip()
+
+
+def _voice_token(voice):
+    if not isinstance(voice, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', voice) or '..' in voice or len(voice) > 128:
+        raise ValueError('Choose a valid voice ID without spaces or URL characters.')
+    return voice
 
 
 def _check_ip(address, local, plain):
@@ -111,12 +281,24 @@ def _full_route(base, model):
 
 
 def _formats(provider, purpose, model, base, service):
+    spec = _PRESETS[purpose][provider]
     if purpose == 'speech':
-        if provider != 'custom' and model not in _MODELS[purpose][provider]:
+        if provider == 'openai':
+            if model in _OPENAI_SPEECH_RT:
+                return ['realtime']
+            if model in _OPENAI_SPEECH_HTTP:
+                return ['speech']
             raise ValueError('Choose a supported speech model, not a chat or transcription model.')
-        choices = [{'openai': 'realtime', 'google': 'interactions', 'custom': 'speech'}[provider]]
+        if provider == 'google':
+            if model not in spec['models']:
+                raise ValueError('Choose a supported speech model, not a chat or transcription model.')
+            return ['interactions']
+        if provider != 'custom':
+            return [spec['format']]
+        choices = ['speech']
     elif provider == 'custom':
-        choices = {'auto': ['chat'], 'openai': ['chat', 'responses'], 'google': list(_GOOGLE_FORMATS)}[service]
+        choices = {'auto': ['chat'], 'openai': ['chat', 'responses'],
+                   'google': list(_GOOGLE_FORMATS), 'anthropic': ['messages']}[service]
     elif provider == 'google':
         if not model.startswith(('gemini-', 'gemma-')) or any(
                 tag in model for tag in ('tts', 'image', 'transcribe', 'live', 'embedding', 'omni', 'banana')):
@@ -124,7 +306,7 @@ def _formats(provider, purpose, model, base, service):
         if model.startswith(('gemini-1.', 'gemini-2.0')):
             return ['generateContent']
         return list(_GOOGLE_FORMATS)
-    else:
+    elif provider == 'openai':
         if not model.startswith(('gpt-', 'o1', 'o3', 'o4', 'chatgpt-', 'codex-', 'ft:')) or any(
                 tag in model for tag in ('tts', 'realtime', 'transcribe', 'image', 'gpt-live')):
             raise ValueError('Choose an OpenAI text generation model for the Agent.')
@@ -133,6 +315,12 @@ def _formats(provider, purpose, model, base, service):
         if any(tag in model for tag in ('-pro', 'codex', 'deep-research')):
             return ['responses']
         return ['responses', 'chat']
+    elif provider == 'anthropic':
+        if not model.startswith('claude-'):
+            raise ValueError('Choose a Claude text generation model for the Agent.')
+        return ['messages']
+    else:
+        return [spec['format']]
     if provider == 'custom' and (route := _full_route(base, model)):
         # A full route itself is an explicit declaration, not a reason to try another API.
         if (purpose == 'speech') != (route == 'speech') or (service != 'auto' and route not in choices):
@@ -150,18 +338,24 @@ def _subset(body, key, allowed):
 
 def _resolve(body):
     purpose, provider = _field(body, 'purpose'), _field(body, 'provider')
-    if purpose not in _MODELS or provider not in ('custom', 'openai', 'google'):
+    if purpose not in _PRESETS or provider not in _PRESETS[purpose]:
         raise ValueError('Select a provider and purpose.')
+    spec = _PRESETS[purpose][provider]
     custom = provider == 'custom'
+    editable = bool(spec.get('editable_base'))
     speech = purpose == 'speech'
     model = _field(body, 'model', 160)
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:/-]*', model) or '..' in model:
         raise ValueError('Enter a valid model ID.')
-    local = custom and body.get('local') is True
-    base = _custom_base(_field(body, 'base', 512), local) if custom else ''
+    local = editable and (body['local'] is True if 'local' in body else bool(spec.get('default_local')))
+    raw_base = _field(body, 'base', 512) if editable else ''
+    if editable and not raw_base and spec.get('default_base'):
+        raw_base = spec['default_base']
+    base = _custom_base(raw_base, local) if editable else ''
+    anonymous = editable and (body['anonymous'] is True if 'anonymous' in body else bool(spec.get('default_anonymous')))
     service = _field(body, 'compatibility') if custom and not speech else ''
     service = service or 'auto'
-    if service not in ('openai', 'google', 'auto'):
+    if service not in ('openai', 'google', 'anthropic', 'auto'):
         raise ValueError('Choose a compatible service.')
     choices = _formats(provider, purpose, model, base, service)
     override = _field(body, 'override') or 'auto'
@@ -171,29 +365,51 @@ def _resolve(body):
     google = fmt in _GOOGLE_FORMATS
     if google and not re.fullmatch(r'[a-zA-Z0-9._-]+', model):
         raise ValueError('Use the Google model ID without a path or prefix.')
-    destination = base or (_GOOGLE if google else _OPENAI)
     if fmt == 'realtime':
         destination = _RT + model
-    elif not _full_route(destination, model):
-        if not re.search(r'/v\d+(?:alpha|beta)?\Z', destination):
-            destination += '/v1beta' if google else '/v1'
-        destination += '/' + _ROUTES[fmt].format(model=model)
-    media, controls, voices, probe_voice = [], [], [], ''
+    elif spec.get('destination'):
+        destination = spec['destination']
+    elif fmt == 'azure_ssml':
+        destination = base if base.endswith('/cognitiveservices/v1') else base + '/cognitiveservices/v1'
+    else:
+        destination = base or (_GOOGLE if google else _OPENAI)
+        if not _full_route(destination, model):
+            if not re.search(r'/v\d+(?:alpha|beta)?\Z', destination):
+                destination += '/v1beta' if google else '/v1'
+            destination += '/' + _ROUTES[fmt].format(model=model)
+    media, controls, voices, voice_labels, probe_voice, custom_voice = [], [], [], {}, '', False
     if speech:
         if custom:
             controls = _subset(body, 'controls', ('speed', 'instructions'))
             probe_voice = _field(body, 'probe_voice') or 'alloy'
-        else:
-            voices, controls = _VOICES[provider], ['instructions']
+            custom_voice = True
+        elif provider == 'openai':
+            voices = list(spec['voices'])
+            if fmt == 'realtime':
+                controls, probe_voice = ['instructions'], voices[0]
+            else:
+                controls = ['instructions', 'speed'] if model == 'gpt-4o-mini-tts' else ['speed']
+                probe_voice = 'alloy'
+        elif provider == 'google':
+            voices, controls = list(spec['voices']), ['instructions']
             probe_voice = voices[0]
+        else:
+            voices = list(spec.get('voices', ()))
+            voice_labels = dict(spec.get('voice_labels', {}))
+            controls = list(spec.get('controls', ()))
+            custom_voice = bool(spec.get('custom_voice'))
+            probe_voice = _field(body, 'probe_voice') or (voices[0] if voices else 'alloy')
+        if '{voice}' in destination:
+            _voice_token(probe_voice)
     elif custom:
-        media = _subset(body, 'media', _MEDIA if google else ('image', 'audio'))
+        allowed_media = _MEDIA if google else (('image',) if fmt == 'messages' else ('image', 'audio'))
+        media = _subset(body, 'media', allowed_media)
         controls = _subset(body, 'controls', ('temperature',))
     elif google:
         media = list(_MEDIA) if model.startswith('gemini-') else ['image']
         if model.startswith(('gemini-1.', 'gemini-2.')):
             controls = ['temperature']
-    else:
+    elif provider == 'openai':
         if model.startswith('gpt-audio') or 'audio-preview' in model:
             media = ['audio']
         elif model.startswith(('gpt-4o', 'gpt-4.', 'gpt-5', 'gpt-6', 'o3', 'o4')) and not model.startswith('o3-mini'):
@@ -202,11 +418,14 @@ def _resolve(body):
                 media.append('audio')
         if model.startswith(('gpt-3.5-', 'gpt-4')) and 'search' not in model:
             controls = ['temperature']
+    else:
+        media = list(spec.get('media', ()))
+        controls = list(spec.get('controls', ()))
     return dict(purpose=purpose, provider=provider, model=model, base=base, local=local,
-                anonymous=custom and body.get('anonymous') is True, compatibility=service,
-                override=override, choices=choices, format=fmt, destination=destination,
-                media=media, controls=controls, voices=voices, probe_voice=probe_voice,
-                speech_prefix=_RECITE if fmt == 'realtime' else '')
+                anonymous=anonymous, compatibility=service, override=override, choices=choices,
+                format=fmt, destination=destination, media=media, controls=controls,
+                voices=voices, voice_labels=voice_labels, custom_voice=custom_voice,
+                probe_voice=probe_voice, speech_prefix=_RECITE if fmt == 'realtime' else '')
 
 
 # CRED_TYPE_GENERIC + CRED_PERSIST_LOCAL_MACHINE: this Windows user on this PC.
@@ -425,18 +644,57 @@ def _socket(url, local):
     raise OSError('Unable to connect')
 
 
-def _http(config, key, payload, check):
-    url = urlsplit(config['destination'])
-    head = payload is None
-    headers = {'Content-Type': 'application/json'}
+def _http_headers(config, key, head):
+    fmt = config['format']
+    headers = {'Content-Type': 'application/ssml+xml' if fmt == 'azure_ssml' else 'application/json'}
+    if not head:
+        if fmt == 'messages':
+            headers['anthropic-version'] = '2023-06-01'
+        elif fmt == 'cartesia':
+            headers['Cartesia-Version'] = '2024-06-10'
+        elif fmt == 'fishaudio' and config.get('model'):
+            headers['model'] = config['model']
+        elif fmt == 'azure_ssml':
+            headers['X-Microsoft-OutputFormat'] = 'riff-24khz-16bit-mono-pcm'
+            headers['User-Agent'] = 'MothMan-Cafe'
+        elif config['provider'] == 'google' and fmt == 'interactions' and config['purpose'] == 'agent':
+            headers['Api-Revision'] = '2026-05-20'
     if not head and key:
-        if config['format'] in _GOOGLE_FORMATS:
+        if fmt in _GOOGLE_FORMATS or fmt == 'google_tts':
             headers['x-goog-api-key'] = key
+        elif fmt == 'messages':
+            headers['x-api-key'] = key
+        elif fmt == 'elevenlabs':
+            headers['xi-api-key'] = key
+        elif fmt == 'cartesia':
+            headers['X-API-Key'] = key
+        elif fmt == 'deepgram':
+            headers['Authorization'] = 'Token ' + key
+        elif fmt == 'azure_ssml':
+            headers['Ocp-Apim-Subscription-Key'] = key
         else:
             headers['Authorization'] = 'Bearer ' + key
-    if config['provider'] == 'google' and config['format'] == 'interactions' and config['purpose'] == 'agent':
-        headers['Api-Revision'] = '2026-05-20'
-    body = None if head else json.dumps(payload, separators=(',', ':'), allow_nan=False).encode()
+    return headers
+
+
+def _http(config, key, payload, check, method=None):
+    destination = config['destination']
+    if key and key in destination:
+        raise ValueError('Remove credentials from profile fields and URLs.')
+    url = urlsplit(destination)
+    verb = method or ('HEAD' if payload is None else 'POST')
+    head = verb == 'HEAD'
+    headers = _http_headers(config, key, head)
+    if verb == 'GET':
+        headers.pop('Content-Type', None)
+        body = None
+    elif head:
+        body = None
+    elif isinstance(payload, str):
+        body = payload.encode('utf-8')
+    else:
+        body = json.dumps(payload, separators=(',', ':'), allow_nan=False).encode()
+    target = url.path + (f'?{url.query}' if url.query else '')
     conn = http.client.HTTPConnection(url.hostname, url.port or (443 if url.scheme == 'https' else 80))
     conn.set_debuglevel(0)
     conn.auto_open = False
@@ -447,7 +705,7 @@ def _http(config, key, payload, check):
             conn.default_port = 443
         check()
         deadline = time.monotonic() + _TIMEOUT
-        conn.request('HEAD' if head else 'POST', url.path, body, headers)
+        conn.request(verb, target, body, headers)
         with conn.getresponse() as response:
             if head and response.status in (401, 403, 405):
                 return
@@ -483,12 +741,12 @@ def _json(data):
     if not isinstance(value, dict) or value.get('error'):
         error = value.get('error') if isinstance(value, dict) else None
         if isinstance(error, dict):
-            code = error.get('code')
-            if code in ('rate_limit_exceeded', 'insufficient_quota', 429):
+            code = error.get('code') or error.get('type')
+            if code in ('rate_limit_exceeded', 'insufficient_quota', 'rate_limit_error', 429):
                 raise ValueError(_http_error(429))
-            if code in ('invalid_api_key', 401, 403):
+            if code in ('invalid_api_key', 'authentication_error', 401, 403):
                 raise ValueError(_http_error(401))
-            if code in ('model_not_found', 400, 404):
+            if code in ('model_not_found', 'not_found_error', 400, 404):
                 raise ValueError(_http_error(404))
         raise ValueError('Provider returned an error. Check the model and connection settings.')
     return value
@@ -511,6 +769,8 @@ def _content(fmt, prompt, parts, media):
             block = {'type': kind, 'mime_type': mime, 'data': encoded}
         elif fmt == 'responses':
             block = {'type': 'input_' + kind, kind + '_url': f'data:{mime};base64,{encoded}'}
+        elif fmt == 'messages':
+            block = {'type': 'image', 'source': {'type': 'base64', 'media_type': mime, 'data': encoded}}
         elif kind == 'audio':
             block = {'type': 'input_audio', 'input_audio': {'data': encoded, 'format': 'wav' if mime == 'audio/wav' else 'mp3'}}
         else:
@@ -538,11 +798,13 @@ def _agent_request(config, prompt, parts, max_tokens, temperature):
         return dict(options, model=model, input=messages, store=False, max_output_tokens=max_tokens)
     if not parts:
         messages[0]['content'] = prompt
-    if config['provider'] == 'custom':
-        if config['compatibility'] == 'openai':
-            options['store'] = False
-        return dict(options, model=model, messages=messages, max_tokens=max_tokens)
-    return dict(options, model=model, messages=messages, max_completion_tokens=max_tokens, store=False)
+    if fmt == 'messages':
+        return dict(options, model=model, max_tokens=max_tokens, messages=messages)
+    if config['provider'] == 'openai':
+        return dict(options, model=model, messages=messages, max_completion_tokens=max_tokens, store=False)
+    if config['provider'] == 'custom' and config['compatibility'] == 'openai':
+        options['store'] = False
+    return dict(options, model=model, messages=messages, max_tokens=max_tokens)
 
 
 def _outputs(reply):
@@ -587,6 +849,10 @@ def _agent_response(fmt, reply, key):
             if choice['finish_reason'] != 'stop' or choice['message'].get('refusal'):
                 raise ValueError(_BAD_REPLY)
             text = choice['message']['content']
+        elif fmt == 'messages':
+            if reply.get('stop_reason') != 'end_turn':
+                raise ValueError(_BAD_REPLY)
+            text = ''.join(b['text'] for b in reply['content'] if b['type'] == 'text')
         elif fmt == 'interactions':
             text = ''.join(b['text'] for b in _outputs(reply) if b['type'] == 'text' and not b.get('thought'))
         else:
@@ -602,33 +868,75 @@ def _agent_response(fmt, reply, key):
         raise ValueError(_BAD_REPLY) from None
 
 
+def _bcp47(voice):
+    match = re.match(r'^([a-z]{2,3}-[A-Z]{2})(?:-|$)', voice)
+    return match.group(1) if match else 'en-US'
+
+
 def _speech_request(config, text, voice, instructions, speed):
     if not isinstance(text, str) or not text.strip() or not isinstance(instructions, str):
         raise ValueError('Provide spoken text separately from performance instructions.')
-    if not isinstance(voice, str) or not voice.strip() or len(voice) > 128 or config['voices'] and voice not in config['voices']:
+    if (not isinstance(voice, str) or not voice.strip() or len(voice) > 128
+            or (config['voices'] and not config.get('custom_voice') and voice not in config['voices'])):
         raise ValueError('Choose a supported voice for this model.')
+    if '{voice}' in config['destination']:
+        _voice_token(voice)
     if instructions and 'instructions' not in config['controls']:
         raise ValueError('This model does not accept performance instructions.')
     if type(speed) not in (float, int) or not 0.25 <= speed <= 4 or (speed != 1 and 'speed' not in config['controls']):
         raise ValueError('This model does not support the selected speed.')
-    if config['format'] == 'interactions':
+    fmt = config['format']
+    if fmt == 'interactions':
         block = {'type': 'text', 'text': text}
         if instructions:
             block['annotations'] = [{'type': 'speech_metadata', 'style': instructions}]
         return dict(model=config['model'], input=[{'type': 'user_input', 'content': [block]}], store=False,
                     response_format={'type': 'audio', 'mime_type': 'audio/wav'},
                     generation_config={'speech_config': [{'voice': voice}]})
-    if config['format'] == 'realtime':
+    if fmt == 'realtime':
         message = {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': text}]}
         output = {'voice': voice, 'format': {'type': 'audio/pcm', 'rate': 24000}}
         return {'type': 'response.create', 'response': {'conversation': 'none', 'input': [message],
                 'instructions': config['speech_prefix'] + instructions, 'audio': {'output': output}, 'output_modalities': ['audio']}}
+    if fmt == 'elevenlabs':
+        settings = {'stability': 0.5, 'similarity_boost': 0.75}
+        if speed != 1:
+            settings['speed'] = speed
+        return {'text': text, 'model_id': config['model'], 'voice_settings': settings}
+    if fmt == 'cartesia':
+        return {'model_id': config['model'], 'transcript': text,
+                'voice': {'mode': 'id', 'id': voice},
+                'output_format': {'container': 'wav', 'encoding': 'pcm_s16le', 'sample_rate': 24000}}
+    if fmt == 'deepgram':
+        return {'text': text}
+    if fmt == 'fishaudio':
+        return {'text': text, 'reference_id': voice, 'format': 'wav'}
+    if fmt == 'google_tts':
+        return {'input': {'text': text},
+                'voice': {'languageCode': _bcp47(voice), 'name': voice},
+                'audioConfig': {'audioEncoding': 'LINEAR16', 'speakingRate': speed}}
+    if fmt == 'azure_ssml':
+        lang = _bcp47(voice)
+        esc_voice = xml_escape(voice, {"'": '&apos;', '"': '&quot;'})
+        esc_text = xml_escape(text)
+        inner = f'<prosody rate="{(speed - 1) * 100:+.0f}%">{esc_text}</prosody>' if speed != 1 else esc_text
+        return f"<speak version='1.0' xml:lang='{lang}'><voice name='{esc_voice}'>{inner}</voice></speak>"
     req = dict(model=config['model'], input=text, voice=voice, response_format='wav')
     if instructions:
         req['instructions'] = instructions
     if speed != 1:
         req['speed'] = speed
     return req
+
+
+def _pcm_to_wav(pcm, rate=24000):
+    if not pcm or len(pcm) > _MAX_AUDIO or len(pcm) % 2:
+        raise ValueError(_BAD_AUDIO)
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as wav:
+        wav.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
+        wav.writeframes(pcm)
+    return out.getvalue()
 
 
 def _wav(data):
@@ -693,32 +1001,45 @@ def _realtime(config, key, payload, check):
                         if len(pcm) > _MAX_AUDIO:
                             raise ValueError(_BAD_AUDIO)
                     elif kind == 'response.done':
-                        if event['response']['status'] != 'completed' or not pcm or len(pcm) % 2:
+                        if event['response']['status'] != 'completed':
                             raise ValueError(_BAD_AUDIO)
-                        out = io.BytesIO()
-                        with wave.open(out, 'wb') as wav:
-                            wav.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
-                            wav.writeframes(pcm)
-                        return out.getvalue()
+                        return _pcm_to_wav(pcm)
     except InvalidStatus as exc:
         raise ValueError(_http_error(exc.response.status_code)) from None
     except (KeyError, TypeError, WebSocketException):
         raise ValueError(_BAD_AUDIO) from None
 
 
-def _request(config, key, payload, check):
+def _bind_destination(config, voice=''):
+    destination = config['destination']
+    if '{voice}' not in destination:
+        return config
+    token = _voice_token(voice or config['probe_voice'])
+    return {**config, 'destination': destination.replace('{voice}', token)}
+
+
+def _request(config, key, payload, check, voice=''):
     check()
+    target_config = _bind_destination(config, voice)
+    fmt = target_config['format']
     try:
-        if config['format'] == 'realtime':
-            result = _realtime(config, key, payload, check)
+        if fmt == 'realtime':
+            result = _realtime(target_config, key, payload, check)
         else:
-            data = _http(config, key, payload, check)
+            data = _http(target_config, key, payload, check)
             if payload is None:
                 result = None
-            elif config['purpose'] == 'agent':
-                result = _agent_response(config['format'], _json(data), key)
-            elif config['format'] == 'speech':
+            elif target_config['purpose'] == 'agent':
+                result = _agent_response(fmt, _json(data), key)
+            elif fmt in ('speech', 'cartesia', 'deepgram', 'fishaudio', 'azure_ssml'):
                 result = _wav(data)
+            elif fmt == 'elevenlabs':
+                result = _wav(data) if bytes(data[:4]) == b'RIFF' else _wav(_pcm_to_wav(data, 24000))
+            elif fmt == 'google_tts':
+                try:
+                    result = _wav(base64.b64decode(_json(data)['audioContent'], validate=True))
+                except (KeyError, TypeError, ValueError):
+                    raise ValueError(_BAD_AUDIO) from None
             else:
                 try:
                     block, = [b for b in _outputs(_json(data)) if b['type'] == 'audio']
@@ -735,7 +1056,7 @@ def _request(config, key, payload, check):
     return result
 
 
-def _run(profile_id, version, purpose, cancel, make_payload):
+def _run(profile_id, version, purpose, cancel, make_payload, voice=''):
     def check():
         if cancel is not None and cancel.is_set():
             raise ValueError('Request cancelled. A sent request may still be billed.')
@@ -747,7 +1068,7 @@ def _run(profile_id, version, purpose, cancel, make_payload):
         check()
         conn = _get(profile_id, version)
         config, key = profile(profile_id, purpose), conn.key
-    return _request(config, key, make_payload(config), check)
+    return _request(config, key, make_payload(config), check, voice=voice)
 
 
 def generate(profile_id, version, prompt, parts, *, max_tokens, temperature=None, cancel=None):
@@ -757,7 +1078,7 @@ def generate(profile_id, version, prompt, parts, *, max_tokens, temperature=None
 
 def speak(profile_id, version, text, *, voice, instructions='', speed=1.0, cancel=None):
     return _run(profile_id, version, 'speech', cancel,
-                lambda config: _speech_request(config, text, voice, instructions, speed))
+                lambda config: _speech_request(config, text, voice, instructions, speed), voice=voice)
 
 
 def _probe(body, reach_only):
@@ -788,7 +1109,7 @@ def _probe(body, reach_only):
                 payload = _agent_request(config, sample['text'], [], sample['max_tokens'], None)
             else:
                 payload = _speech_request(config, sample['text'], config['probe_voice'], '', 1.0)
-        _request(config, key, payload, check)
+        _request(config, key, payload, check, voice=config.get('probe_voice', ''))
     except ValueError as exc:
         with _lock:
             check()
@@ -802,11 +1123,142 @@ def _probe(body, reach_only):
         return conn.summary()
 
 
+
+def _models_destination(config):
+    provider = config['provider']
+    if provider in _NO_MODEL_POLL:
+        return None
+    if provider == 'openai':
+        return _OPENAI + '/v1/models'
+    if provider == 'anthropic':
+        return 'https://api.anthropic.com/v1/models'
+    if provider == 'google':
+        return _GOOGLE + '/v1beta/models'
+    if provider == 'elevenlabs':
+        return 'https://api.elevenlabs.io/v1/models'
+    dest = config['destination'].split('?', 1)[0].rstrip('/')
+    if config['format'] == 'generateContent':
+        dest = re.sub(r'/models/[^/]+:generateContent\Z', '', dest)
+    else:
+        for suffix in ('/chat/completions', '/responses', '/messages', '/audio/speech', '/interactions'):
+            if dest.endswith(suffix):
+                dest = dest[:-len(suffix)]
+                break
+    return dest + '/models'
+
+
+def _parse_models_payload(raw, config):
+    try:
+        value = json.loads(raw)
+    except (ValueError, UnicodeError, RecursionError):
+        raise ValueError('Invalid model list response from endpoint.') from None
+    if isinstance(value, dict) and value.get('error'):
+        _json(raw)
+    if isinstance(value, list):
+        entries = value
+    elif isinstance(value, dict):
+        entries = value.get('data') if isinstance(value.get('data'), list) else (
+            value.get('models') if isinstance(value.get('models'), list) else None
+        )
+    else:
+        entries = None
+    if entries is None:
+        raise ValueError('Endpoint did not return a recognized model list.')
+    provider, purpose = config['provider'], config['purpose']
+    seen = set()
+    items = []
+    for entry in entries:
+        if isinstance(entry, str):
+            raw_id, label, owner = entry, '', ''
+        elif isinstance(entry, dict):
+            raw_id = entry.get('id') or entry.get('model_id') or entry.get('name') or entry.get('model') or ''
+            label = entry.get('display_name') or entry.get('displayName') or entry.get('name') or ''
+            owner = entry.get('owned_by') or entry.get('owner') or ''
+        else:
+            continue
+        if not isinstance(raw_id, str):
+            continue
+        mid = raw_id.strip()
+        if mid.startswith('models/'):
+            mid = mid[7:]
+        if not mid or mid in seen or len(mid) > 160 or '..' in mid or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:/-]*', mid):
+            continue
+        if provider in ('openai', 'google'):
+            try:
+                _formats(provider, purpose, mid, '', 'auto')
+            except ValueError:
+                continue
+        seen.add(mid)
+        clean_label = label.strip() if isinstance(label, str) and label.strip() and label.strip() != mid and label.strip() != raw_id else ''
+        clean_owner = owner.strip() if isinstance(owner, str) and owner.strip() else ''
+        items.append({'id': mid, 'label': clean_label, 'owner': clean_owner, 'source': 'endpoint'})
+    items.sort(key=lambda item: item['id'].lower())
+    return items
+
+
+def _discover_models(body):
+    purpose, provider = _field(body, 'purpose'), _field(body, 'provider')
+    if purpose not in _PRESETS or provider not in _PRESETS[purpose]:
+        raise ValueError('Select a provider and purpose.')
+    spec = _PRESETS[purpose][provider]
+    presets = list(spec.get('models', ()))
+    probe_body = dict(body)
+    if not _field(probe_body, 'model', 160):
+        probe_body['model'] = presets[0] if presets else ('gemini-2.5-flash' if provider == 'google' else 'gpt-4o-mini')
+    config = _resolve(probe_body)
+    models_url = _models_destination(config)
+    if not models_url:
+        return {
+            'source': 'preset',
+            'destination': '',
+            'models': [{'id': m, 'label': '', 'owner': '', 'source': 'preset'} for m in presets],
+            'presets': presets,
+            'note': 'This provider has no live /models route. Showing curated presets.',
+        }
+    key = ''
+    raw_key = body.get('key')
+    if raw_key:
+        key = _key(raw_key)
+    elif not config['anonymous']:
+        ident = body.get('id')
+        if ident:
+            with _lock:
+                conn = _all().get(ident) if isinstance(ident, str) else None
+                if conn and conn.settings['purpose'] == purpose and conn.settings['provider'] == provider:
+                    saved_url = _models_destination(conn.settings)
+                    if saved_url == models_url and bool(conn.settings.get('local')) == bool(config.get('local')):
+                        key = conn.key
+                        if not key and conn.ref:
+                            key = _credential('read', conn.target())
+        if not key:
+            raise ValueError('Enter an API key or save this profile before polling the endpoint for models.')
+    req_config = dict(config, destination=models_url)
+    try:
+        raw = _http(req_config, key, None, lambda: None, method='GET')
+    except TimeoutError:
+        raise ValueError(_http_error(408)) from None
+    except OSError:
+        raise ValueError('Could not reach the endpoint to list models. Check the server address and network.') from None
+    if key and key.encode('utf-8') in raw:
+        raise ValueError('Endpoint response echoed credentials and was discarded.')
+    items = _parse_models_payload(raw, config)
+    return {
+        'source': 'endpoint',
+        'destination': models_url,
+        'models': items,
+        'presets': presets,
+        'note': f'Loaded {len(items)} model' + ('' if len(items) == 1 else 's') + ' from endpoint.' if items else 'Endpoint returned no compatible models for this purpose. Showing presets.',
+    }
+
+
 def dispatch(action, body):
     if action == 'list':
-        return {'profiles': profiles(), 'models': _MODELS, 'can_remember': os.name == 'nt'}
+        return {'profiles': profiles(), 'models': _MODELS, 'catalog': _public_catalog(),
+                'can_remember': os.name == 'nt'}
     if action == 'resolve':
         return {'profile': _resolve(body)}
+    if action == 'models':
+        return _discover_models(body)
     if action in ('connect', 'reach'):
         return {'profile': _probe(body, action == 'reach')}
     with _lock:

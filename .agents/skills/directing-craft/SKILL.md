@@ -14,7 +14,8 @@ For each scoped review, report what reads at 0 and 1 second muted, the visible c
 - **Frame-1 (`0.0s`) Muted Hook Gate:** Viewers decide to keep watching in under 1 second with sound muted. Frame 1 (`review/<slug>/frame1-hook.png`) MUST show something immediately readable, tense, or unusual (character reacting, glowing eyes under a bed, ominous rule sign, dark hallway contrast), NEVER a static figure standing in an empty room. Inspect `frame1-hook.png` and the top hook strip on `storyboard.jpg` before rendering full MP4s.
 - **10-15s beat-reset rule:** Long flat stretches stall around 20K-50K views. Introduce a visible camera shift, lighting/prop turn, or story beat every `10-15s` (monitored by `src/check.py` pacing checks), and target a median shot length of `1.4-2.6s`. Never hold an identical dead frame longer than `3s` unless deliberate horror stillness is the scare.
 - **Places, not random backgrounds:** Keep 49-83% of cuts inside 2-4 core locations revisited from new angles rather than spawning a fresh location every sentence.
-- **Give every location life and a landmark:** Give rooms a recognizable anchor (window lock, porch fixture, bedside lamp, counter) and visually change the room state when the story returns.
+- **Give every location life, a landmark, and Beat State Ledger continuity:** Give rooms a recognizable anchor (window lock, porch fixture, bedside lamp, counter) and drive every room-state mutation directly from the episode's Private Beat State Ledger (`cue | place | light/prop state | who knows what`) so returning shots keep exact prop, door, and lighting continuity.
+- **Anti-Wallpaper Staging:** Every foreground prop, light flicker, or room sound must do at least one job: establish a spatial landmark, advance the plot rule, or plant a later payoff. Cut decorative background noise that carries zero story weight.
 
 ## 2. Shot sizes and dual-aspect (`9:16` + `16:9`) framing
 
@@ -48,7 +49,7 @@ Keep important faces, props, and object inserts centered inside the vertical mob
 
 Never add unscripted plot events, dialogue, or characters. Put creativity into **how each sentence reads visually**:
 
-- **Eerie / Horror:**
+- **Horror / Dread:**
   - Sudden stillness (everyone freezes at once), drop room tone, hold slightly longer on purpose.
   - Show only part of the threat first (eyes under bed frame, silhouette behind cracked door, pink slippers down a dark hall, shadow before the face).
   - Uncanny repetition (identical doubles, unblinking wide stares, motionless smiles stretched too wide).

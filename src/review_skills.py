@@ -114,18 +114,93 @@ Intent: {{creator.request}}
 Preserve: {{creator.locks}}
 {{#if frames}}Inspect {{frames}} and the marked region {{region}}.{{/if}}
 {{#if audio}}Use {{audio}} as a timing reference only.{{/if}}
-Tie each fix to the selected evidence. Judge the change muted. Stop for my choice.'''
-_VOICE = '''Direct this performance, not the dialogue: {{cue.text}}
+Keep fixes turn-local (One-Shot Scope) without changing studio-wide defaults. Tie each fix to the selected evidence. Judge the change muted. Stop for my choice.'''
+_VOICE = '''Direct this performance without editing spoken text or captions: {{cue.text}}
 {{#if voice.direction}}Current direction: {{voice.direction}}{{/if}}
+Direct by speaker objective (warn, stall, conceal, dare), never vague mood adverbs. Mark one stressed anchor word, state pauses or breaths in tenths of a second (e.g. 0.2s before a twist noun), and hold register and contractions steady under climax.
 ''' + _BASE
+_SCRIPT_REVIEW = _BASE + '''
+Selected cues: {{cue.text}}
+Enforce Rule 8 (straight quotes, zero em or en dashes), physical evidence over emotion labels, active verbs, and zero filter verbs, binary negation contrasts, tricolons, trailing -ing clauses or summary morals. End cold on the final concrete fact and keep beat state notes separate from narration.'''
+_PITCH_REVISION = _BASE + '''
+Selected fields: {{pitch.fields}}
+Preserve the opening policy, four-beat causal spine and planted first-half payoff. Use concrete visible actions, Rule 8 straight punctuation and zero filler contrasts or renamed retellings.'''
+_UPLOAD_PACKAGE = _BASE + '''
+{{#if episode.title}}Episode: {{episode.title}}{{/if}}
+{{#if notes}}Notes: {{notes}}{{/if}}
+Draft Stage B platform upload metadata copy (TikTok 61s+ caption, hashtags, sound keyword and rule CTA; Instagram Reels 2-line concrete rule or visual teaser, hashtags and share trigger; YouTube Shorts <=60 char title, 2-sentence synopsis and tags; optional 16:9 Long-Form chapters) matching upload-package.json and Rule 8 straight punctuation. Propose copy only; never approve, move files to ready-to-publish or run upload.'''
+_BUNDLED_TEMPLATES = {
+    'media-researcher': _BASE + '''
+{{#if intro.policy}}Spoken opening: {{intro.policy}}{{/if}}
+{{#if intro.seed}}Concept seed (inspiration only): {{intro.seed}}{{/if}}
+{{#if notes}}Notes: {{notes}}{{/if}}
+Pitch at least five distinct original stories with causal four-beat spines and payoffs planted in the first half. Apply Rule 8 spoken prose craft (physical evidence over emotion labels, no filter verbs, binary contrasts, tricolons, trailing -ing clauses or summary morals), anchor speaker voices and keep a private beat state ledger separate from narration. Cite only inspected sources or mark research pending.''',
+    'channel-growth': _BASE + '''
+{{#if intro.policy}}Spoken opening: {{intro.policy}}{{/if}}
+{{#if intro.seed}}Concept seed (inspiration only): {{intro.seed}}{{/if}}
+{{#if notes}}Notes: {{notes}}{{/if}}
+Run Stage A1 (single Semantic ID lane, median/3x-hit streak and 20-30 upload switch check, 3-5 paired spoken and muted hooks, 3 concrete sound/BPM directions) or Stage A2 (benchmark against 3-5 cited viral shorts, 5-row scorecard and surgical prose-hygiene rewrites). Cite inspected sources or mark research pending.''',
+    'directing-craft': _BASE + '''
+{{#if episode.title}}Episode: {{episode.title}}{{/if}}
+{{#if selection.start}}Start: {{selection.start}}{{/if}}
+{{#if selection.end}}End: {{selection.end}}{{/if}}
+{{#if frames}}Inspect {{frames}}.{{/if}}
+{{#if region}}Marked region: {{region}}.{{/if}}
+{{#if audio}}Timing reference: {{audio}}.{{/if}}
+Verify Frame-1 (0.0s) and 1.0s muted scroll-stop readability, 10-15s visual resets, Anti-Wallpaper Staging (landmark, plot rule or payoff), Beat State Ledger room/prop continuity and 9:16 caption-safe framing.''',
+    'video-critic': _BASE + '''
+{{#if episode.title}}Episode: {{episode.title}}{{/if}}
+{{#if selection.start}}Start: {{selection.start}}{{/if}}
+{{#if selection.end}}End: {{selection.end}}{{/if}}
+{{#if frames}}Inspect {{frames}}.{{/if}}
+{{#if audio}}Audio reference: {{audio}}.{{/if}}
+Rank exact timestamped defects across all six dimensions (Frame-1 muted hook, set integrity, rig/scale, phone lighting, story-vs-caption plus adjacent-beat prop/door/lighting continuity, audio/pacing). Preserve working moments, keep beat-specific fixes One-Shot Scope turn-local and request a 4-6 panel proof before rendering.''',
+}
 
 
-def _preset(key, stage, purpose, prompt=_BASE, required=(), *, title=None, checks='', stop='Stop for the creator.'):
+def _frontmatter_description(text, fallback):
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != '---':
+        return fallback
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
+    if end is None:
+        return fallback
+    fm = lines[1:end]
+    for idx, line in enumerate(fm):
+        if not line.startswith('description:'):
+            continue
+        rest = line[len('description:'):].strip()
+        parts = []
+        if rest in ('>', '|', '>-', '|-', '>+', '|+'):
+            for sub in fm[idx + 1:]:
+                if sub and not sub[0].isspace():
+                    break
+                parts.append(sub.strip())
+            raw = ' '.join(p for p in parts if p)
+        else:
+            parts.append(rest)
+            for sub in fm[idx + 1:]:
+                if not sub or not sub[0].isspace():
+                    break
+                parts.append(sub.strip())
+            raw = ' '.join(p for p in parts if p)
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+            quote = raw[0]
+            raw = raw[1:-1]
+            if quote == '"':
+                raw = raw.replace('\\"', '"')
+        return raw.strip() or fallback
+    return fallback
+
+
+def _preset(key, stage, purpose, prompt=_BASE, required=(), *, title=None, checks='',
+            stop='Stop for the creator.', tools=None):
     required = list(dict.fromkeys(('creator.request', *required)))
+    default_tools = TOOLS if stage in ('voice', 'script', 'dailies') else ()
     return {
         'id': key, 'name': title or key.replace('-', ' ').title(), 'stage': stage, 'purpose': purpose,
         'prompt': prompt, 'required': required, 'optional': [k for k in FIELDS if k not in required],
-        'media': list(MEDIA), 'tools': list(TOOLS if stage in ('voice', 'script', 'dailies') else ()),
+        'media': list(MEDIA), 'tools': list(default_tools if tools is None else tools),
         'defaults': {**DEFAULTS, 'depth': 'directed' if key == 'targeted-retake' else 'quick',
                      'tokens': 6000 if stage == 'brainstorm' else 2048},
         'outputs': ['evidence', 'preserve', 'check', 'decision'], 'checks': checks or 'Verify against selected evidence.',
@@ -137,34 +212,44 @@ def _bundled():
     result = [
         _preset('targeted-retake', 'dailies', 'Fix one selected moment without changing the rest of the cut.',
                 _RETAKE, ('selection.start', 'selection.end', 'creator.locks'),
-                checks='State the timestamped defect, protected moments and a 4-6 panel proof before rendering.',
+                checks='State the timestamped defect, protected moments, One-Shot Scope bounds and a 4-6 panel proof before rendering.',
                 stop='Stop for my choice of fix and proof review.'),
         _preset('voice-direction', 'voice', 'Direct one speaker using the selected line and timing.', _VOICE,
-                ('cue.text',), checks='Compare the same line at matched loudness. Check pronunciation, cue fit and sync.',
+                ('cue.text',),
+                checks='Name speaker objective, one stressed anchor word and pause timing in tenths of a second; compare at matched loudness for pronunciation, cue fit and sync.',
                 stop='Let me choose a performance. Do not generate or replace a take.'),
         _preset('script-review', 'script', 'Rewrite only selected narration cues.',
-                _BASE + '\nSelected cues: {{cue.text}}', ('cue.text',), stop='Stop for script review.'),
+                _SCRIPT_REVIEW, ('cue.text',),
+                checks='Verify Rule 8 straight punctuation, physical evidence over emotion labels, zero filler contrasts or morals, cold ending and separated beat state notes.',
+                stop='Stop for script review.'),
         _preset('pitch-revision', 'pitch', 'Revise the selected idea card, not a new batch.',
-                _BASE + '\nSelected fields: {{pitch.fields}}', ('pitch.fields',), stop='Stop for selection, not production.'),
+                _PITCH_REVISION, ('pitch.fields',),
+                checks='Verify opening policy, causal four-beat spine, planted payoff and Rule 8 concrete phrasing.',
+                stop='Stop for selection, not production.'),
+        _preset('upload-package', 'dailies',
+                'Draft Stage B YouTube Shorts, Instagram Reels, and TikTok upload metadata copy without approving or uploading.',
+                _UPLOAD_PACKAGE, (),
+                checks='Verify duration eligibility, Rule 8 straight punctuation, typo-free titles and concrete hooks; confirm upload reads only from ready-to-publish/<slug>/ after approval.',
+                stop='Stop for creator review. Do not approve, move files to ready-to-publish or upload.',
+                tools=()),
     ]
     for path in sorted(BUNDLE.glob('*/SKILL.md')):
         key = path.parent.name
         if (key in ('impeccable', 'ui-ux-pro-max', 'ponytail') or not key.isascii()
                 or not key.replace('-', '').isalnum() or not path.resolve().is_relative_to(BUNDLE.resolve())):
             continue
-        text = path.read_text(encoding='utf-8-sig')
-        description = next((line[12:].strip(' "') for line in text.splitlines()[:12]
-                            if line.startswith('description:')), key)
+        raw_text = path.read_text(encoding='utf-8-sig')
+        description = _frontmatter_description(raw_text, key)
         existing = next((s for s in result if s['id'] == key), None)
         if existing:
             existing['purpose'] = description
             continue
         stage = 'brainstorm' if key in ('channel-growth', 'media-researcher') else 'dailies'
-        skill = _preset(key, stage, description, checks={
-            'directing-craft': 'Show muted frames 0 and 1, the change every 10-15s and caption-safe space.',
-            'video-critic': 'Cite exact defects and intact moments. Request a 4-6 panel proof before rendering.',
-            'channel-growth': 'Check the median, active hit streaks and format-switch signals before pitching.',
-            'media-researcher': 'Compare dilemmas and payoffs. Mark unverified research pending.',
+        skill = _preset(key, stage, description, prompt=_BUNDLED_TEMPLATES.get(key, _BASE), checks={
+            'directing-craft': 'Show muted frames 0 and 1, 10-15s visual resets, Anti-Wallpaper Staging, Beat State Ledger continuity and caption-safe space.',
+            'video-critic': 'Cite exact defects, adjacent-beat continuity and intact moments; keep fixes turn-local and request a 4-6 panel proof before rendering.',
+            'channel-growth': 'Check the median, active hit streaks, format-switch signals, 3-5 paired hooks, 3 concrete sounds and A2 prose hygiene.',
+            'media-researcher': 'Compare dilemmas, payoffs, Rule 8 prose craft and beat state ledger separation. Mark unverified research pending.',
         }.get(key, 'Name the evidence, change and acceptance test.'))
         result.append(skill)
     return {s['id']: s for s in result}
