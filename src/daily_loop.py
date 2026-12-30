@@ -536,6 +536,15 @@ def prepare_daily_brief(
     vault = _approved_monsters(monsters_path)
     in_review = _scan_review_slugs(rev_root)
     completed = _scan_existing_slugs(ROOT / 'ready-to-publish', ROOT / 'published-videos') if review_root is None else []
+    recent_titles = [
+        str(p.get('title') or '').strip()
+        for p in sorted(
+            profile_data.get('posts') or [],
+            key=lambda x: str(x.get('date') or ''),
+            reverse=True,
+        )
+        if str(p.get('title') or '').strip()
+    ][:5]
     brief = {
         'date': day,
         'generated_at': _now_iso(),
@@ -547,6 +556,7 @@ def prepare_daily_brief(
         'streaks': streaks,
         'switches': switches,
         'top_performers': top,
+        'recent_titles': recent_titles,
         'approved_monsters': vault,
         'existing_review_slugs': in_review,
         'completed_slugs': completed,
@@ -614,6 +624,10 @@ def _render_brief_md(brief: dict) -> str:
             )
     else:
         lines.append('- No posts logged yet. Base today\'s experiment on recent viral TikTok/Reels/Shorts research.')
+
+    if brief.get('recent_titles'):
+        lines.extend(['', '## Recent Published Openers (do NOT repeat back-to-back)'])
+        lines.extend(f'- {t}' for t in brief['recent_titles'])
 
     lines.extend(['', '## Approved Monster Vault (reuse ONLY if it genuinely fits the story)'])
     if brief['approved_monsters']:
@@ -694,6 +708,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         + disabled_note
         + tier_line
         + '- **Fresh-context judge isolation:** Spawn isolated fresh-context subagents (passing ONLY file paths + rubric, never the writer\'s reasoning) for (a) **Cold Reader** (narration text only), (b) **Screenplay Judge & TikTok Brain Rotter**, and (c) **Post-Render Video Critic**.\n'
+        '- **TikTok FYP Distribution Guard:** Never repeat the previous post\'s opening 2-3 words or recurring creature back-to-back (check `Recent Published Openers` in the brief), never use graphic gore trigger phrases (e.g. "took off his face") in the 0-5s hook, require a bright high-contrast foreground face/subject on Frame 1 + thumbnail (no pitch-black empty-landscape frames), include 3-4 core niche hashtags in `tiktok-upload.txt`, and remind the creator to space uploads 18-24 hours apart (never burst 3 posts in one day).\n'
         '- **Resumable checkpoints:** Check `studio.cmd src/daily_loop.py resume --slug <slug>` before starting work and skip stages already marked `done` in `work/daily-loop/state-<slug>.json`.\n'
         f"- **Retake circuit breaker:** `daily_loop.py gate` enforces a hard max of `{brief['max_auto_retakes']}` failed retries per stage. If `circuit_breaker: true` is returned, read `work/daily-loop/escalation-<slug>.md`, stop cleanly, and flag for human review.\n\n"
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
@@ -715,7 +730,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         '8. **Render & Video Gate:** Render with the fast VHS/EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`). Run:\n'
         '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4 --require-release`\n'
         f"   Inspect `video_review.py` contact sheets, run the post-render Brain Rotter pass (`studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4`), send timestamped edit notes back to the Video Editor (`editor-note`), and apply up to {brief['max_auto_retakes']} targeted polish passes.\n"
-        '9. Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup TikTok song matched to this episode\'s theme from the `>= 10`-track researched pool in `work/viral-radar.json` (`sounds` / `ideas`) and `viral-benchmarks.md` (reusing a song is fine if it fits the theme; if `< 10` usable tracks exist for the niche, append 5-8 fresh researched tracks first). Set `tiktok.sound_search_hint` in `upload-package.json`; include title/artist, exact search phrase, theme match, and `8-15%` in-app volume slider in `tiktok-upload.txt`. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
+        '9. Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup TikTok song matched to this episode\'s theme from the `>= 10`-track researched pool in `work/viral-radar.json` (`sounds` / `ideas`) and `viral-benchmarks.md` (reusing a song is fine if it fits the theme; if `< 10` usable tracks exist for the niche, append 5-8 fresh researched tracks first). Include **3-4 core niche hashtags** in the caption (e.g. `#horror #analoghorror #storytime #3danimation`) and a 1-line posting reminder (`Space uploads 18-24h apart`). Set `tiktok.sound_search_hint` in `upload-package.json`; include title/artist, exact search phrase, theme match, and `8-15%` in-app volume slider in `tiktok-upload.txt`. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
     )
 
 

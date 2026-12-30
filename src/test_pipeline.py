@@ -407,7 +407,7 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         '',
         f'Then run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug {run["slug"]}`) to approve ONLY the **Top 3 screenplays** (`approve-scripts`), run the heavy-tier **Prose & Hook Doctor** (`studio.cmd src/test_pipeline.py prompt-prose-doctor --slug {run["slug"]}`) on those Top 3 **before** storyboarding, and build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3 for the Brain Rotter.',
         '',
-        'Creative & token rules: keep each variant materially different (not paraphrases), take creative liberty on fresh monsters/casts/settings instead of recycling the same Monster Vault creature when it does not fit, and stop before full audio/rendering.',
+        'Creative & token rules: keep each variant materially different (not paraphrases), never repeat the previous published post\'s opening 2-3 words or recurring creature back-to-back, avoid graphic gore trigger phrases (e.g. "took off his face") in the 0-5s hook that stall TikTok review queues (imply dread clinically instead), take creative liberty on fresh monsters/casts/settings instead of recycling the same Monster Vault creature when it does not fit, and stop before full audio/rendering.',
     ])
     return '\n'.join(lines)
 
@@ -459,7 +459,7 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         'Follow `.agents/skills/tiktok-scroll-judge/SKILL.md`.',
         'Act like an impatient doomscrolling viewer with a 0.8-second attention span. Swipe immediately at slow intros, dark/muddy frames, or generic setups.',
         'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (including auto-synced `Live Channel Outcomes`) to calibrate scores against real viewer hits and flops.',
-        'Inspect the actual `frame1-hook.png` and `storyboard.jpg` images for EVERY variant before scoring. Mark missing images unavailable and penalize them. Flag any 5-second window with no visual or stake reset as `DROP-OFF RISK`.',
+        'Inspect the actual `frame1-hook.png` and `storyboard.jpg` images for EVERY variant before scoring. Mark missing images unavailable and penalize them. Heavily penalize pitch-black or empty-landscape Frame 1s with no bright, high-contrast foreground face or focal subject (TikTok\'s automated quality filter suppresses dark/static frames). Flag any 5-second window with no visual or stake reset as `DROP-OFF RISK`.',
         '',
         '## Variants to Compare Side-by-Side',
     ]

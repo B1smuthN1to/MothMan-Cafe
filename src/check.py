@@ -32,17 +32,29 @@ MORAL_ENDING_RE = re.compile(
     r"\b(and that's why|never ignore|that night i learned|from that day on|some doors|some things are better left|and i never went back)\b",
     re.IGNORECASE,
 )
+TIKTOK_MOD_RE = re.compile(
+    r"\b(took off (his|her|their|its) face|ripped off (his|her|their|its) (face|skin|head)|skinned (alive|him|her)|beheaded|decapitated|slit (his|her|their) throat|suicide|killed (himself|herself|themselves))\b",
+    re.IGNORECASE,
+)
 
 
 def check_prose(ep) -> dict:
-    """Lint narration for common AI-prose tells, moral endings, and flat sentence cadence."""
+    """Lint narration for common AI-prose tells, moral endings, hook moderation flags, and flat sentence cadence."""
     warnings: list[str] = []
     filter_hits: list[str] = []
     contrast_hits: list[str] = []
     moral_hits: list[str] = []
+    mod_hits: list[str] = []
     flat_cadence = False
 
     script = list(getattr(ep, 'script', None) or [])
+    for start, text in script[:2]:
+        for m in TIKTOK_MOD_RE.finditer(text):
+            mod_hits.append(f'{m.group(0)}@{start}s')
+            warnings.append(
+                f'TikTok moderation trigger phrase "{m.group(0)}" in opening hook at {start}s; '
+                'graphic gore wording triggers slow review queues (imply dread clinically instead).'
+            )
     for start, text in script:
         for m in FILTER_VERB_RE.finditer(text):
             hit = f'{m.group(0)}@{start}s'
@@ -77,6 +89,7 @@ def check_prose(ep) -> dict:
         'filter_verbs': filter_hits,
         'binary_contrasts': contrast_hits,
         'moral_endings': moral_hits,
+        'moderation_flags': mod_hits,
         'flat_cadence': flat_cadence,
     }
 

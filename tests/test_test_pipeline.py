@@ -91,6 +91,7 @@ class TestPipelineTests(unittest.TestCase):
             self.assertIn('prose-craft.md', v_prompt)
             self.assertIn('story_engine', v_prompt)
             self.assertIn('comment_bait', v_prompt)
+            self.assertIn('opening 2-3 words', v_prompt)
 
             sj_prompt = test_pipeline.build_script_judge_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('Screenplay Judge', sj_prompt)
@@ -123,6 +124,7 @@ class TestPipelineTests(unittest.TestCase):
             self.assertIn('scroll-judge-playbook.md', j_prompt)
             self.assertIn('Live Channel Outcomes', j_prompt)
             self.assertIn('DROP-OFF RISK', j_prompt)
+            self.assertIn('empty-landscape', j_prompt)
             post_prompt = test_pipeline.build_post_render_judge_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('editor-note', post_prompt)
             self.assertIn('scroll-judge-playbook.md', post_prompt)

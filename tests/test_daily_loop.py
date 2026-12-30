@@ -465,6 +465,9 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('prompt-script-judge', p3_text)
             self.assertIn('approve-scripts', p3_text)
             self.assertIn('>= 10', p3_text)
+            self.assertIn('Flop Cut', b3['recent_titles'])
+            self.assertIn('TikTok FYP Distribution Guard', p3_text)
+            self.assertIn('3-4 core niche hashtags', p3_text)
 
     def test_quality_gate_pass_and_fail(self):
         with TemporaryDirectory() as tmp:

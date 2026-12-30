@@ -18,10 +18,10 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 
 ## 100-Point Rubric (0-20 per axis)
 
-1. **`scroll_stop` (0-20):** Does Frame 1 (`0.0s`) stop the thumb with the sound OFF? Strong focal silhouette, obvious danger/curiosity/joke, zero dead space.
-2. **`hook_punch` (0-20):** Do the first 3 seconds promise a clear stake, rule, or payoff worth waiting for? Reward sharp deadpan humor, absurd mundane rules, or ironic understatement that lowers the viewer's guard before the scare, not just grim dread. Also check that each variant's `voice_plan` matches its tone instead of repeating the same default voice on every variant.
+1. **`scroll_stop` (0-20):** Does Frame 1 (`0.0s`) stop the thumb with the sound OFF? Strong focal silhouette, bright high-contrast foreground face or subject, obvious danger/curiosity/joke, zero dead space. Heavily penalize pitch-black or empty-landscape Frame 1s (TikTok's quality filter suppresses dark/static frames).
+2. **`hook_punch` (0-20):** Do the first 3 seconds promise a clear stake, rule, or payoff worth waiting for? Reward sharp deadpan humor, absurd mundane rules, or ironic understatement that lowers the viewer's guard before the scare, not just grim dread. Penalize duplicate back-to-back opening phrases and graphic gore words that trigger slow review queues. Also check that each variant's `voice_plan` matches its tone instead of repeating the same default voice on every variant.
 3. **`pacing_resets` (0-20):** Does the storyboard visibly shift shot size, lighting, prop state, or tension every 10-15 seconds? Flag any 5-second window with no visual or stake change as `DROP-OFF RISK`. No identical 3-second dead holds.
-4. **`phone_clarity` (0-20):** Readable on a tiny vertical screen? Bright enough contrast, clear faces/creatures, no text/UI overlap, no primitive stick-figure slop.
+4. **`phone_clarity` (0-20):** Readable on a tiny vertical screen? Bright enough contrast, clear foreground faces/creatures (no pitch-black empty-landscape shots), no text/UI overlap, no primitive stick-figure slop.
 5. **`payoff_rewatch` (0-20):** Does the ending pay off an early planted clue and trigger comments, shares, or a rewatch loop? Dark irony or a sharp deadpan twist that makes viewers comment counts as strong payoff.
 
 ## Phase 1: Pre-Render Self-Iteration (Script Writer <-> Brain Rotter)

@@ -508,6 +508,11 @@ class WorkspaceTests(unittest.TestCase):
             clean_res = check.check_prose(clean_ep)
             self.assertEqual(clean_res['warnings'], [])
             self.assertFalse(clean_res['flat_cadence'])
+            self.assertEqual(clean_res['moderation_flags'], [])
+
+            mod_ep = replace(ep, script=[(0.0, 'Tonight he took off his face in the hallway.')])
+            mod_res = check.check_prose(mod_ep)
+            self.assertTrue(mod_res['moderation_flags'])
 
     def test_bundled_studio_skills_and_frontmatter_parsing(self):
         expected = {
