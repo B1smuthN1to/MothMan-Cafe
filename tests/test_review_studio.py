@@ -548,9 +548,10 @@ class ReviewStudioTests(unittest.TestCase):
                 self.assertFalse(after_stop['triggered'])
                 self.assertEqual(after_stop['reason'], 'disabled')
 
-                exp_res = review_studio.dispatch('experiment_level', {'level': 80}, **kw)
+                exp_res = review_studio.dispatch('experiment_level', {'level': 80, 'niche': 'comedy'}, **kw)
                 self.assertEqual(exp_res['experiment']['level'], 80)
                 self.assertEqual(exp_res['experiment']['band'], 'Bold')
+                self.assertEqual(exp_res['experiment']['niche'], 'comedy')
                 self.assertEqual(exp_res['state']['schedule']['experiment_level'], 80)
             review_studio._OMP_PROC = None
             review_studio._OMP_LOG_FH = None

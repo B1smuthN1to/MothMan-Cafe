@@ -271,11 +271,12 @@ def set_auto_chain(
 def set_experiment_level(
     level: int | float,
     *,
+    niche: str = '',
     loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
 ) -> dict:
     """Persist the 0-100 experimentation slider value in schedule.json."""
     sched = daily_loop.load_schedule(loop_dir)
-    profile = daily_loop.experiment_profile(level)
+    profile = daily_loop.experiment_profile(level, niche=niche)
     sched['experiment_level'] = profile['level']
     daily_loop.save_schedule(sched, loop_dir)
     return {'schedule': sched, 'experiment': profile}
@@ -752,7 +753,7 @@ def dispatch(
 
     if action == 'omp_start':
         if body.get('experiment_level') is not None:
-            set_experiment_level(body.get('experiment_level'), loop_dir=loop_dir)
+            set_experiment_level(body.get('experiment_level'), niche=str(body.get('niche') or ''), loop_dir=loop_dir)
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
             profile_path=profile_path,
@@ -760,6 +761,7 @@ def dispatch(
             loop_dir=loop_dir,
             skip_pull=bool(body.get('skip_pull', False)),
             fetcher=fetcher,
+            niche=str(body.get('niche') or ''),
         )
         prompt_path = Path(brief['files']['agent_prompt'])
         model = _clean_text(body.get('model', DEFAULT_OMP_MODEL), 80) or DEFAULT_OMP_MODEL
@@ -795,7 +797,11 @@ def dispatch(
         return {'schedule': sched, 'state': _state()}
 
     if action == 'experiment_level':
-        res = set_experiment_level(body.get('level', 50), loop_dir=loop_dir)
+        raw_niche = str(body.get('niche') or '').strip()
+        if not raw_niche:
+            configured = channel_sync.load_channels(channels_path).get('channels') or []
+            raw_niche = ', '.join(sorted({str(c.get('niche') or '').strip().lower() for c in configured if str(c.get('niche') or '').strip()}))
+        res = set_experiment_level(body.get('level', 50), niche=raw_niche, loop_dir=loop_dir)
         return {**res, 'state': _state()}
 
     if action == 'omp_log':

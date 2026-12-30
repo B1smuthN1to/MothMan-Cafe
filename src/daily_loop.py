@@ -22,26 +22,35 @@ SCHEDULE_FILE = DEFAULT_LOOP_DIR / 'schedule.json'
 MAX_AUTO_RETAKES = 2
 
 
-def experiment_profile(level: int | float | None = 50) -> dict:
-    """Map a 0-100 experimentation slider into a concrete 8-variant exploration profile."""
+def experiment_profile(level: int | float | None = 50, *, niche: str = '') -> dict:
+    """Map a 0-100 experimentation slider into a genre-dynamic 8-variant exploration profile."""
     try:
         raw = int(round(float(50 if level is None else level)))
     except (TypeError, ValueError):
         raw = 50
     val = max(0, min(100, raw))
+    niches = sorted({p.strip().lower() for p in str(niche or '').split(',') if p.strip()})
+    clean_niche = ', '.join(niches) if niches else 'your channel niche'
+    niche_set = set(niches)
+    if 'horror' in niche_set and 'comedy' not in niche_set:
+        blend_hint = 'deadpan/dark-comedy contrast'
+    elif 'comedy' in niche_set and 'horror' not in niche_set:
+        blend_hint = 'unexpected tonal flips or genre parody'
+    else:
+        blend_hint = f'tonal contrast and genre blends for {clean_niche}'
     if val <= 25:
         band = 'Safe / Proven'
-        guidance = 'Keep 7-8 variants inside the proven lane and style; vary only hook wording or twist timing.'
+        guidance = f'Keep 7-8 variants inside the proven {clean_niche} lane and style; vary only hook wording or twist timing.'
     elif val <= 60:
         band = 'Balanced'
-        guidance = 'Keep 5-6 variants in the proven lane and use 2-3 to test fresh hooks, deadpan/dark-comedy contrast, or alternate voices.'
+        guidance = f'Keep 5-6 variants in the proven {clean_niche} lane and use 2-3 to test fresh hooks, {blend_hint}, or alternate voices.'
     elif val <= 85:
         band = 'Bold'
-        guidance = 'Push 4-5 variants into new hooks, deadpan/dark-comedy blends, bolder pacing, or distinct voices/casts; keep 3-4 proven control variants.'
+        guidance = f'Push 4-5 variants into new {clean_niche} hooks, {blend_hint}, bolder pacing, or distinct voices/casts; keep 3-4 proven control variants.'
     else:
         band = 'Wild Lab'
-        guidance = 'Maximize novelty across all 8 variants (sub-genre flips, unexpected POV/format switches, bold dark-comedy or surreal hooks, distinct vocal/sound identities) to hunt for a breakout >=3x median format.'
-    return {'level': val, 'band': band, 'guidance': guidance}
+        guidance = f'Maximize novelty across all 8 {clean_niche} variants (sub-genre flips, unexpected POV/format switches, {blend_hint}, distinct vocal/sound identities) to hunt for a breakout >=3x median format.'
+    return {'level': val, 'band': band, 'niche': clean_niche, 'blend_hint': blend_hint, 'guidance': guidance}
 
 
 def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
@@ -139,6 +148,7 @@ def prepare_daily_brief(
     today: str | None = None,
     previous_approved: str = '',
     experiment_level: int | None = None,
+    niche: str = '',
 ) -> dict:
     """Pull daily stats (unless skipped) and emit private brief + autonomous agent prompt files."""
     day = today or date.today().isoformat()
@@ -187,7 +197,11 @@ def prepare_daily_brief(
         }
 
     sched_cfg = load_schedule(loop_dir)
-    exp = experiment_profile(sched_cfg.get('experiment_level', 50) if experiment_level is None else experiment_level)
+    active_niche = niche.strip()
+    if not active_niche:
+        configured = channel_sync.load_channels(channels_path).get('channels') or []
+        active_niche = ', '.join(sorted({str(c.get('niche') or '').strip().lower() for c in configured if str(c.get('niche') or '').strip()}))
+    exp = experiment_profile(sched_cfg.get('experiment_level', 50) if experiment_level is None else experiment_level, niche=active_niche)
     vault = _approved_monsters(monsters_path)
     in_review = _scan_review_slugs(rev_root)
     completed = _scan_existing_slugs(ROOT / 'ready-to-publish', ROOT / 'published-videos') if review_root is None else []
@@ -301,8 +315,8 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
         '2. **Cache-first research:** Read `studio/Roblox Studio/research/viral-benchmarks.md` (reuse if `<= 14` days old for this niche) and `work/viral-radar.json` first. Only run fresh web search if the niche is missing or `viral-benchmarks.md` is stale (`> 14` days); append compact hook, pacing, and TikTok song/sound entries (`title + artist/creator` + exact TikTok search phrase) there instead of creating duplicate `<slug>-research.md` files.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
-        f"   - **Experimentation level: `{exp['level']}% ({exp['band']})`.** {exp['guidance']}\n"
-        '4. **8-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight storyboards/Frame-1 hooks (A through H), varying tone (include at least one deadpan/dark-comedy horror angle) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs instead of reusing the same voice every time). Judge all 8 side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`). If none clear 80, revise the top 2 until one scores `81+`.\n'
+        f"   - **Experimentation level: `{exp['level']}% ({exp['band']})` for `{exp['niche']}`.** {exp['guidance']}\n"
+        f"4. **8-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight storyboards/Frame-1 hooks (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs instead of reusing the same voice every time). Judge all 8 side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`). If none clear 80, revise the top 2 until one scores `81+`.\n"
         '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with the winning variant\'s best-fit voice (`studio.cmd src/audio.py ID`, using `--audition` if comparing candidates).\n'
         '6. **Model Gate:** Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks). Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"

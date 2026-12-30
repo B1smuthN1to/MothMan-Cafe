@@ -41,12 +41,18 @@
   let ompCustomMode = false;
   let ompExperiment = 50;
 
-  const expInfo = raw => {
+  const activeSliderNiche = () => {
+    if (nicheFilter && nicheFilter !== 'all') return nicheFilter;
+    const chNiches = [...new Set((state?.channels || []).map(c => String(c.niche || '').trim().toLowerCase()).filter(Boolean))].sort();
+    return chNiches.join(', ') || 'your niche';
+  };
+  const expInfo = (raw, niche) => {
     const val = Math.max(0, Math.min(100, Math.round(Number(raw ?? 50))));
-    if (val <= 25) return { level: val, band: 'Safe / Proven', hint: '7-8 proven lane, tweak hook or twist' };
-    if (val <= 60) return { level: val, band: 'Balanced', hint: '5-6 proven + 2-3 fresh hooks, dark comedy, or voices' };
-    if (val <= 85) return { level: val, band: 'Bold', hint: '4-5 bold twists, comedy-horror, or alternate casts' };
-    return { level: val, band: 'Wild Lab', hint: 'All 8 hunt for a breakout >=3x format' };
+    const label = (niche || '').trim() || 'your niche';
+    if (val <= 25) return { level: val, band: 'Safe / Proven', hint: `7-8 proven ${label} lane, tweak hook or twist` };
+    if (val <= 60) return { level: val, band: 'Balanced', hint: `5-6 proven ${label} + 2-3 fresh hooks, tonal contrast, or voices` };
+    if (val <= 85) return { level: val, band: 'Bold', hint: `4-5 bold ${label} twists, genre blends, or alternate casts` };
+    return { level: val, band: 'Wild Lab', hint: `All 8 test bold ${label} sub-genres, POV flips & voices for >=3x hits` };
   };
 
   const call = (action, body = {}) => api('/api/studio/' + action, body);
@@ -168,10 +174,11 @@
           <textarea class="studio-prompt" id="st-omp-log" readonly style="min-height:130px">${esc(omp.log_tail || 'Starting OMP...')}</textarea>
         </div>` : ''}
         ${(() => {
-          const exp = expInfo(ompExperiment);
+          const sNiche = activeSliderNiche();
+          const exp = expInfo(ompExperiment, sNiche);
           return `<div class="studio-card" style="gap:6px;padding:10px 12px">
             <div class="studio-card-head">
-              <span class="studio-mono"><strong id="st-exp-label">Experimentation: ${exp.level}% (${esc(exp.band)})</strong></span>
+              <span class="studio-mono"><strong id="st-exp-label">Experimentation: ${exp.level}% (${esc(exp.band)}) · ${esc(sNiche)}</strong></span>
               <span class="studio-mono" id="st-exp-hint">${esc(exp.hint)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:10px">
@@ -546,28 +553,30 @@
     on('#st-omp-model-custom', 'oninput', e => { ompModel = e.target.value.trim(); });
     on('#st-omp-thinking', 'onchange', e => { ompThinking = e.target.value; });
     on('#st-exp-slider', 'oninput', e => {
-      const info = expInfo(e.target.value);
+      const sNiche = activeSliderNiche();
+      const info = expInfo(e.target.value, sNiche);
       ompExperiment = info.level;
       const lbl = q('#st-exp-label');
       const hint = q('#st-exp-hint');
-      if (lbl) lbl.textContent = `Experimentation: ${info.level}% (${info.band})`;
+      if (lbl) lbl.textContent = `Experimentation: ${info.level}% (${info.band}) · ${sNiche}`;
       if (hint) hint.textContent = info.hint;
     });
     on('#st-exp-slider', 'onchange', async e => {
-      const info = expInfo(e.target.value);
+      const sNiche = activeSliderNiche();
+      const info = expInfo(e.target.value, sNiche);
       ompExperiment = info.level;
       try {
-        const res = await call('experiment_level', { level: info.level });
+        const res = await call('experiment_level', { level: info.level, niche: nicheFilter === 'all' ? '' : nicheFilter });
         state = res.state;
         scheduleInfo = state.schedule;
-        toast(`Experimentation set to ${info.level}% (${info.band})`);
+        toast(`Experimentation set to ${info.level}% (${info.band}) for ${res.experiment?.niche || sNiche}`);
       } catch (ex) { err(ex); }
     });
     on('#st-omp-start', 'onclick', async () => {
       const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
       ompModel = selectedModel;
       try {
-        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, prewalk: true, new_console: true, auto_next_on_approve: true });
+        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: true });
         state = res.state;
         toast(`Opened OMP terminal (${selectedModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
         paint(container);
