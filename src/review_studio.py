@@ -381,8 +381,9 @@ _STAGE_INSTRUCTIONS = {
         'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
         '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
         'Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup '
-        'TikTok song matched from earlier researched videos (write `tiktok.sound_search_hint` in `upload-package.json`, '
-        'plus title/artist, search phrase, match rationale, and `8-15%` in-app volume in `tiktok-upload.txt`). '
+        'TikTok song matched to the episode theme from the `>= 10`-track researched pool in `work/viral-radar.json` '
+        '(`sounds` / `ideas`) and `viral-benchmarks.md` (append 5-8 fresh tracks if `< 10` exist; write `tiktok.sound_search_hint` '
+        'in `upload-package.json`, plus title/artist, search phrase, match rationale, and `8-15%` in-app volume in `tiktok-upload.txt`). '
         'Update `manifest.json` (`publish.py`), and STOP at `review/<slug>/`. Never auto-approve or auto-publish.'
     ),
 }
@@ -402,11 +403,12 @@ def _clean_text(raw: str | None, limit: int = 240) -> str:
 
 
 def _load_radar(path: Path) -> dict:
-    data = read_json(path, {'version': 1, 'channels': [], 'ideas': []})
+    data = read_json(path, {'version': 1, 'channels': [], 'ideas': [], 'sounds': []})
     if not isinstance(data, dict):
-        data = {'version': 1, 'channels': [], 'ideas': []}
+        data = {'version': 1, 'channels': [], 'ideas': [], 'sounds': []}
     data.setdefault('channels', [])
     data.setdefault('ideas', [])
+    data.setdefault('sounds', [])
     return data
 
 

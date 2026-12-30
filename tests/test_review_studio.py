@@ -118,6 +118,7 @@ class ReviewStudioTests(unittest.TestCase):
             st = review_studio.dispatch('channel_remove', {'platform': 'tiktok', 'url': '@ComedyDemo'}, **kw)
             self.assertEqual(len(st['radar']['ideas']), 0)
             self.assertEqual(len(st['radar']['channels']), 0)
+            self.assertEqual(st['radar']['sounds'], [])
             self.assertEqual(len(st['channels']), 1)
 
     def test_episode_payload_caches_audio_check(self):

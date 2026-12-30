@@ -458,6 +458,7 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('--audition', p3_text)
             self.assertIn('prompt-script-judge', p3_text)
             self.assertIn('approve-scripts', p3_text)
+            self.assertIn('>= 10', p3_text)
 
     def test_quality_gate_pass_and_fail(self):
         with TemporaryDirectory() as tmp:

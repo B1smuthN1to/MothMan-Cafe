@@ -53,7 +53,7 @@ Before locking an upload or new episode opening, deliver 3 to 5 distinct options
 ### 4. Sound lookup, music recommendations, and audio strategy
 
 Match the audio delivery and pacing to the platform and cut **before scripting** so line pauses and reveals align with the soundtrack vibe:
-1. Inspect `work/channel-profile.json` (when present) and run live research on current high-retention shorts in the target niche (`@viral` horror/lore/analog sound patterns) to pick **3 music/sound recommendations**. Record each researched viral video's actual song or sound (`track title + artist/creator`, `exact TikTok search phrase`, `mood/BPM`) in `work/viral-radar.json` (`sound` field) or `studio/Roblox Studio/research/viral-benchmarks.md` so Stage B can pull directly from it.
+1. Inspect `work/channel-profile.json` (when present) and run live research on current high-retention shorts in the target niche (`@viral` horror/lore/analog sound patterns) to pick **3 music/sound recommendations**. Record each researched viral video's actual song or sound (`track title + artist/creator`, `exact TikTok search phrase`, `mood/BPM`) in `work/viral-radar.json` (`sounds` pool or `ideas[].sound`) or `studio/Roblox Studio/research/viral-benchmarks.md` so Stage B can pull directly from it. Maintain at least **10 distinct usable tracks per niche** spanning different moods (dark ambient, analog/industrial, liminal/nostalgic, music-box, cold synth, deadpan/ironic contrast, melancholic); if fewer than 10 exist, run a quick sound lookup to append 5-8 fresh researched tracks.
 2. For each recommendation, specify:
    - **Track vibe / texture** (e.g., detuned music-box arpeggio (68-78 BPM), sub-bass dread drone + VHS hiss, dry ticking clock + sparse piano)
    - **TikTok / Reels in-app search keywords** (exact phrases to search on TikTok/IG audio library)
@@ -103,7 +103,7 @@ For any finished cut (and compatible with `review/<slug>/tiktok-upload.txt`), ge
 
 ### Structured upload artifact and safe dry-run workflow
 
-When finalizing the thumbnail, captions, `tiktok-upload.txt`, and `upload-package.json`, select **1 primary TikTok song/sound and 1 backup** directly from the earlier researched viral videos (in `work/viral-radar.json` or `studio/Roblox Studio/research/viral-benchmarks.md`), never a generic mood label.
+When finalizing the thumbnail, captions, `tiktok-upload.txt`, and `upload-package.json`, select **1 primary TikTok song/sound and 1 backup** that genuinely match this episode's theme and mood from the researched pool in `work/viral-radar.json` (`sounds` / `ideas`) or `studio/Roblox Studio/research/viral-benchmarks.md` (never a generic mood label). Reusing a track across episodes is fine when it truly fits the theme; however, if fewer than **10 distinct usable tracks** exist for the niche (or none match this episode's mood), run a quick sound-research pass to append 5-8 fresh researched TikTok tracks first so the pool never collapses to 2-3 recycled songs.
 - Set `tiktok.sound_search_hint` in `upload-package.json` to the primary exact TikTok in-app search phrase.
 - In `tiktok-upload.txt`, list:
   - Primary and backup song title and artist/creator
