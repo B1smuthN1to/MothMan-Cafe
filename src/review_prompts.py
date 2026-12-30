@@ -208,9 +208,9 @@ def creator_prompts(pc, handoff, research, *, selected=None):
     if voice_dir:
         extra_lines.append(f'Voice direction (performance only, never alter captions): {voice_dir}')
     if pipeline_mode == 'auto_review_3x':
-        extra_lines.append('Pipeline: autonomous to `review/<slug>/` (never auto-approve or auto-publish). Produce 8 distinct scripts and 8 lightweight storyboards (Variants A-H) in `studio.cmd src/test_pipeline.py`, have the TikTok Brain Rotter judge (`.agents/skills/tiktok-scroll-judge/SKILL.md`) react to and score all 8 side-by-side (`studio.cmd src/test_pipeline.py score`), approve and promote ONLY a winner scoring strictly above 80 (`81+/100`; revise the top 2 if none clear 80), then finish production with hard Model + Animation QA gates (`studio.cmd src/daily_loop.py gate`, max 2 auto-retakes) straight to `review/<slug>/`.')
+        extra_lines.append('Pipeline: autonomous to `review/<slug>/` (never auto-approve or auto-publish). Run the 2-stage funnel in `studio.cmd src/test_pipeline.py`: draft 8 distinct text-only scripts (Variants A-H), run the Screenplay Judge (`prompt-script-judge` -> `approve-scripts`) to cut the weakest 5 and approve the Top 3, render lightweight storyboards for ONLY those Top 3, have the TikTok Brain Rotter judge (`.agents/skills/tiktok-scroll-judge/SKILL.md`) score them side-by-side (`studio.cmd src/test_pipeline.py score`), approve and promote ONLY a winner scoring strictly above 80 (`81+/100`; revise the top 2 if none clear 80), then finish production with hard Model + Animation QA gates (`studio.cmd src/daily_loop.py gate`, max 2 auto-retakes) straight to `review/<slug>/`.')
     elif pipeline_mode == 'test_3_variants':
-        extra_lines.append('Pipeline: stage 8 distinct script and storyboard variants (A-H) in `studio.cmd src/test_pipeline.py` and score them with `.agents/skills/tiktok-scroll-judge/SKILL.md` (approve only >80, i.e. 81+) before full render.')
+        extra_lines.append('Pipeline: draft 8 text-only scripts (A-H) in `studio.cmd src/test_pipeline.py`, use the Screenplay Judge to approve the Top 3, render lightweight storyboards for those 3, and score them with `.agents/skills/tiktok-scroll-judge/SKILL.md` (approve only >80, i.e. 81+) before full render.')
     elif pipeline_mode == 'autonomous_loop':
         extra_lines.append('Pipeline: follow `.agents/skills/daily-autonomous-loop/SKILL.md` with hard Model + Animation QA gates (max 2 auto-retakes per gate), stopping strictly at `review/<slug>/`.')
     if target_harness != 'auto':
@@ -260,7 +260,7 @@ def creator_prompts(pc, handoff, research, *, selected=None):
             + (extra_block.lstrip('\n') + '\n' if extra_block else '') +
             'Return a timed Markdown draft. Do not add unrequested parts. '
             + ('Send to the producer for checks; no registration or production.' if handoff else
-               ('Keep iterating through 8-variant Brain Rotter judging (>80 pass), model/motion QA, and full render until the '
+               ('Keep iterating through Screenplay Judge (8 -> Top 3), Brain Rotter judging (>80 pass), model/motion QA, and full render until the '
                 'finished cut is in review/<slug>/.' if pipeline_mode == 'auto_review_3x' else
                 'Register in the private catalog including the spoken policy and seed. Run studio.cmd src/check.py ID, '
                 'update the episode note, sync and stop for Script Review.'))))

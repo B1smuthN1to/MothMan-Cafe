@@ -14,7 +14,7 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 
 - Actually open and inspect each variant's `frame1-hook.png` and `storyboard.jpg`.
 - Never infer visual quality from text descriptions alone. If an image is missing, mark it unavailable and penalize `scroll_stop` and `phone_clarity`.
-- Judge all 8 variants (A-H) side-by-side so scores reflect real contrast, not grade inflation.
+- Judge the **Top 3 Screenplay-Judge-approved variants** side-by-side (after `test_pipeline.py approve-scripts` trims the 8 text scripts `A-H` down to Top 3) so storyboard renders stay focused and scores reflect real contrast, not grade inflation.
 
 ## 100-Point Rubric (0-20 per axis)
 

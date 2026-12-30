@@ -1046,6 +1046,9 @@ def dispatch(
         if kind == 'variants':
             return {'stage': 'pipeline_variants', 'harness': 'Antigravity', 'tier': 'balanced',
                     'text': test_pipeline.build_variants_prompt(slug, pipeline_dir=pipeline_dir)}
+        if kind == 'script_judge':
+            return {'stage': 'pipeline_script_judge', 'harness': 'Claude', 'tier': 'lightweight',
+                    'text': test_pipeline.build_script_judge_prompt(slug, pipeline_dir=pipeline_dir)}
         return {'stage': 'pipeline_judge', 'harness': 'Claude', 'tier': 'lightweight',
                 'text': test_pipeline.build_brain_rotter_prompt(slug, pipeline_dir=pipeline_dir)}
 

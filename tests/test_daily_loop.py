@@ -456,6 +456,8 @@ class DailyLoopTests(unittest.TestCase):
             p3_text = Path(b3['files']['agent_prompt']).read_text(encoding='utf-8')
             self.assertIn('DROP-OFF RISK', p3_text)
             self.assertIn('--audition', p3_text)
+            self.assertIn('prompt-script-judge', p3_text)
+            self.assertIn('approve-scripts', p3_text)
 
     def test_quality_gate_pass_and_fail(self):
         with TemporaryDirectory() as tmp:

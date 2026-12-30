@@ -277,7 +277,7 @@
         <div class="pipeline-flow" aria-label="Automated flow">
           <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
           <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
-          <div class="pf-step"><strong>3. 8x Scripts &amp; Boards</strong><span>Variants A - H</span></div>
+          <div class="pf-step"><strong>3. 8 Scripts -&gt; Top 3</strong><span>Screenplay Judge -&gt; 3 Boards</span></div>
           <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score &gt;80 (81+)</span></div>
           <div class="pf-step"><strong>5. Model &amp; Motion QA</strong><span>Max 2 retakes</span></div>
           <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>${autoChainOn ? 'Approve -> auto-starts next video' : 'Human publish gate'}</span></div>
@@ -382,6 +382,7 @@
               </div>
               <div class="studio-bar-group">
                 <button class="btn ghost" type="button" data-pipe-prompt="variants" data-pipe-slug="${esc(run.slug)}">Build Prompt</button>
+                <button class="btn ghost" type="button" data-pipe-prompt="script_judge" data-pipe-slug="${esc(run.slug)}">Script Judge Prompt</button>
                 <button class="btn primary" type="button" data-pipe-prompt="judge" data-pipe-slug="${esc(run.slug)}">Brain Rotter Prompt</button>
                 <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.ready_to_promote && run.status !== 'promoted' ? '' : 'disabled'} title="Only winners scoring above 80 (81+) can be promoted">Promote Winner</button>
               </div>
@@ -392,7 +393,7 @@
                 const rev = v.review;
                 return `<div class="studio-item" style="flex-direction:column;align-items:stretch;gap:5px">
                   <div class="studio-card-head">
-                    <strong>Variant ${esc(v.id)}</strong>
+                    <strong>Variant ${esc(v.id)}${v.script_approved ? ' <span class="st-pill st-done">Script OK</span>' : ''}</strong>
                     ${rev ? `<span class="st-pill ${verdictCls(rev.verdict)}">${esc(rev.total_score)}/100 · ${esc(rev.verdict)}</span>` : '<span class="st-pill">unscored</span>'}
                   </div>
                   <div class="studio-mono">${esc(v.lens || '')}${v.voice_plan ? ' · voice: ' + esc(v.voice_plan) : ''}</div>

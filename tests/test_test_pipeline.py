@@ -85,9 +85,23 @@ class TestPipelineTests(unittest.TestCase):
             v_prompt = test_pipeline.build_variants_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('Variant A', v_prompt)
             self.assertIn('pier-test', v_prompt)
+            self.assertIn('prompt-script-judge', v_prompt)
+
+            sj_prompt = test_pipeline.build_script_judge_prompt('pier-test', pipeline_dir=pdir)
+            self.assertIn('Screenplay Judge', sj_prompt)
+            self.assertIn('approve-scripts', sj_prompt)
+
+            shortlisted = test_pipeline.approve_scripts(
+                'pier-test', ['B', 'C', 'H'], note='Sharpest stakes and twists.', pipeline_dir=pdir,
+            )
+            self.assertEqual(shortlisted['script_shortlist'], ['B', 'C', 'H'])
+            self.assertEqual(sum(1 for v in shortlisted['variants'] if v['script_approved']), 3)
+
             j_prompt = test_pipeline.build_brain_rotter_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('tiktok-scroll-judge', j_prompt)
+            self.assertIn('Top 3 Screenplay-Judge-approved', j_prompt)
             self.assertIn('C-board.jpg', j_prompt)
+            self.assertNotIn('A-board.jpg', j_prompt)
             self.assertIn('voice=deep + radio FX', j_prompt)
 
             promoted = test_pipeline.promote_winner('pier-test', pipeline_dir=pdir)
@@ -164,6 +178,8 @@ class TestPipelineTests(unittest.TestCase):
             self.assertIn('TikTok Brain Rotter', jp['text'])
             vp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'variants'}, **kw)
             self.assertIn('8-Variant Script & Storyboard Builder', vp['text'])
+            sjp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'script_judge'}, **kw)
+            self.assertIn('Screenplay Judge', sjp['text'])
             self.assertEqual(len(st['pipeline_runs'][0]['variants']), 8)
 
             res = review_studio.dispatch('pipeline_promote', {'slug': 'office-ghost'}, **kw)

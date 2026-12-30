@@ -133,6 +133,7 @@ def create_run(
         'leader_score': None,
         'ready_to_promote': False,
         'winner_id': '',
+        'script_shortlist': [],
         'editor_notes': [],
         'variants': [
             {
@@ -144,6 +145,8 @@ def create_run(
                 'frame1_path': '',
                 'pacing_notes': '',
                 'voice_plan': '',
+                'script_approved': False,
+                'script_note': '',
                 'review': None,
                 'updated_at': now,
             }
@@ -282,6 +285,45 @@ def promote_winner(
     return {'run': run, 'winner': winner}
 
 
+def approve_scripts(
+    slug: str,
+    variant_ids: list[str] | str,
+    *,
+    note: str = '',
+    reviewer: str = 'Screenplay Judge',
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> dict:
+    """Shortlist the top approved screenplays (recommended Top 3) before visual storyboard rendering."""
+    raw_items = variant_ids.split(',') if isinstance(variant_ids, str) else list(variant_ids)
+    selected: list[str] = []
+    for item in raw_items:
+        vid = _validate_variant_id(item)
+        if vid not in selected:
+            selected.append(vid)
+    if not 1 <= len(selected) <= 4:
+        raise ValueError(f'Approve between 1 and 4 screenplays (recommended Top 3); got {len(selected)}.')
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    valid_ids = {v['id'] for v in run.get('variants') or []}
+    missing = [vid for vid in selected if vid not in valid_ids]
+    if missing:
+        raise KeyError(f"Variant(s) not found in run {run['slug']!r}: {', '.join(missing)}")
+    clean_note = _clean_text(note, 320)
+    clean_reviewer = _clean_text(reviewer, 60) or 'Screenplay Judge'
+    now = _now_iso()
+    for v in run.get('variants') or []:
+        approved = v['id'] in selected
+        v['script_approved'] = approved
+        if approved and clean_note:
+            v['script_note'] = f'{clean_reviewer}: {clean_note}'
+        v['updated_at'] = now
+    run['script_shortlist'] = selected
+    if run.get('status') not in ('judged', 'promoted'):
+        run['status'] = 'scripts_approved'
+    run['updated_at'] = now
+    write_json(_run_path(run['slug'], pipeline_dir), run)
+    return run
+
+
 def add_editor_note(
     slug: str,
     timestamp: str,
@@ -323,7 +365,7 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         '',
         'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) so you repeat proven `WIN` patterns and avoid past `SWIPE` mistakes.',
         '',
-        'Draft distinct script hooks/outlines and lightweight Frame-1 + storyboard previews (NO TTS audio or full MP4 renders yet) for each variant:',
+        '**Stage 1 (text-only, NO visual storyboards or renders yet):** Draft distinct script hooks, outlines, and a compact **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window) for each variant:',
     ]
     for v in run['variants']:
         lines.append(f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, script angle, and twist payoff.")
@@ -331,21 +373,58 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         '',
         'Assign a deliberate, story-matched `--voice-plan` across variants instead of reusing `classic` on every one '
         '(vary Kokoro `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs).',
-        'Include a compact **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window) for the top contenders so flat stretches get fixed at script time.',
         '',
-        'After saving each variant preview image (`frame1-hook.png` + `storyboard.jpg`), register it with:',
-        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --voice-plan "..." --frame1 "<path>" --storyboard "<path>"`',
+        'Register each text draft with:',
+        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --voice-plan "..."`',
+        '',
+        f'Then run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug {run["slug"]}`) to approve ONLY the **Top 3 screenplays** (`approve-scripts`). Build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those approved Top 3.',
         '',
         'Creative & token rules: keep each variant materially different (not paraphrases), take creative liberty on fresh monsters/casts/settings instead of recycling the same Monster Vault creature when it does not fit, and stop before full audio/rendering.',
     ])
     return '\n'.join(lines)
 
 
+def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
+    """Build the text-only Stage 1 Screenplay Judge prompt that narrows 8 scripts down to Top 3."""
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    lines = [
+        f"# Screenplay Judge - Stage 1 Text Gate ({run['slug']} | niche: {run['niche']})",
+        'Read all drafted scripts as **TEXT ONLY** (zero storyboard rendering yet). Cut the weakest 5 and approve ONLY the **Top 3 screenplays** to move forward to visual storyboards.',
+        '',
+        '## Scripts to Evaluate',
+    ]
+    for v in run['variants']:
+        lines.append(
+            f"- **Variant {v['id']} ({v['lens']}):** hook={v['hook'] or '(missing)'} | "
+            f"voice={v.get('voice_plan') or '(default)'} | summary={v.get('script_summary') or '(missing)'}"
+        )
+    lines.extend([
+        '',
+        '## Check each script on 4 gates',
+        '1. **5-second clarity:** Can a first-time viewer repeat the rule or stake in one plain breath?',
+        '2. **Causal chain & twist payoff:** Does every beat cause the next, and does the ending pay off an early planted clue?',
+        '3. **5-second drop-off risk map:** Flag any flat 5-second stretch with no tension or visual reset.',
+        '4. **Spoken prose hygiene (Rule 8):** Natural human speech, straight quotes, zero AI filler, zero moral summary ending.',
+        '',
+        'Give tight line-edit notes on the **Top 3** winners, then approve them with:',
+        f'`studio.cmd src/test_pipeline.py approve-scripts --slug {run["slug"]} --variants A,C,H --note "<why these 3 won + tight line edits>"`',
+    ])
+    return '\n'.join(lines)
+
+
 def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
     run = load_run(slug, pipeline_dir=pipeline_dir)
-    vid_list = '|'.join(v['id'] for v in run['variants'])
+    shortlist = list(run.get('script_shortlist') or [])
+    pool = [v for v in run['variants'] if not shortlist or v['id'] in shortlist]
+    vid_list = '|'.join(v['id'] for v in pool)
+    stage_note = (
+        f"Evaluating the **Top {len(pool)} Screenplay-Judge-approved variants** ({', '.join(v['id'] for v in pool)})."
+        if shortlist else
+        'Evaluating all variants side-by-side (run `approve-scripts` first on future runs to save storyboard renders).'
+    )
     lines = [
         f"# TikTok Brain Rotter Storyboard Judge ({run['slug']} | niche: {run['niche']})",
+        stage_note,
         'Follow `.agents/skills/tiktok-scroll-judge/SKILL.md`.',
         'Act like an impatient doomscrolling viewer with a 0.8-second attention span. Swipe immediately at slow intros, dark/muddy frames, or generic setups.',
         'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (including auto-synced `Live Channel Outcomes`) to calibrate scores against real viewer hits and flops.',
@@ -353,7 +432,7 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '',
         '## Variants to Compare Side-by-Side',
     ]
-    for v in run['variants']:
+    for v in pool:
         lines.append(
             f"- **Variant {v['id']} ({v['lens']}):** hook={v['hook'] or '(missing)'} | "
             f"voice={v.get('voice_plan') or '(default)'} | "
@@ -446,6 +525,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_pj = sub.add_parser('prompt-judge', help='Print the TikTok Brain Rotter judge prompt')
     p_pj.add_argument('--slug', required=True)
 
+    p_as = sub.add_parser('approve-scripts', help='Approve Top 3 screenplays before visual storyboard rendering')
+    p_as.add_argument('--slug', required=True)
+    p_as.add_argument('--variants', required=True, help='Comma-separated variant IDs (e.g. A,C,H)')
+    p_as.add_argument('--note', default='')
+    p_as.add_argument('--reviewer', default='Screenplay Judge')
+
+    p_psj = sub.add_parser('prompt-script-judge', help='Print the Stage 1 text-only Screenplay Judge prompt')
+    p_psj.add_argument('--slug', required=True)
+
     p_en = sub.add_parser('editor-note', help='Record a timestamped post-render Brain Rotter edit note for the Video Editor')
     p_en.add_argument('--slug', required=True)
     p_en.add_argument('--time', required=True)
@@ -520,6 +608,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if cmd == 'prompt-judge':
         print(build_brain_rotter_prompt(args.slug, pipeline_dir=args.dir))
+        return 0
+    if cmd == 'approve-scripts':
+        run = approve_scripts(args.slug, args.variants, note=args.note, reviewer=args.reviewer, pipeline_dir=args.dir)
+        print(f"Approved scripts on '{run['slug']}': {', '.join(run['script_shortlist'])} -> status={run['status']}")
+        return 0
+    if cmd == 'prompt-script-judge':
+        print(build_script_judge_prompt(args.slug, pipeline_dir=args.dir))
         return 0
     if cmd == 'editor-note':
         run = add_editor_note(
