@@ -1,4 +1,4 @@
-> The monster showed up two seconds early. Now what? My [review workspace](https://github.com/Zenowk/MothMan-Cafe/pull/1) lets you circle the problem, attach a clip, and save a retake note. The original cut stays put.
+> The monster showed up two seconds early. Now what? My merged [review workspace (PR #1)](https://github.com/Zenowk/MothMan-Cafe/pull/1) lets you circle the problem, attach a clip, and save a retake note while the original cut stays put. [PR #2](https://github.com/Zenowk/MothMan-Cafe/pull/2) adds social upload integration, common AI/TTS endpoint polling, and prose-craft skill upgrades.
 
 # Short-Form & Long-Form 3D Horror Story Video Toolkit
 
