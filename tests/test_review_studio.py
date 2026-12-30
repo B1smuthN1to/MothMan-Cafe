@@ -67,9 +67,11 @@ class ReviewStudioTests(unittest.TestCase):
                 'title': 'Office Printer Union',
                 'hook_pattern': 'Printer jams on payday',
                 'views_note': '1.4M in 2d',
+                'sound': 'Quiet Alarm by Demo Artist (search: quiet alarm slowed)',
             }, **kw)
             idea_id = st['radar']['ideas'][0]['id']
             self.assertEqual(st['radar']['ideas'][0]['status'], 'watch')
+            self.assertEqual(st['radar']['ideas'][0]['sound'], 'Quiet Alarm by Demo Artist (search: quiet alarm slowed)')
 
             st = review_studio.dispatch('radar_update_idea', {'id': idea_id, 'status': 'queued'}, **kw)
             self.assertEqual(st['radar']['ideas'][0]['status'], 'queued')
@@ -81,11 +83,13 @@ class ReviewStudioTests(unittest.TestCase):
                 'idea_id': idea_id,
             }, **kw)
             self.assertIn('Office Printer Union', prompt['text'])
+            self.assertIn('Quiet Alarm by Demo Artist', prompt['text'])
             self.assertIn('heartbeat', prompt['text'])
             self.assertIn('comedy', prompt['text'])
 
             radar_prompt = review_studio.dispatch('stage_prompt', {'stage': 'radar_research', 'niche': 'comedy'}, **kw)
             self.assertIn('comedy', radar_prompt['text'])
+            self.assertIn('TikTok song/sound', radar_prompt['text'])
 
             st = review_studio.dispatch('harness_update', {
                 'harness': 'Freehand',

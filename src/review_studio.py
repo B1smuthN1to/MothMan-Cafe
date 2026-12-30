@@ -255,8 +255,8 @@ _STAGE_INSTRUCTIONS = {
     'research_radar': (
         'Run `studio.cmd src/daily_loop.py prepare` (or read `work/daily-loop/brief-*.md`). '
         'Research 3-5 recent viral videos on TikTok, Instagram Reels, and YouTube Shorts for this niche. '
-        'Log standout channels and hook patterns into the Viral Niche Radar (or return JSON/bullets in <=12 lines) '
-        'and pick ONE original 61s+ experiment. Stop before scripting.'
+        'Log standout channels, hook patterns, and each video\'s TikTok song/sound (`title + artist` + exact search phrase) '
+        'into the Viral Niche Radar (or return JSON/bullets in <=12 lines) and pick ONE original 61s+ experiment. Stop before scripting.'
     ),
     'script': (
         'Use only the selected idea/brief and `templates/production.md`. '
@@ -282,8 +282,11 @@ _STAGE_INSTRUCTIONS = {
         '`use_motion_blur=False`, `volumetric_tile_size=\'4\'`, `volumetric_samples=96`, '
         '`use_persistent_data=True`, PNG `compression=1`). Reuse approved `motion-tests/` frames. '
         'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
-        '`video_review.py` contact sheets, do at most 2 targeted retakes, update `manifest.json` (`publish.py`), '
-        'and STOP at `review/<slug>/`. Never auto-approve or auto-publish.'
+        '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
+        'Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup '
+        'TikTok song matched from earlier researched videos (write `tiktok.sound_search_hint` in `upload-package.json`, '
+        'plus title/artist, search phrase, match rationale, and `8-15%` in-app volume in `tiktok-upload.txt`). '
+        'Update `manifest.json` (`publish.py`), and STOP at `review/<slug>/`. Never auto-approve or auto-publish.'
     ),
 }
 
@@ -494,7 +497,7 @@ def build_stage_prompt(
             "Token budget: lightweight. Return concise findings only (<=20 lines). Do not script or render.\n\n"
             f"1. Find 3-5 recent viral short-form channels/videos on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}`.\n"
             "2. For each channel list: platform, handle/URL, and why it performs (hook speed, visual style, series format).\n"
-            "3. For each viral video/idea list: title, hook pattern (first 3s), estimated view tier, and ONE original twist we can test.\n"
+            "3. For each viral video/idea list: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), and ONE original twist we can test.\n"
             "4. Stop after returning the radar list so I can add winners into the Review App."
         )
         return {'stage': stage, 'harness': 'Antigravity', 'tier': 'lightweight', 'text': text}
@@ -529,6 +532,8 @@ def build_stage_prompt(
             f"- Platform: {idea.get('platform', '')} | Hook pattern: {idea.get('hook_pattern', '')}",
             f"- Views note: {idea.get('views_note', '')}",
         ])
+        if idea.get('sound'):
+            lines.append(f"- TikTok sound: {idea['sound']}")
     lines.extend([
         '',
         '## Token-efficiency & safety rules',
@@ -775,6 +780,7 @@ def dispatch(
             'hook_pattern': _clean_text(body.get('hook_pattern', ''), 240),
             'source_url': _clean_text(body.get('source_url', ''), 300),
             'views_note': _clean_text(body.get('views_note', ''), 80),
+            'sound': _clean_text(body.get('sound', ''), 160),
             'status': status,
             'added_at': _now_iso(),
         })

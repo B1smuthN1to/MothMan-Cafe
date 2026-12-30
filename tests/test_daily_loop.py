@@ -262,7 +262,10 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(b1['existing_review_slugs'], ['Existing-Cut'])
             self.assertEqual(len(b1['approved_monsters']), 1)
             self.assertTrue(Path(b1['files']['markdown']).is_file())
-            self.assertTrue(Path(b1['files']['agent_prompt']).is_file())
+            prompt_text = Path(b1['files']['agent_prompt']).read_text(encoding='utf-8')
+            self.assertIn('TikTok song/sound', prompt_text)
+            self.assertIn('tiktok.sound_search_hint', prompt_text)
+            self.assertIn('tiktok-upload.txt', prompt_text)
 
             for idx, v in enumerate((1000, 1100, 900, 6200)):
                 channel_metrics.log_post(

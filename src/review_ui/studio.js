@@ -310,7 +310,7 @@
               ${radarIdeas.map(idea => `<div class="studio-item">
                 <div class="studio-item-meta">
                   <strong>${esc(idea.title)} <span class="st-pill st-${esc(idea.status)}">${esc(idea.status)}</span></strong>
-                  <span class="studio-mono">[${esc(idea.platform)}] ${esc(idea.niche)}${idea.views_note ? ' · ' + esc(idea.views_note) : ''}${idea.hook_pattern ? ' · ' + esc(idea.hook_pattern) : ''}</span>
+                  <span class="studio-mono">[${esc(idea.platform)}] ${esc(idea.niche)}${idea.views_note ? ' · ' + esc(idea.views_note) : ''}${idea.hook_pattern ? ' · ' + esc(idea.hook_pattern) : ''}${idea.sound ? ' · sound: ' + esc(idea.sound) : ''}</span>
                 </div>
                 <div class="studio-bar-group">
                   <select class="st-select" data-idea-status="${esc(idea.id)}" aria-label="Idea status">
@@ -329,6 +329,7 @@
                 <label style="grid-column:1/-1">Idea title<input name="title" placeholder="Concise concept or twist" required></label>
                 <label>Hook pattern<input name="hook_pattern" placeholder="First 3s visual + line"></label>
                 <label>Views note<input name="views_note" placeholder="e.g. 2.1M in 4d"></label>
+                <label style="grid-column:1/-1">TikTok sound<input name="sound" placeholder="Track + artist / search term"></label>
                 <button class="btn primary" type="submit">Add Idea</button>
               </form>
             </details>

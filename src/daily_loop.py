@@ -234,7 +234,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         f"# Daily Autonomous Production Prompt ({brief['date']})\n\n"
         'Follow `AGENTS.md` and `.agents/skills/daily-autonomous-loop/SKILL.md` end-to-end.\n\n'
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
-        '2. Research recent viral videos on TikTok, Instagram Reels, and YouTube Shorts.\n'
+        '2. Research recent viral videos on TikTok, Instagram Reels, and YouTube Shorts. Log each video\'s TikTok song/sound (`title + artist/creator` + exact TikTok search phrase) alongside hook shape and pacing in `work/viral-radar.json` or `studio/Roblox Studio/research/viral-benchmarks.md`.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
         '4. Draft and validate an original 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with `studio.cmd src/audio.py ID`.\n'
         '5. **3-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 3 distinct variant storyboards/Frame-1 hooks (A/B/C), judge them with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and promote only the winner (`>=75/100`) before full rendering.\n'
@@ -243,7 +243,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         '8. **Render & Video Gate:** Render with the fast VHS/EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`). Run:\n'
         '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4`\n'
         f"   Inspect `video_review.py` contact sheets and auto-retake up to {brief['max_auto_retakes']} times if defects appear.\n"
-        '9. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
+        '9. Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup TikTok song matched from the Step 2 researched videos (set `tiktok.sound_search_hint` in `upload-package.json`; include title/artist, exact search phrase, researched video match, and `8-15%` in-app volume slider in `tiktok-upload.txt`). Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
     )
 
 

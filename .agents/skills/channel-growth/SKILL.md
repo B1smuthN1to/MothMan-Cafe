@@ -53,7 +53,7 @@ Before locking an upload or new episode opening, deliver 3 to 5 distinct options
 ### 4. Sound lookup, music recommendations, and audio strategy
 
 Match the audio delivery and pacing to the platform and cut **before scripting** so line pauses and reveals align with the soundtrack vibe:
-1. Inspect `work/channel-profile.json` (when present) and run live research on current high-retention shorts in the target niche (`@viral` horror/lore/analog sound patterns) to pick **3 music/sound recommendations**.
+1. Inspect `work/channel-profile.json` (when present) and run live research on current high-retention shorts in the target niche (`@viral` horror/lore/analog sound patterns) to pick **3 music/sound recommendations**. Record each researched viral video's actual song or sound (`track title + artist/creator`, `exact TikTok search phrase`, `mood/BPM`) in `work/viral-radar.json` (`sound` field) or `studio/Roblox Studio/research/viral-benchmarks.md` so Stage B can pull directly from it.
 2. For each recommendation, specify:
    - **Track vibe / texture** (e.g., detuned music-box arpeggio (68-78 BPM), sub-bass dread drone + VHS hiss, dry ticking clock + sparse piano)
    - **TikTok / Reels in-app search keywords** (exact phrases to search on TikTok/IG audio library)
@@ -81,7 +81,7 @@ Pass the approved hooks, mood/BPM, and cut plan directly into `.agents/skills/me
 
 Run this checkpoint **after** drafting the script and **before** running `studio.cmd src/audio.py ID` or building 3D scenes so weak hooks or flat middles get fixed in 30 seconds at zero audio/render cost.
 
-1. **Load or refresh cross-platform viral benchmarks:** Read `studio/Roblox Studio/research/viral-benchmarks.md` first if it already covers this niche and is fresh (`<= 30` days old). Otherwise inspect 3-5 public viral short-form videos across **TikTok, YouTube Shorts, and Instagram Reels** (never bypass login walls or CAPTCHAs) and cache their opening `0-3s` hook shapes, pacing cadences, twist structures, and top comment triggers into `studio/Roblox Studio/research/viral-benchmarks.md` for future scripts.
+1. **Load or refresh cross-platform viral benchmarks:** Read `studio/Roblox Studio/research/viral-benchmarks.md` first if it already covers this niche and is fresh (`<= 30` days old). Otherwise inspect 3-5 public viral short-form videos across **TikTok, YouTube Shorts, and Instagram Reels** (never bypass login walls or CAPTCHAs) and cache their opening `0-3s` hook shapes, pacing cadences, twist structures, top comment triggers, and **TikTok/Reels song or sound** (`track title + artist/creator`, `exact TikTok search phrase`, `mood/BPM`) into `studio/Roblox Studio/research/viral-benchmarks.md` (and `work/viral-radar.json` `sound` field when adding ideas) for future scripts and Stage B upload packaging.
 2. **Score the drafted script against those real viral benchmarks:**
    - **0-3s Spoken Hook Punch (`PASS` / `WEAK`):** Immediate curiosity gap, strange rule, or physical threat in under 14 words with zero slow backstory setup.
    - **Frame-1 (`0.0s`) Muted Visual Hook (`PASS` / `WEAK`):** Opening cue forces an unmistakable strange or tense visual above the bottom caption bar with sound off.
@@ -102,5 +102,13 @@ For any finished cut (and compatible with `review/<slug>/tiktok-upload.txt`), ge
 | **YouTube Long-Form (`16:9`, `8+ min`)** | High-curiosity title + `1920x1080` cover (`thumbnail-youtube.png`), 2-sentence premise synopsis, auto-generated `youtube-chapters.txt` from `src/compile_longform.py` | Keep native `16:9` framing (zero cropped sidebars), clean left-aligned thumbnail text, and verify runtime >= `8:00` for mid-roll eligibility. |
 
 ### Structured upload artifact and safe dry-run workflow
+
+When finalizing the thumbnail, captions, `tiktok-upload.txt`, and `upload-package.json`, select **1 primary TikTok song/sound and 1 backup** directly from the earlier researched viral videos (in `work/viral-radar.json` or `studio/Roblox Studio/research/viral-benchmarks.md`), never a generic mood label.
+- Set `tiktok.sound_search_hint` in `upload-package.json` to the primary exact TikTok in-app search phrase.
+- In `tiktok-upload.txt`, list:
+  - Primary and backup song title and artist/creator
+  - Exact TikTok in-app search phrase for each
+  - Which researched viral video(s) used it and why it fits this episode's pacing and mood
+  - Recommended in-app TikTok music volume slider (`8-15%` under voiceover on clean `TikTok.mp4`)
 
 Save finalized per-platform copy in `upload-package.json` (fields for `tiktok`, `instagram_reels`, `youtube_shorts`, and optional `youtube_longform`, matching `tiktok-upload.txt` and Rule 8 punctuation). Run `studio.cmd src/social_upload.py` (or the Review Workspace Ready tab) strictly against approved outputs inside `ready-to-publish/<slug>/` after human approval via `studio.cmd src/publish.py approve <id>`. Default to dry-run preview first, verify every title, caption, tag, and media path, and never bypass approval or upload directly from `review/<slug>/`.

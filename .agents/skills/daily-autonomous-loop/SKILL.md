@@ -23,7 +23,7 @@ Use this skill only when the creator invokes the automated daily loop or runs a 
    - Read the generated `work/daily-loop/brief-YYYY-MM-DD.md` and `STATUS.md`.
 2. **Pick one viral-experiment concept**
    - Check the brief's `directive.mode` (`streak_plus_viral_experiment` or `viral_experiment`), top performers, and active `review/` folders so you do not duplicate an existing cut.
-   - Research recent viral short-form videos on TikTok, Instagram Reels, and YouTube Shorts. Extract structure, pacing, hook shape, and sound mood (never copy plot or characters).
+   - Research recent viral short-form videos on TikTok, Instagram Reels, and YouTube Shorts. Extract structure, pacing, hook shape, and each video's actual TikTok song/sound (`title + artist/creator` and exact TikTok search phrase), logging it in `work/viral-radar.json` (`sound` field) or `studio/Roblox Studio/research/viral-benchmarks.md` (never copy plot or characters).
    - Pick one original `61s+` concept that tests a clear hook or visual twist.
 3. **Script, validate, and mix audio**
    - Register the episode in private `src/productions/catalog.py` and `src/productions/scores.py`.
@@ -44,4 +44,5 @@ Use this skill only when the creator invokes the automated daily loop or runs a 
    - For VHS/analog native Blender EEVEE renders, use the shared fast VHS budget (`540x960` or `960x540`, `taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size='4'`, `volumetric_samples=96`, `use_persistent_data=True`, PNG `compression=1`). Reuse approved `motion-tests/` frames.
    - Run `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4` (add `--monster <slug>` when using a Monster Vault asset).
    - Visually inspect the `src/video_review.py` contact sheets and key stills against burned-in captions. If defects appear, run at most **2 targeted retakes**.
+   - Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json`. Pick **1 primary + 1 backup TikTok song/sound** matched from the Step 2 researched viral videos (save the primary search phrase in `upload-package.json` under `tiktok.sound_search_hint`, and include song title/artist, exact search phrase, researched video match, and `8-15%` in-app volume slider in `tiktok-upload.txt`).
    - Record `manifest.json` (`publish.py`), update the episode note in `studio/Roblox Studio/episodes/`, and stop for owner review in `review/<slug>/`.
