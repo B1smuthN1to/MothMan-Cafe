@@ -38,6 +38,7 @@
 
   let loading = false;
   let pollTimer = null;
+  let ompRunner = 'omp';
   let ompModel = 'claude-opus-5-6';
   let ompThinking = 'medium';
   let ompCustomMode = false;
@@ -94,6 +95,7 @@
       state = await call('state');
       if (state.schedule && !scheduleInfo) {
         scheduleInfo = state.schedule;
+        if (state.schedule.omp_runner) ompRunner = state.schedule.omp_runner;
         if (state.schedule.omp_model) ompModel = state.schedule.omp_model;
         if (state.schedule.omp_thinking) ompThinking = state.schedule.omp_thinking;
         if (state.schedule.experiment_level != null) ompExperiment = Number(state.schedule.experiment_level);
@@ -148,12 +150,27 @@
       ).join('')}</optgroup>`
     ).join('') + `<option value="__custom__"${isCustomModel ? ' selected' : ''}>Custom model ID...</option>`;
 
+    const runners = (state && Array.isArray(state.installed_runners) && state.installed_runners.length)
+      ? state.installed_runners
+      : [
+          { id: 'omp', label: 'OMP (CLI)', installed: true },
+          { id: 'codex', label: 'Codex CLI (Astra/Sol)', installed: false },
+          { id: 'freehand', label: 'Freehand Desktop (Astra)', installed: false },
+        ];
+    const runnerOptionsHtml = runners.map(r =>
+      `<option value="${esc(r.id)}"${ompRunner === r.id ? ' selected' : ''}>${esc(r.label)}${r.installed ? '' : ' (not found)'}</option>`
+    ).join('');
+    const activeRunnerLabel = ompRunner.toUpperCase();
+    const startBtnLabel = ompRunner === 'freehand'
+      ? 'Open Freehand + Copy Prompt'
+      : (ompRunner === 'codex' ? 'Start Codex' : 'Start OMP');
+
     return `
       <section class="auto-hero" aria-label="Automated daily pipeline">
         <div class="auto-hero-top">
           <div>
             <h2>
-              <span>Automated Pipeline (OMP)</span>
+              <span>Automated Pipeline (${esc(activeRunnerLabel)})</span>
               <span class="st-pill ${ompRunning ? 'st-running' : (schedOn ? 'st-done' : '')}">${ompRunning ? `Running · PID ${esc(omp.pid || '?')}` : (schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Idle (manual start)')}</span>
             </h2>
             <div class="studio-mono" style="margin-top:4px">
@@ -162,19 +179,22 @@
           </div>
           <div class="studio-bar-group">
             ${ompRunning
-              ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop OMP</button>`
-              : `<select id="st-omp-model" class="st-select" aria-label="OMP model">
+              ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop ${esc((omp.runner || ompRunner).toUpperCase())}</button>`
+              : `<select id="st-omp-runner" class="st-select" aria-label="Automation harness">
+                  ${runnerOptionsHtml}
+                </select>
+                <select id="st-omp-model" class="st-select" aria-label="OMP model">
                   ${modelOptionsHtml}
                 </select>
                 ${isCustomModel ? `<input id="st-omp-model-custom" class="st-input-mono" type="text" aria-label="Custom OMP model ID" value="${esc(ompModel)}" placeholder="e.g. openai/gpt-6.3-astra">` : ''}
-                <select id="st-omp-thinking" class="st-select" aria-label="OMP thinking effort">
+                ${ompRunner === 'freehand' ? '' : `<select id="st-omp-thinking" class="st-select" aria-label="OMP thinking effort">
                   <option value="low"${ompThinking === 'low' ? ' selected' : ''}>Low</option>
                   <option value="medium"${ompThinking === 'medium' ? ' selected' : ''}>Medium</option>
                   <option value="high"${ompThinking === 'high' ? ' selected' : ''}>High</option>
                   <option value="xhigh"${ompThinking === 'xhigh' ? ' selected' : ''}>XHigh</option>
                   <option value="max"${ompThinking === 'max' ? ' selected' : ''}>Max</option>
-                </select>
-                <button class="btn primary" id="st-omp-start" type="button">Start OMP</button>`}
+                </select>`}
+                <button class="btn primary" id="st-omp-start" type="button">${esc(startBtnLabel)}</button>`}
             <button class="btn ${autoChainOn ? 'ok' : 'ghost'}" id="st-auto-chain" type="button" title="When ON, approving a video automatically launches the next run in OMP">Auto-next on approve: ${autoChainOn ? 'ON' : 'OFF'}</button>
             <button class="btn ghost" id="st-run-now" type="button">Prepare Brief Only</button>
             <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
@@ -740,6 +760,13 @@
         } catch {}
       }, 3000);
     }
+    on('#st-omp-runner', 'onchange', e => {
+      ompRunner = e.target.value;
+      if ((ompRunner === 'codex' || ompRunner === 'freehand') && !ompCustomMode && !ompModel.startsWith('gpt-')) {
+        ompModel = 'gpt-6.3-astra';
+      }
+      paint(container);
+    });
     on('#st-omp-model', 'onchange', e => {
       if (e.target.value === '__custom__') {
         ompCustomMode = true;
@@ -792,9 +819,16 @@
       const form = q('#st-presets-form');
       if (form) ompPresets = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
       try {
-        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: true });
+        const res = await call('omp_start', { runner: ompRunner, model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: ompRunner !== 'freehand' });
         state = res.state;
-        toast(`Opened OMP terminal (${selectedModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
+        if (ompRunner === 'freehand') {
+          promptOut = res.prompt || '';
+          promptMeta = 'Freehand Desktop prompt (copied - press Ctrl+V in Freehand)';
+          if (promptOut) await copy(promptOut, 'Opened Freehand Desktop & copied prompt (Ctrl+V in Freehand to run)');
+          else toast('Opened Freehand Desktop');
+        } else {
+          toast(`Opened ${ompRunner.toUpperCase()} terminal (${selectedModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
+        }
         paint(container);
       } catch (e) { err(e); }
     });
@@ -803,7 +837,7 @@
       const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
       ompModel = selectedModel;
       try {
-        const res = await call('auto_chain', { enabled: nextVal, model: selectedModel, thinking: ompThinking });
+        const res = await call('auto_chain', { enabled: nextVal, runner: ompRunner, model: selectedModel, thinking: ompThinking });
         state = res.state;
         scheduleInfo = state.schedule;
         toast(`Auto-next on approve: ${nextVal ? 'ON' : 'OFF'}`);

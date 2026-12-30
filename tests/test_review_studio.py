@@ -653,6 +653,82 @@ class ReviewStudioTests(unittest.TestCase):
             review_studio._OMP_PROC = None
             review_studio._OMP_LOG_FH = None
 
+    def test_detect_runners_and_codex_freehand_launch(self):
+        class FakeProc:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.kwargs = kwargs
+                self.pid = 51515
+                self._rc = None
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+        launched = []
+
+        def fake_popen(cmd, **kwargs):
+            p = FakeProc(cmd, **kwargs)
+            launched.append(p)
+            return p
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prompt_file = root / 'loop' / 'agent-prompt.md'
+            prompt_file.parent.mkdir(parents=True, exist_ok=True)
+            prompt_file.write_text('# Test Prompt\nRun automation.', encoding='utf-8')
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            fake_bins = {'omp': r'C:\bin\omp.exe', 'codex': r'C:\bin\codex.cmd', 'freehand': r'C:\bin\Freehand.exe'}
+            with mock.patch.object(review_studio, '_find_runner_bin', side_effect=lambda r: fake_bins.get(r)):
+                runners = review_studio.detect_installed_runners()
+                ids = [r['id'] for r in runners]
+                self.assertEqual(ids, ['omp', 'codex', 'freehand'])
+                self.assertTrue(all(r['installed'] for r in runners))
+
+                # Freehand GUI launch returns prompt and does not lock _OMP_PROC
+                review_studio._OMP_PROC = None
+                fh_res = review_studio.dispatch(
+                    'omp_start',
+                    {'runner': 'freehand', 'model': 'gpt-6.3-astra', 'skip_pull': True, '_popen': fake_popen},
+                    **kw,
+                )
+                self.assertEqual(fh_res['omp']['runner'], 'freehand')
+                self.assertEqual(fh_res['omp']['mode'], 'gui')
+                self.assertIn('Daily Autonomous Production Prompt', fh_res['prompt'])
+                self.assertEqual(launched[-1].cmd, [r'C:\bin\Freehand.exe'])
+                self.assertIsNone(review_studio._OMP_PROC)
+
+                # Codex CLI launch passes -m gpt-6.3-astra and tracks runner='codex'
+                codex_info = review_studio.start_omp(
+                    prompt_file,
+                    runner='codex',
+                    model='gpt-6.3-astra',
+                    thinking='high',
+                    new_console=False,
+                    log_path=root / 'loop' / 'omp-run.log',
+                    activity_path=root / 'activity.json',
+                    popen=fake_popen,
+                )
+                self.assertEqual(codex_info['runner'], 'codex')
+                self.assertEqual(launched[-1].cmd[:3], [r'C:\bin\codex.cmd', '-m', 'gpt-6.3-astra'])
+                with mock.patch('review_studio.subprocess.run'):
+                    review_studio.stop_omp(log_path=root / 'loop' / 'omp-run.log', activity_path=root / 'activity.json')
+            review_studio._OMP_PROC = None
+            review_studio._OMP_LOG_FH = None
+            review_studio._OMP_RUNNER = review_studio.DEFAULT_OMP_RUNNER
+
 
 if __name__ == '__main__':
     unittest.main()

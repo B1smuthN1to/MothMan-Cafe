@@ -29,6 +29,8 @@ OMP_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'omp-run.log'
 METRICS_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'run-metrics.jsonl'
 STALE_HEARTBEAT_MINUTES = 20
 
+DEFAULT_OMP_RUNNER = 'omp'
+VALID_RUNNERS = ('omp', 'codex', 'freehand')
 DEFAULT_OMP_MODEL = 'claude-opus-5-6'
 DEFAULT_OMP_THINKING = 'medium'
 VALID_OMP_THINKING = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
@@ -39,6 +41,7 @@ _OMP_PROC = None
 _OMP_LOG_FH = None
 _OMP_LAST_EXIT: int | None = None
 _OMP_MODE: str = 'console'
+_OMP_RUNNER: str = DEFAULT_OMP_RUNNER
 _OMP_MODEL: str = DEFAULT_OMP_MODEL
 _OMP_THINKING: str = DEFAULT_OMP_THINKING
 
@@ -114,6 +117,46 @@ def _user_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def _find_runner_bin(runner: str) -> str | None:
+    """Locate an installed CLI or desktop automation harness on this machine."""
+    key = str(runner or '').strip().lower()
+    if key == 'omp':
+        return shutil.which('omp')
+    if key == 'codex':
+        return shutil.which('codex.cmd') or shutil.which('codex')
+    if key == 'freehand':
+        found = shutil.which('freehand')
+        if found:
+            return found
+        local_app = _user_env().get('LOCALAPPDATA', '')
+        if local_app:
+            exe = Path(local_app) / 'Programs' / 'freehand-desktop' / 'Freehand.exe'
+            if exe.is_file():
+                return str(exe)
+    return None
+
+
+def detect_installed_runners() -> list[dict]:
+    """Return available automation harnesses with install detection and default models."""
+    specs = (
+        ('omp', 'OMP (CLI)', 'cli', 'claude-opus-5-6'),
+        ('codex', 'Codex CLI (Astra/Sol)', 'cli', 'gpt-6.3-astra'),
+        ('freehand', 'Freehand Desktop (Astra)', 'gui', 'gpt-6.3-astra'),
+    )
+    out = []
+    for rid, label, kind, default_model in specs:
+        path = _find_runner_bin(rid)
+        out.append({
+            'id': rid,
+            'label': label,
+            'kind': kind,
+            'default_model': default_model,
+            'installed': bool(path),
+            'path': path or '',
+        })
+    return out
+
+
 def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
     global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
     with _OMP_LOCK:
@@ -137,6 +180,7 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
                         pass
                     _OMP_LOG_FH = None
         mode = _OMP_MODE
+        runner = _OMP_RUNNER
         model = _OMP_MODEL
         thinking = _OMP_THINKING
     return {
@@ -144,6 +188,7 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
         'pid': pid,
         'exit_code': exit_code,
         'mode': mode,
+        'runner': runner,
         'model': model,
         'thinking': thinking,
         'log_file': str(log_path),
@@ -156,29 +201,66 @@ def start_omp(
     *,
     model: str = DEFAULT_OMP_MODEL,
     thinking: str = DEFAULT_OMP_THINKING,
+    runner: str = DEFAULT_OMP_RUNNER,
     prewalk: bool = True,
     new_console: bool = True,
     log_path: Path = OMP_LOG_FILE,
     activity_path: Path = ACTIVITY_FILE,
     popen=subprocess.Popen,
 ) -> dict:
-    """Launch Claude inside OMP on prompt_file using the user's real PC login."""
-    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT, _OMP_MODE, _OMP_MODEL, _OMP_THINKING
-    status = _omp_status(log_path)
-    if status['running']:
-        raise ValueError(f"OMP is already running (PID {status['pid']}). Stop it before starting another run.")
-    omp_bin = shutil.which('omp')
-    if not omp_bin:
-        raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
+    """Launch the selected automation harness (OMP, Codex CLI, or Freehand Desktop) on prompt_file."""
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT, _OMP_MODE, _OMP_RUNNER, _OMP_MODEL, _OMP_THINKING
+    clean_runner = _clean_text(runner, 20).lower() or DEFAULT_OMP_RUNNER
+    if clean_runner not in VALID_RUNNERS:
+        raise ValueError(f"Runner must be one of: {', '.join(VALID_RUNNERS)}")
     clean_model = _clean_text(model, 80) or DEFAULT_OMP_MODEL
     clean_thinking = _clean_text(thinking, 20).lower() or DEFAULT_OMP_THINKING
     if clean_thinking not in VALID_OMP_THINKING:
         raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
-    cmd = [omp_bin, '--model', clean_model, '--thinking', clean_thinking]
-    if prewalk:
-        cmd.append('--prewalk')
-    cmd.append(f'@{prompt_file}')
     env = _user_env()
+
+    if clean_runner == 'freehand':
+        fh_bin = _find_runner_bin('freehand')
+        if not fh_bin:
+            raise ValueError('Freehand Desktop (Freehand.exe) was not found. Install Freehand or add it to PATH first.')
+        proc = popen([fh_bin], cwd=str(ROOT), env=env)
+        _update_harness(
+            activity_path,
+            harness='Freehand',
+            stage='autonomous_loop',
+            status='waiting',
+            tier='balanced',
+            note=f'Opened Freehand Desktop ({clean_model}); paste prompt to run',
+        )
+        return {
+            **_omp_status(log_path),
+            'runner': 'freehand',
+            'mode': 'gui',
+            'model': clean_model,
+            'pid': getattr(proc, 'pid', None),
+            'prompt_file': str(prompt_file),
+        }
+
+    status = _omp_status(log_path)
+    if status['running']:
+        raise ValueError(f"{status.get('runner', 'omp').upper()} is already running (PID {status['pid']}). Stop it before starting another run.")
+
+    if clean_runner == 'codex':
+        codex_bin = _find_runner_bin('codex')
+        if not codex_bin:
+            raise ValueError('codex.cmd was not found on PATH. Install Codex CLI or add it to PATH first.')
+        cmd = [codex_bin, '-m', clean_model, f'Read and execute {prompt_file} end-to-end.']
+        harness_label = 'Codex'
+    else:
+        omp_bin = _find_runner_bin('omp')
+        if not omp_bin:
+            raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
+        cmd = [omp_bin, '--model', clean_model, '--thinking', clean_thinking]
+        if prewalk:
+            cmd.append('--prewalk')
+        cmd.append(f'@{prompt_file}')
+        harness_label = 'OMP'
+
     if new_console and os.name == 'nt':
         mode = 'console'
         log_fh = None
@@ -209,11 +291,12 @@ def start_omp(
         _OMP_LOG_FH = log_fh
         _OMP_LAST_EXIT = None
         _OMP_MODE = mode
+        _OMP_RUNNER = clean_runner
         _OMP_MODEL = clean_model
         _OMP_THINKING = clean_thinking
     _update_harness(
         activity_path,
-        harness='OMP',
+        harness=harness_label,
         stage='autonomous_loop',
         status='running',
         tier='balanced',
@@ -256,14 +339,19 @@ def stop_omp(*, log_path: Path = OMP_LOG_FILE, activity_path: Path = ACTIVITY_FI
 def set_auto_chain(
     enabled: bool,
     *,
+    runner: str | None = None,
     model: str | None = None,
     thinking: str | None = None,
     experiment_level: int | None = None,
     loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
 ) -> dict:
-    """Persist whether approving a video automatically launches the next OMP run."""
+    """Persist whether approving a video automatically launches the next CLI runner run."""
     sched = daily_loop.load_schedule(loop_dir)
     sched['auto_next_on_approve'] = bool(enabled)
+    if runner is not None:
+        clean_runner = _clean_text(runner, 20).lower() or DEFAULT_OMP_RUNNER
+        if clean_runner in VALID_RUNNERS:
+            sched['omp_runner'] = clean_runner
     if model is not None:
         sched['omp_model'] = _clean_text(model, 80) or DEFAULT_OMP_MODEL
     if thinking is not None:
@@ -318,6 +406,9 @@ def maybe_auto_start_next(
     sched = daily_loop.load_schedule(loop_dir)
     if not sched.get('auto_next_on_approve'):
         return {'triggered': False, 'reason': 'disabled'}
+    runner = _clean_text(sched.get('omp_runner') or DEFAULT_OMP_RUNNER, 20).lower() or DEFAULT_OMP_RUNNER
+    if runner == 'freehand':
+        return {'triggered': False, 'reason': 'gui_runner_manual'}
     status = _omp_status(loop_dir / 'omp-run.log')
     if status['running']:
         return {'triggered': False, 'reason': 'already_running', 'pid': status['pid']}
@@ -334,6 +425,7 @@ def maybe_auto_start_next(
         prompt_path,
         model=sched.get('omp_model') or DEFAULT_OMP_MODEL,
         thinking=sched.get('omp_thinking') or DEFAULT_OMP_THINKING,
+        runner=runner,
         prewalk=True,
         new_console=True,
         log_path=loop_dir / 'omp-run.log',
@@ -657,6 +749,7 @@ def build_state(
             loop_dir=loop_dir,
         ),
         'omp': omp_info,
+        'installed_runners': detect_installed_runners(),
         'handoff': handoff,
     }
 
@@ -1048,6 +1141,7 @@ def dispatch(
             niche=str(body.get('niche') or ''),
         )
         prompt_path = Path(brief['files']['agent_prompt'])
+        runner = _clean_text(body.get('runner', DEFAULT_OMP_RUNNER), 20).lower() or DEFAULT_OMP_RUNNER
         model = _clean_text(body.get('model', DEFAULT_OMP_MODEL), 80) or DEFAULT_OMP_MODEL
         thinking = _clean_text(body.get('thinking', DEFAULT_OMP_THINKING), 20) or DEFAULT_OMP_THINKING
         prewalk = bool(body.get('prewalk', True))
@@ -1056,15 +1150,17 @@ def dispatch(
             prompt_path,
             model=model,
             thinking=thinking,
+            runner=runner,
             prewalk=prewalk,
             new_console=new_console,
             log_path=loop_dir / 'omp-run.log',
             activity_path=activity_path,
             popen=body.get('_popen', subprocess.Popen),
         )
-        if body.get('auto_next_on_approve', True):
-            set_auto_chain(True, model=model, thinking=thinking, loop_dir=loop_dir)
-        return {'omp': omp_info, 'brief': brief, 'state': _state()}
+        if body.get('auto_next_on_approve', True) and runner != 'freehand':
+            set_auto_chain(True, runner=runner, model=model, thinking=thinking, loop_dir=loop_dir)
+        prompt_text = prompt_path.read_text(encoding='utf-8') if prompt_path.is_file() else ''
+        return {'omp': omp_info, 'brief': brief, 'prompt': prompt_text, 'state': _state()}
 
     if action == 'omp_stop':
         omp_info = stop_omp(log_path=loop_dir / 'omp-run.log', activity_path=activity_path)
@@ -1074,6 +1170,7 @@ def dispatch(
     if action == 'auto_chain':
         sched = set_auto_chain(
             bool(body.get('enabled', False)),
+            runner=body.get('runner'),
             model=body.get('model'),
             thinking=body.get('thinking'),
             loop_dir=loop_dir,

@@ -195,6 +195,7 @@ def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
         'last_run_at': '',
         'last_run_status': '',
         'auto_next_on_approve': False,
+        'omp_runner': 'omp',
         'omp_model': 'claude-opus-5-6',
         'omp_thinking': 'medium',
         'experiment_level': 50,
