@@ -317,9 +317,11 @@ _STAGE_LABELS = {
 _STAGE_INSTRUCTIONS = {
     'research_radar': (
         'Run `studio.cmd src/daily_loop.py prepare` (or read `work/daily-loop/brief-*.md`). '
-        'Research 3-5 recent viral videos on TikTok, Instagram Reels, and YouTube Shorts for this niche. '
-        'Log standout channels, hook patterns, and each video\'s TikTok song/sound (`title + artist` + exact search phrase) '
-        'into the Viral Niche Radar (or return JSON/bullets in <=12 lines) and pick ONE original 61s+ experiment. Stop before scripting.'
+        'Check `studio/Roblox Studio/research/viral-benchmarks.md` (`<= 14` days old) and `work/viral-radar.json` first; '
+        'only run fresh web search when the niche is missing or stale. '
+        'Append standout channels, hook patterns, and each video\'s TikTok song/sound (`title + artist` + exact search phrase) '
+        'compactly into `viral-benchmarks.md` / Viral Niche Radar (no duplicate `<slug>-research.md` files; <=12 lines) '
+        'and pick ONE original 61s+ experiment. Stop before scripting.'
     ),
     'script': (
         'Use only the selected idea/brief and `templates/production.md`. '

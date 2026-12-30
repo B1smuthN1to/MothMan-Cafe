@@ -10,9 +10,16 @@ Run this procedure before writing dialogue, synthesizing audio, or coding 3D sce
 
 Before researching pitches or drafting narration, check the `channel-growth` Stage A brief (hooks, niche angle, target style `roblox`/`lowpoly`/`analog`, and the 3 music/sound recommendations). Feed the selected hook shape and music/sound mood directly into each pitch card's `hook`, `beats`, and `notes` (`music direction`) below.
 
-## 1. Live online research
+## 1. Cache-first research (avoid duplicate notes)
 
-Use live web search to study 2 to 3 real works in the target genre plus 60-second short-form narrative structures. Cite sources in the private research note:
+Check existing local notes first: `studio/Roblox Studio/research/viral-benchmarks.md`, `work/viral-radar.json`, and any matching genre or series note in `studio/Roblox Studio/research/`.
+- Reuse existing notes when the niche/format is already covered and `viral-benchmarks.md` is fresh (`<= 14` days old). Reference that existing path in `research_file` instead of running new web searches or creating a duplicate `<slug>-research.md`.
+- Run fresh live web search **only** when:
+  1. The niche or format is not covered in local notes yet, OR
+  2. `viral-benchmarks.md` is stale (`> 14` days old) or the creator explicitly asks for a fresh trend scan, OR
+  3. The episode is a **3D Roblox true story** (`style='roblox'`), where primary names, dates, and facts must be verified.
+
+When live search runs, study 2 to 3 real works in the target genre plus 60-second short-form narrative structures. Cite sources in the private research note:
 
 - **Horror anthology:** Goosebumps (`Say Cheese and Die!`, `The Haunted Mask`, `Piano Lessons Can Be Murder`), Creepshow (`Father's Day`, `Something to Tide You Over`, `The Crate`), and 60-second expanded two-sentence horror scripts.
 - **Creepypasta and internet horror:** Check the creator's preferred channels in local Creative direction. Use their episode lists to discover stories, then follow the credits to the original author. Cite both the coverage and the story. Note what you actually read or watched. Extract one device, such as a routine that reveals an intruder. Leave behind the signature ritual, plot, dialogue, host delivery and recordings.
@@ -22,7 +29,7 @@ Use live web search to study 2 to 3 real works in the target genre plus 60-secon
 - **Anime, manga and manhwa:** Identify the specific appeal, such as a ranking reversal, a costly power or a second chance. These formats span many genres. Follow the creator's requested tone.
 - **3D Roblox true stories (`style='roblox'` only):** Research primary published accounts (news reports, hospital/official records, eyewitness quotes) and cite them in the private research note. Verify every name, date, headcount, and motive (never invent "by accident" when someone acted deliberately, never inflate numbers, and name real heroes respectfully). Treat real tragedies with dignity: never give real-world attackers cartoon villain grins or trivialize real deaths.
 
-Save citations and mechanics in `studio/Roblox Studio/research/<slug>-research.md`. Name the broad premise fans will recognize and what changes in our version. Keep source titles in research, not in the story. Invent the cast, setting, visual symbols, rule details, decisions and ending. If a scene-by-scene comparison still matches, start over.
+Append compact trend, hook, and TikTok song/sound updates directly to `studio/Roblox Studio/research/viral-benchmarks.md` and `work/viral-radar.json` instead of creating a new multi-kilobyte file per episode. Create a new `studio/Roblox Studio/research/<slug>-research.md` only for fact-checked true stories or brand-new genres. Name the broad premise fans will recognize and what changes in our version. Keep source titles in research, not in the story. Invent the cast, setting, visual symbols, rule details, decisions and ending. If a scene-by-scene comparison still matches, start over.
 
 ### Pitch round before scripting
 

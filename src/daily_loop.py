@@ -269,7 +269,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         + chain_note
         + 'Follow `AGENTS.md` and `.agents/skills/daily-autonomous-loop/SKILL.md` end-to-end.\n\n'
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
-        '2. Research recent viral videos on TikTok, Instagram Reels, and YouTube Shorts. Log each video\'s TikTok song/sound (`title + artist/creator` + exact TikTok search phrase) alongside hook shape and pacing in `work/viral-radar.json` or `studio/Roblox Studio/research/viral-benchmarks.md`.\n'
+        '2. **Cache-first research:** Read `studio/Roblox Studio/research/viral-benchmarks.md` (reuse if `<= 14` days old for this niche) and `work/viral-radar.json` first. Only run fresh web search if the niche is missing or `viral-benchmarks.md` is stale (`> 14` days); append compact hook, pacing, and TikTok song/sound entries (`title + artist/creator` + exact TikTok search phrase) there instead of creating duplicate `<slug>-research.md` files.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
         '4. Draft and validate an original 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with `studio.cmd src/audio.py ID`.\n'
         '5. **3-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 3 distinct variant storyboards/Frame-1 hooks (A/B/C), judge them with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and promote only the winner (`>=75/100`) before full rendering.\n'

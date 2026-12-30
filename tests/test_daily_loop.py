@@ -266,6 +266,8 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('TikTok song/sound', prompt_text)
             self.assertIn('tiktok.sound_search_hint', prompt_text)
             self.assertIn('tiktok-upload.txt', prompt_text)
+            self.assertIn('viral-benchmarks.md', prompt_text)
+            self.assertIn('<= 14', prompt_text)
 
             for idx, v in enumerate((1000, 1100, 900, 6200)):
                 channel_metrics.log_post(

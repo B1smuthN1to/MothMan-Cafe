@@ -23,7 +23,7 @@ Use this skill only when the creator invokes the automated daily loop or runs a 
    - Read the generated `work/daily-loop/brief-YYYY-MM-DD.md` and `STATUS.md`.
 2. **Pick one viral-experiment concept**
    - Check the brief's `directive.mode` (`streak_plus_viral_experiment` or `viral_experiment`), top performers, and active `review/` folders so you do not duplicate an existing cut.
-   - Research recent viral short-form videos on TikTok, Instagram Reels, and YouTube Shorts. Extract structure, pacing, hook shape, and each video's actual TikTok song/sound (`title + artist/creator` and exact TikTok search phrase), logging it in `work/viral-radar.json` (`sound` field) or `studio/Roblox Studio/research/viral-benchmarks.md` (never copy plot or characters).
+   - Check `studio/Roblox Studio/research/viral-benchmarks.md` (reuse if `<= 14` days old for this niche) and `work/viral-radar.json` first. Run live viral video search only when the niche is missing or `viral-benchmarks.md` is older than 14 days. When running fresh research, extract structure, pacing, hook shape, and each video's actual TikTok song/sound (`title + artist/creator` and exact TikTok search phrase), and append compact entries to `viral-benchmarks.md` / `work/viral-radar.json` instead of creating a new `<slug>-research.md` per run (never copy plot or characters).
    - Pick one original `61s+` concept that tests a clear hook or visual twist.
 3. **Script, validate, and mix audio**
    - Register the episode in private `src/productions/catalog.py` and `src/productions/scores.py`.
