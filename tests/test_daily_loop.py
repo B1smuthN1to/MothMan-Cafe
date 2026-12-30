@@ -731,6 +731,77 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(res['hits'], 1)
             self.assertEqual(res['flops'], 1)
 
+    def test_follower_growth_and_silhouette_and_jitter_qa(self):
+        from PIL import Image, ImageDraw
+        import motion_qa
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prof_path = root / 'profile.json'
+            channel_metrics.log_follower_snapshot('tiktok', 1000, snapshot_date='2026-12-01', likes_total=5000, profile_path=prof_path)
+            channel_metrics.log_follower_snapshot('tiktok', 1120, snapshot_date='2026-12-23', profile_path=prof_path)
+            channel_metrics.log_follower_snapshot('tiktok', 1150, snapshot_date='2026-12-29', profile_path=prof_path)
+            channel_metrics.log_follower_snapshot('tiktok', 1142, snapshot_date='2026-12-30', profile_path=prof_path)
+            rep = channel_metrics.generate_report(channel_metrics.load_profile(prof_path))
+            tt = rep['followers']['tiktok']
+            self.assertEqual(tt['current'], 1142)
+            self.assertEqual(tt['net_daily'], -8)
+            self.assertEqual(tt['net_7d'], 22)
+            self.assertEqual(tt['net_30d'], 142)
+
+            # Followers.csv import
+            csv_bytes = b'Date,Followers\n2026-12-31,1205\n'
+            imp = channel_sync.import_bytes('tiktok', 'Followers.csv', csv_bytes, profile_path=prof_path)
+            self.assertEqual(imp['kind'], 'followers')
+            self.assertEqual(imp['count'], 1)
+            rep2 = channel_metrics.generate_report(channel_metrics.load_profile(prof_path))
+            self.assertEqual(rep2['followers']['tiktok']['current'], 1205)
+            self.assertEqual(rep2['followers']['tiktok']['net_daily'], 63)
+
+            # TikTok API user.info.stats best-effort snapshot
+            fake_lookup = lambda plat, _h: ({'id': 'tt-1', 'account_id': 'open1', 'extra': {}}, {'access_token': 'tok'})
+            def fake_req(method, url, platform, **_kw):
+                if 'video/list' in url:
+                    return 200, {}, json.dumps({'data': {'videos': []}}).encode('utf-8')
+                return 200, {}, json.dumps({'data': {'user': {'follower_count': 1300, 'likes_count': 9999, 'video_count': 42}}}).encode('utf-8')
+            _, st, msg = channel_sync._pull_tiktok_api('@demo', requester=fake_req, account_lookup=fake_lookup, profile_path=prof_path)
+            self.assertEqual(st, 'ok')
+            self.assertIn('1,300', msg)
+
+            # Silhouette readability gate: dark still fails, crisp high-contrast silhouette passes
+            dark_path = root / 'dark.png'
+            Image.new('RGB', (200, 200), (4, 4, 6)).save(dark_path)
+            bad_s = motion_qa.analyze_silhouette(dark_path)
+            self.assertFalse(bad_s['ok'])
+            self.assertEqual(bad_s['findings'][0]['kind'], 'pitch_black_still')
+
+            good_path = root / 'good.png'
+            im = Image.new('RGB', (200, 200), (24, 28, 36))
+            d = ImageDraw.Draw(im)
+            d.rectangle((65, 40, 135, 165), fill=(240, 210, 120), outline=(255, 255, 255), width=4)
+            im.save(good_path)
+            ok_s = motion_qa.analyze_silhouette(good_path)
+            self.assertTrue(ok_s['ok'])
+
+            # Model Gate blocks unreadable still via model_stills
+            (root / 'scene.py').write_text('# stub\n', encoding='utf-8')
+            ep = stories.Episode(
+                id='still-test', title='Still-Test', part=None, duration=65,
+                script=[(0, 'Line one.'), (20, 'Line two.'), (40, 'Line three.')],
+                scene_module='scene.py', sound_key='still-test', style='analog',
+                opening_policy='free', require_town_hook=False,
+            )
+            with (
+                mock.patch.object(daily_loop, 'ROOT', root),
+                mock.patch.object(stories, 'get_episode', return_value=ep),
+                mock.patch.object(stories, 'review_dir', return_value=root / 'review' / 'Still-Test'),
+                mock.patch('check.check_script', return_value=(['LINE ONE'], 6)),
+            ):
+                gate_bad = daily_loop.run_quality_gate(episode_id='still-test', model_stills=[dark_path], loop_dir=root / 'loop', metrics_path=root / 'm.jsonl')
+                self.assertFalse(gate_bad['ok'])
+                self.assertTrue(any('Unreadable model still dark.png' in b for b in gate_bad['blockers']))
+                gate_ok = daily_loop.run_quality_gate(episode_id='still-test', model_stills=[good_path], loop_dir=root / 'loop', metrics_path=root / 'm.jsonl')
+                self.assertTrue(gate_ok['ok'])
+
 
 if __name__ == '__main__':
     unittest.main()

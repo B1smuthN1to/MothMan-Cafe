@@ -367,6 +367,23 @@
       </div>
 
       ${streaks.map(([p, info]) => `<div class="studio-item"><span><strong>${esc(p.toUpperCase())} HIT STREAK:</strong> ${esc(info.streak_signal)}</span></div>`).join('')}
+      ${(() => {
+        const folMap = metrics.followers || {};
+        const folEntries = Object.entries(folMap);
+        const fmtNet = n => {
+          const v = Number(n || 0);
+          if (v > 0) return `<span class="st-pill st-done">+${v.toLocaleString()}</span>`;
+          if (v < 0) return `<span class="st-pill st-blocked">${v.toLocaleString()}</span>`;
+          return '<span class="st-pill">0</span>';
+        };
+        if (!folEntries.length) return '';
+        return `<div class="studio-grid">${folEntries.map(([p, f]) => `<div class="studio-card">
+          <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())} FOLLOWERS</span>${fmtNet(f.net_daily)}</div>
+          <div class="studio-kpi">${esc(Number(f.current || 0).toLocaleString())}</div>
+          <div class="studio-mono">7d net: ${f.net_7d > 0 ? '+' : ''}${esc(Number(f.net_7d || 0).toLocaleString())} · 30d net: ${f.net_30d > 0 ? '+' : ''}${esc(Number(f.net_30d || 0).toLocaleString())}${f.likes_total ? ' · ' + Number(f.likes_total).toLocaleString() + ' likes' : ''}</div>
+          ${(f.history || []).length > 1 ? `<div class="studio-bar-group" style="margin-top:4px">${(f.history || []).slice(0, 5).map(h => `<span class="studio-mono">${esc(h.date.slice(5))}: ${h.net > 0 ? '+' : ''}${esc(h.net)}</span>`).join('')}</div>` : `<div class="studio-mono">${esc(f.days_tracked || 1)} day tracked (net daily updates tomorrow)</div>`}
+        </div>`).join('')}</div>`;
+      })()}
       <div class="studio-grid">${overviewCards}${kpis}</div>
       ${(() => {
         const allVideos = plats.flatMap(([p, info]) => (info.recent || []).map(v => ({ ...v, platform: v.platform || p })));

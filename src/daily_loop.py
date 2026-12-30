@@ -725,6 +725,7 @@ def run_quality_gate(
     video_path: Path | None = None,
     require_video: bool = False,
     require_release: bool = False,
+    model_stills: list[Path] | None = None,
     monsters_path: Path = monsters.DEFAULT_CATALOG,
     out_path: Path | None = None,
     loop_dir: Path | None = None,
@@ -765,11 +766,24 @@ def run_quality_gate(
             model_errors.append(f"Monster {monster_slug!r} status is {match.get('status')!r}, expected 'approved'.")
         else:
             monster_info = {'slug': match['slug'], 'rig': match.get('rig', ''), 'engine': match.get('engine', '')}
+    still_reports: list[dict] = []
+    if model_stills:
+        for sp in model_stills:
+            s_path = Path(sp)
+            if not s_path.is_file():
+                model_errors.append(f'Missing model still: {s_path}')
+                continue
+            s_rep = motion_qa.analyze_silhouette(s_path)
+            still_reports.append(s_rep)
+            if not s_rep['ok']:
+                details = '; '.join(f"{f['kind']} ({f['detail']})" for f in s_rep['findings'] if f['severity'] == 'error')
+                model_errors.append(f'Unreadable model still {s_path.name}: {details}')
     checks['model'] = {
         'ok': len(model_errors) == 0,
         'scene_module': ep.scene_module,
         'scene_exists': scene_ok,
         'monster': monster_info,
+        'stills': still_reports,
         'errors': model_errors,
     }
     blockers.extend(f'model: {e}' for e in model_errors)
@@ -1036,6 +1050,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument('--video', type=Path, default=None, help='Rendered MP4 to inspect')
     p_gate.add_argument('--require-video', action='store_true', help='Fail if no rendered MP4 is present')
     p_gate.add_argument('--require-release', action='store_true', help='Fail if thumbnails or upload package assets are missing')
+    p_gate.add_argument('--model-still', type=Path, action='append', default=[], dest='model_stills', help='Optional model turnaround / Frame-1 PNG for Sobel silhouette QA')
     p_gate.add_argument('--out', type=Path, default=None, help='Override output loop-qa.json path')
 
     sub.add_parser('status', help='Show private channel sync and daily brief status')
@@ -1084,6 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
             video_path=args.video,
             require_video=args.require_video,
             require_release=args.require_release,
+            model_stills=args.model_stills or None,
             out_path=args.out,
         )
         print(f"GATE [{res['episode_id']}]: {'PASS' if res['ok'] else 'FAIL'} -> {res['saved_to']}")

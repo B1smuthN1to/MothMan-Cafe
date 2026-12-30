@@ -38,7 +38,7 @@ Use this skill only when the creator invokes the automated daily loop or runs a 
    - Run `studio.cmd src/audio.py ID` and `studio.cmd src/check.py ID --audio`.
 5. **Hard Model Gate (before animating)**
    - Follow the brief's `Assets` preset. `auto` (default): take creative liberty to fit the story; reuse an approved asset from `studio.cmd src/monsters.py list` ONLY when it naturally fits this episode or series, and otherwise make a fresh rigged `.glb`/Blender creature (register as draft, run the gate without `--monster`), human cast, or environmental threat. `reuse_vault`: use approved assets from `studio.cmd src/monsters.py list` or vetted rigged `.glb`/Blender models. `new_rigged`: make a new creature with `creature-foundry`, register it as a draft and run the gate without `--monster`. `human_cast`: no creature. Never build hero creatures from primitive sticks.
-   - Verify rig capability (Blender armature/shape-key check, or `Rig.inspect` only when `roblox-rigging` is enabled) and inspect one clean model frame before blocking animation.
+   - Verify rig capability (Blender armature/shape-key check, or `Rig.inspect` only when `roblox-rigging` is enabled) and inspect a 3-angle model turnaround (front, 3/4, dark silhouette) via `studio.cmd src/motion_qa.py --silhouette <png>` (or `daily_loop.py gate --model-still <png>`) before blocking animation.
 6. **Hard Animation Gate (before full render)**
    - Block poses using `animation-craft`, `creature-animation`, and `animation-library`.
    - Render short `2-5s` motion previews for key actions, climbs, and reactions.

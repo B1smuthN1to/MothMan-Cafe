@@ -599,7 +599,14 @@ def _default_fetch(url: str) -> str:
     return resp.text
 
 
-def _pull_tiktok_api(handle: str, *, requester=None, account_lookup=None) -> tuple[list[dict], str, str] | None:
+def _pull_tiktok_api(
+    handle: str,
+    *,
+    requester=None,
+    account_lookup=None,
+    profile_path: Path | None = None,
+    dry_run: bool = False,
+) -> tuple[list[dict], str, str] | None:
     """Pull TikTok post stats via the official Display API (`video.list`) when an account is connected."""
     try:
         import social_accounts
@@ -674,7 +681,33 @@ def _pull_tiktok_api(handle: str, *, requester=None, account_lookup=None) -> tup
             'kind': 'short',
             'video_id': vid,
         })
-    return posts, 'ok', f'Fetched {len(posts)} TikTok post(s) via official Display API.'
+    # Best-effort follower snapshot via `user.info.stats` (never fails video pull if scope isn't granted)
+    stats_note = ''
+    if not dry_run and profile_path is not None:
+        active_tok = (conn[1].get('access_token') if conn else '') or token
+        try:
+            s_st, _, s_raw = req(
+                'GET',
+                'https://open.tiktokapis.com/v2/user/info/?fields=follower_count,following_count,likes_count,video_count',
+                'tiktok',
+                headers={'Authorization': f'Bearer {active_tok}'},
+            )
+            if 200 <= s_st < 300:
+                s_payload = json.loads(s_raw.decode('utf-8', errors='replace')) if isinstance(s_raw, (bytes, bytearray)) else json.loads(s_raw)
+                u = ((s_payload.get('data') or {}).get('user')) or {}
+                if 'follower_count' in u and u.get('follower_count') is not None:
+                    f_cnt = int(u.get('follower_count') or 0)
+                    channel_metrics.log_follower_snapshot(
+                        'tiktok',
+                        f_cnt,
+                        likes_total=int(u.get('likes_count') or 0),
+                        video_count=int(u.get('video_count') or 0),
+                        profile_path=profile_path,
+                    )
+                    stats_note = f' Followers: {f_cnt:,}.'
+        except Exception:
+            pass
+    return posts, 'ok', f'Fetched {len(posts)} TikTok post(s) via official Display API.{stats_note}'
 
 
 def _pull_instagram_api(handle: str, *, requester=None, account_lookup=None) -> tuple[list[dict], str, str] | None:
@@ -796,7 +829,11 @@ def _pull_channel(channel: dict, fetch, channels_data: dict) -> tuple[list[dict]
 
     if plat == 'tiktok':
         if fetch is _default_fetch:
-            api_res = _pull_tiktok_api(channel.get('handle', ''))
+            api_res = _pull_tiktok_api(
+                channel.get('handle', ''),
+                profile_path=channel_metrics.DEFAULT_PROFILE if 'profile_path' not in channel else channel['profile_path'],
+                dry_run=bool(channel.get('_dry_run', False)),
+            )
             if api_res is not None:
                 return api_res
         html = fetch(url)
@@ -873,7 +910,10 @@ def pull_all(
     for ch in enabled:
         before_cid = ch.get('channel_id', '')
         try:
-            posts, status, msg = _pull_channel(ch, fetch, data)
+            call_ch = {**ch, 'profile_path': profile_path, '_dry_run': dry_run}
+            posts, status, msg = _pull_channel(call_ch, fetch, data)
+            if call_ch.get('channel_id') and call_ch.get('channel_id') != ch.get('channel_id'):
+                ch['channel_id'] = call_ch['channel_id']
         except Exception as exc:
             posts, status, msg = [], 'error', f"{ch['platform']} ({ch['handle']}): {exc}"
         if ch.get('channel_id', '') != before_cid:
@@ -946,7 +986,21 @@ def _import_csv_rows(plat: str, rows: list[dict], series_format: str, profile_pa
         return {'kind': 'empty', 'count': 0}
     headers = {str(k or '').strip().lower() for k in rows[0].keys()}
     has_title = any(a in headers for a in _TITLE_ALIASES)
+    is_followers = ('date' in headers and any(k in headers for k in ('followers', 'total followers', 'follower count')) and not has_title and 'video views' not in headers)
     is_overview = ('date' in headers and 'video views' in headers and not has_title)
+
+    if is_followers:
+        count = 0
+        for row in rows:
+            lr = {str(k or '').strip().lower(): v for k, v in row.items()}
+            d = str(lr.get('date') or '').strip()[:10]
+            if not d:
+                continue
+            val = lr.get('followers') or lr.get('total followers') or lr.get('follower count') or 0
+            f_cnt = _parse_compact_count(val)
+            channel_metrics.log_follower_snapshot(plat, f_cnt, snapshot_date=d, profile_path=profile_path)
+            count += 1
+        return {'kind': 'followers', 'count': count}
 
     if is_overview:
         daily = []
