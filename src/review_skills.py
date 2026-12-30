@@ -193,10 +193,14 @@ def _frontmatter_description(text, fallback):
     return fallback
 
 
+OPT_IN_DISABLED = ('roblox-studio-engine', 'roblox-rigging')
+
+
 def _preset(key, stage, purpose, prompt=_BASE, required=(), *, title=None, checks='',
-            stop='Stop for the creator.', tools=None):
+            stop='Stop for the creator.', tools=None, enabled=None):
     required = list(dict.fromkeys(('creator.request', *required)))
     default_tools = TOOLS if stage in ('voice', 'script', 'dailies') else ()
+    is_enabled = (key not in OPT_IN_DISABLED) if enabled is None else bool(enabled)
     return {
         'id': key, 'name': title or key.replace('-', ' ').title(), 'stage': stage, 'purpose': purpose,
         'prompt': prompt, 'required': required, 'optional': [k for k in FIELDS if k not in required],
@@ -204,7 +208,7 @@ def _preset(key, stage, purpose, prompt=_BASE, required=(), *, title=None, check
         'defaults': {**DEFAULTS, 'depth': 'directed' if key == 'targeted-retake' else 'quick',
                      'tokens': 6000 if stage == 'brainstorm' else 2048},
         'outputs': ['evidence', 'preserve', 'check', 'decision'], 'checks': checks or 'Verify against selected evidence.',
-        'stop': stop, 'enabled': True,
+        'stop': stop, 'enabled': is_enabled,
     }
 
 
@@ -300,6 +304,12 @@ def get(key):
         if skill['id'] == key and skill['enabled']:
             return skill
     raise ValueError('Choose an enabled skill.')
+
+
+def disabled_skill_ids(presets_path: Path | None = None) -> list[str]:
+    """Return sorted IDs of bundled or custom skills currently toggled off."""
+    state = read_json(presets_path or PRESETS, {'order': list(BUNDLED), 'versions': {}})
+    return sorted(s['id'] for s in _list(state) if not s.get('enabled', True))
 
 
 def dispatch(action, body):

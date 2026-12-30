@@ -82,6 +82,7 @@ body[data-tab="studio"] #queue-button{display:none!important}
 .st-done,.st-tested{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
 .st-blocked{background:var(--bad-soft);border-color:var(--bad-line);color:var(--bad)}
 .st-waiting,.st-watch{background:var(--warn-soft);border-color:var(--warn-line);color:var(--warn)}
+.st-stale{background:var(--warn-soft);border:1px dashed var(--warn-line);color:var(--warn)}
 .studio-mono{font-family:var(--mono);font-size:.76rem;color:var(--muted)}
 .studio-empty{padding:20px;text-align:center;color:var(--muted);background:var(--panel2);border:1px dashed var(--line2);border-radius:var(--r-lg);font-size:.86rem}
 

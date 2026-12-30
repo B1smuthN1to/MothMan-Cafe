@@ -13,17 +13,91 @@ import channel_sync
 import check
 import monsters
 import motion_qa
-from review_store import write_json
+import review_skills
+from review_store import read_json, write_json
 import stories
 import video_review
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOOP_DIR = ROOT / 'work' / 'daily-loop'
 SCHEDULE_FILE = DEFAULT_LOOP_DIR / 'schedule.json'
+METRICS_LOG_FILE = DEFAULT_LOOP_DIR / 'run-metrics.jsonl'
 DEFAULT_PLAYBOOK = ROOT / 'studio' / 'Roblox Studio' / 'research' / 'scroll-judge-playbook.md'
 OUTCOMES_START = '<!-- OUTCOMES_START -->'
 OUTCOMES_END = '<!-- OUTCOMES_END -->'
 MAX_AUTO_RETAKES = 2
+PIPELINE_STAGES = ('research', 'scripts_top3', 'winner_81', 'audio', 'model', 'motion', 'render', 'release')
+TIER_MODEL_DEFAULTS = {
+    'lightweight': {'model': 'claude-sonnet-5-6', 'thinking': 'low'},
+    'balanced': {'model': 'claude-opus-5-6', 'thinking': 'medium'},
+    'heavy': {'model': 'claude-opus-5-6', 'thinking': 'high'},
+}
+
+
+def _emit_hb(harness: str, stage: str, status: str, episode: str = '', tier: str = '', note: str = '') -> None:
+    try:
+        import review_studio
+        review_studio.emit_heartbeat(harness, stage, status, episode=episode, tier=tier, note=note)
+    except Exception:
+        pass
+
+
+def _log_metric(entry: dict, metrics_path: Path | None = None) -> None:
+    try:
+        target = metrics_path if metrics_path is not None else METRICS_LOG_FILE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('a', encoding='utf-8') as fh:
+            fh.write(json.dumps(entry) + '\n')
+    except Exception:
+        pass
+
+
+def load_pipeline_state(slug: str, loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
+    """Load resumable checkpoint state and per-stage retake counts for an episode slug."""
+    path = loop_dir / f'state-{slug}.json'
+    default = {
+        'slug': slug,
+        'updated_at': '',
+        'stages': {s: {'status': 'pending', 'note': '', 'updated_at': ''} for s in PIPELINE_STAGES},
+        'retake_counts': {},
+        'circuit_breaker': False,
+        'blocked_stages': [],
+    }
+    data = read_json(path, default)
+    if not isinstance(data, dict):
+        return default
+    stages = dict(default['stages'])
+    if isinstance(data.get('stages'), dict):
+        for k, v in data['stages'].items():
+            if k in stages and isinstance(v, dict):
+                stages[k] = {**stages[k], **v}
+    return {
+        **default,
+        **data,
+        'slug': slug,
+        'stages': stages,
+        'retake_counts': dict(data.get('retake_counts') or {}),
+        'blocked_stages': list(data.get('blocked_stages') or []),
+    }
+
+
+def update_pipeline_stage(
+    slug: str,
+    stage: str,
+    status: str,
+    note: str = '',
+    *,
+    loop_dir: Path = DEFAULT_LOOP_DIR,
+) -> dict:
+    """Persist a single pipeline stage checkpoint atomically."""
+    if stage not in PIPELINE_STAGES:
+        raise ValueError(f'Unknown pipeline stage {stage!r}; expected one of {", ".join(PIPELINE_STAGES)}.')
+    now = _now_iso()
+    st = load_pipeline_state(slug, loop_dir)
+    st['stages'][stage] = {'status': str(status).strip().lower(), 'note': str(note or '')[:240], 'updated_at': now}
+    st['updated_at'] = now
+    write_json(loop_dir / f'state-{slug}.json', st)
+    return st
 
 PRESET_CHOICES = {
     'style': ('auto', 'roblox', 'analog', 'lowpoly'),
@@ -460,10 +534,29 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         f"Previous video `{prev}` was just approved by the creator; pick a fresh concept that does not duplicate any slug in `review/`, `ready-to-publish/`, or `published-videos/`.\n\n"
         if prev else ''
     )
+    disabled_note = ''
+    try:
+        disabled = review_skills.disabled_skill_ids()
+        if disabled:
+            disabled_note = f"- **Disabled skills (do NOT load or use):** `{', '.join(disabled)}`.\n"
+    except Exception:
+        pass
+    tier_line = (
+        '- **Per-stage model/effort routing:** '
+        f"lightweight (research, screenplay filter, upload copy) -> `{TIER_MODEL_DEFAULTS['lightweight']['model']}` / `{TIER_MODEL_DEFAULTS['lightweight']['thinking']}`; "
+        f"balanced (script, model/rig, animation, critic) -> `{TIER_MODEL_DEFAULTS['balanced']['model']}` / `{TIER_MODEL_DEFAULTS['balanced']['thinking']}`; "
+        f"heavy (escalation only) -> `{TIER_MODEL_DEFAULTS['heavy']['model']}` / `{TIER_MODEL_DEFAULTS['heavy']['thinking']}`.\n"
+    )
     return (
         f"# Daily Autonomous Production Prompt ({brief['date']})\n\n"
         + chain_note
         + 'Follow `AGENTS.md` and `.agents/skills/daily-autonomous-loop/SKILL.md` end-to-end.\n\n'
+        '## Guardrails (Active)\n'
+        + disabled_note
+        + tier_line
+        + '- **Fresh-context judge isolation:** Spawn isolated fresh-context subagents (passing ONLY file paths + rubric, never the writer\'s reasoning) for (a) **Cold Reader** (narration text only), (b) **Screenplay Judge & TikTok Brain Rotter**, and (c) **Post-Render Video Critic**.\n'
+        '- **Resumable checkpoints:** Check `studio.cmd src/daily_loop.py resume --slug <slug>` before starting work and skip stages already marked `done` in `work/daily-loop/state-<slug>.json`.\n'
+        f"- **Retake circuit breaker:** `daily_loop.py gate` enforces a hard max of `{brief['max_auto_retakes']}` failed retries per stage. If `circuit_breaker: true` is returned, read `work/daily-loop/escalation-<slug>.md`, stop cleanly, and flag for human review.\n\n"
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
         '2. **Cache-first research:** Read `studio/Roblox Studio/research/viral-benchmarks.md` (reuse if `<= 14` days old for this niche) and `work/viral-radar.json` first. Only run fresh web search if the niche is missing or `viral-benchmarks.md` is stale (`> 14` days); append compact hook, pacing, and TikTok song/sound entries (`title + artist/creator` + exact TikTok search phrase) there instead of creating duplicate `<slug>-research.md` files.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
@@ -492,6 +585,8 @@ def run_quality_gate(
     require_release: bool = False,
     monsters_path: Path = monsters.DEFAULT_CATALOG,
     out_path: Path | None = None,
+    loop_dir: Path | None = None,
+    metrics_path: Path | None = None,
 ) -> dict:
     """Run deterministic script, model/rig, motion, and final-cut QA gates for an episode."""
     ep = stories.get_episode(episode_id)
@@ -629,19 +724,89 @@ def run_quality_gate(
         checks['release'] = {'ok': True, 'skipped': True}
 
     ok = len(blockers) == 0
+    active_loop_dir = loop_dir if loop_dir is not None else DEFAULT_LOOP_DIR
+    st = load_pipeline_state(ep.slug, active_loop_dir)
+    retake_counts = dict(st.get('retake_counts') or {})
+    now = _now_iso()
+    for gate_name, stage_key in (
+        ('script', None),
+        ('model', 'model'),
+        ('motion', 'motion'),
+        ('video', 'render'),
+        ('release', 'release'),
+    ):
+        chk = checks.get(gate_name) or {}
+        if chk.get('skipped'):
+            continue
+        if chk.get('ok'):
+            if stage_key:
+                st['stages'][stage_key] = {'status': 'done', 'note': 'gate pass', 'updated_at': now}
+        else:
+            retake_counts[gate_name] = int(retake_counts.get(gate_name, 0)) + 1
+            if stage_key:
+                st['stages'][stage_key] = {'status': 'failed', 'note': f"attempt {retake_counts[gate_name]}", 'updated_at': now}
+
+    blocked_stages = [k for k, cnt in retake_counts.items() if cnt > MAX_AUTO_RETAKES and not (checks.get(k) or {}).get('ok')]
+    circuit_breaker = bool(blocked_stages)
+    st['retake_counts'] = retake_counts
+    st['circuit_breaker'] = circuit_breaker
+    st['blocked_stages'] = blocked_stages
+    st['updated_at'] = now
+    escalation_file = ''
+    if circuit_breaker:
+        esc_path = active_loop_dir / f'escalation-{ep.slug}.md'
+        esc_path.parent.mkdir(parents=True, exist_ok=True)
+        esc_lines = [
+            f'# Human Escalation Card: {ep.slug}',
+            f'- Checked: {now}',
+            f"- Circuit breaker tripped after >{MAX_AUTO_RETAKES} failed attempts on: {', '.join(blocked_stages)}",
+            '- Blockers:',
+            *[f'  - {b}' for b in blockers[:8]],
+            '- Next step: inspect contact sheets / `loop-qa.json`, fix manually or adjust prompt, then reset `retake_counts`.',
+        ]
+        esc_path.write_text('\n'.join(esc_lines) + '\n', encoding='utf-8')
+        escalation_file = str(esc_path)
+    if loop_dir is not None or out_path is None:
+        write_json(active_loop_dir / f'state-{ep.slug}.json', st)
+
     result = {
-        'checked_at': _now_iso(),
+        'checked_at': now,
         'episode_id': ep.id,
         'slug': ep.slug,
         'ok': ok,
         'checks': checks,
         'blockers': blockers,
-        'retake_recommended': not ok,
+        'retake_counts': retake_counts,
+        'circuit_breaker': circuit_breaker,
+        'blocked_stages': blocked_stages,
+        'escalation_file': escalation_file,
+        'retake_recommended': not ok and not circuit_breaker,
         'max_auto_retakes': MAX_AUTO_RETAKES,
     }
     save_to = out_path if out_path is not None else (stories.review_dir(ep.id) / 'loop-qa.json')
     write_json(save_to, result)
     result['saved_to'] = str(save_to)
+    if loop_dir is None and out_path is None:
+        _emit_hb(
+            'OMP',
+            'render_critic' if require_release else 'gate',
+            'blocked' if circuit_breaker else ('done' if ok else 'waiting'),
+            episode=ep.id,
+            note=f"circuit breaker: {','.join(blocked_stages)}" if circuit_breaker else ('QA pass' if ok else f'{len(blockers)} blocker(s)'),
+        )
+    if metrics_path is not None or (loop_dir is None and out_path is None):
+        sched = load_schedule(active_loop_dir)
+        _log_metric({
+            'timestamp': now,
+            'episode_id': ep.id,
+            'slug': ep.slug,
+            'model': sched.get('omp_model', 'claude-opus-5-6'),
+            'thinking': sched.get('omp_thinking', 'medium'),
+            'ok': ok,
+            'circuit_breaker': circuit_breaker,
+            'retake_counts': retake_counts,
+            'blocker_count': len(blockers),
+        }, metrics_path=metrics_path)
     return result
 
 
@@ -733,6 +898,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser('status', help='Show private channel sync and daily brief status')
 
+    p_resume = sub.add_parser('resume', help='Show resumable checkpoint state for an episode slug')
+    p_resume.add_argument('--slug', required=True, help='Episode slug')
+    p_resume.add_argument('--json', action='store_true', dest='as_json')
+
     p_sched = sub.add_parser('schedule', help='Show or register daily Windows Task Scheduler trigger')
     p_sched.add_argument('--time', default='08:00', dest='time_hhmm', help='Daily start time HH:MM (24h)')
     p_sched.add_argument('--agent-cmd', default='', help='Optional headless agent CLI command to chain after prepare')
@@ -747,6 +916,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == 'prepare':
         brief = prepare_daily_brief(skip_pull=args.skip_pull)
+        _emit_hb('OMP', 'research_radar', 'done', note=f"Prepared brief {brief['date']}")
         if args.as_json:
             print(json.dumps(brief, indent=2))
         else:
@@ -771,6 +941,18 @@ def main(argv: list[str] | None = None) -> int:
         for b in res['blockers']:
             print(f'  BLOCKER: {b}')
         return 0 if res['ok'] else 1
+    if cmd == 'resume':
+        st = load_pipeline_state(args.slug)
+        if args.as_json:
+            print(json.dumps(st, indent=2))
+        else:
+            print(f"Pipeline state for {st['slug']} (circuit_breaker={st['circuit_breaker']}):")
+            for stage in PIPELINE_STAGES:
+                info = st['stages'][stage]
+                print(f"  {stage:14} {info['status']:8} {info.get('note', '')}")
+            if st['retake_counts']:
+                print(f"Retake counts: {st['retake_counts']}")
+        return 0
     if cmd == 'status':
         _print_status(DEFAULT_LOOP_DIR, channel_sync.DEFAULT_CHANNELS, channel_sync.DEFAULT_HISTORY)
         return 0

@@ -197,6 +197,14 @@ def update_variant(
     if run.get('status') == 'drafting' and all(v.get('storyboard_path') or v.get('hook') for v in run['variants']):
         run['status'] = 'awaiting_judge'
     write_json(_run_path(run['slug'], pipeline_dir), run)
+    if pipeline_dir == DEFAULT_PIPELINE_DIR:
+        try:
+            import daily_loop
+            import review_studio
+            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
+            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
+        except Exception:
+            pass
     return run
 
 
@@ -242,6 +250,14 @@ def score_variant(
     if run.get('status') != 'promoted':
         run['status'] = 'judged' if all(isinstance(v.get('review'), dict) for v in run['variants']) else 'awaiting_judge'
     write_json(_run_path(run['slug'], pipeline_dir), run)
+    if pipeline_dir == DEFAULT_PIPELINE_DIR:
+        try:
+            import daily_loop
+            import review_studio
+            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
+            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
+        except Exception:
+            pass
     return run
 
 
@@ -282,6 +298,14 @@ def promote_winner(
     }
     write_json(_run_path(run['slug'], pipeline_dir), run)
     write_json(pipeline_dir / run['slug'] / 'winner.json', winner)
+    if pipeline_dir == DEFAULT_PIPELINE_DIR:
+        try:
+            import daily_loop
+            import review_studio
+            daily_loop.update_pipeline_stage(run['slug'], 'winner_81', 'done', f"Variant {target_id} ({review['total_score']}/100)")
+            review_studio.emit_heartbeat('OMP', 'test_pipeline', 'done', episode=run['slug'], note=f"Promoted {target_id} ({review['total_score']}/100)")
+        except Exception:
+            pass
     return {'run': run, 'winner': winner}
 
 
@@ -321,6 +345,14 @@ def approve_scripts(
         run['status'] = 'scripts_approved'
     run['updated_at'] = now
     write_json(_run_path(run['slug'], pipeline_dir), run)
+    if pipeline_dir == DEFAULT_PIPELINE_DIR:
+        try:
+            import daily_loop
+            import review_studio
+            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
+            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
+        except Exception:
+            pass
     return run
 
 
@@ -352,6 +384,14 @@ def add_editor_note(
     run['editor_notes'] = notes
     run['updated_at'] = _now_iso()
     write_json(_run_path(run['slug'], pipeline_dir), run)
+    if pipeline_dir == DEFAULT_PIPELINE_DIR:
+        try:
+            import daily_loop
+            import review_studio
+            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
+            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
+        except Exception:
+            pass
     return run
 
 
@@ -389,6 +429,7 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
     run = load_run(slug, pipeline_dir=pipeline_dir)
     lines = [
         f"# Screenplay Judge - Stage 1 Text Gate ({run['slug']} | niche: {run['niche']})",
+        '**Isolation rule:** Run in a **fresh context** with zero writer reasoning or prior draft chat. Judge only the text below.',
         'Read all drafted scripts as **TEXT ONLY** (zero storyboard rendering yet). Cut the weakest 5 and approve ONLY the **Top 3 screenplays** to move forward to visual storyboards.',
         '',
         '## Scripts to Evaluate',
@@ -424,6 +465,7 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
     )
     lines = [
         f"# TikTok Brain Rotter Storyboard Judge ({run['slug']} | niche: {run['niche']})",
+        '**Isolation rule:** Run in a **fresh context** seeing only the images, hooks, and playbook below (never the writer\'s intent or rationale).',
         stage_note,
         'Follow `.agents/skills/tiktok-scroll-judge/SKILL.md`.',
         'Act like an impatient doomscrolling viewer with a 0.8-second attention span. Swipe immediately at slow intros, dark/muddy frames, or generic setups.',
@@ -463,6 +505,7 @@ def build_post_render_judge_prompt(
     target = video_path or f'review/{run["slug"]}/TikTok.mp4'
     lines = [
         f"# Post-Render TikTok Brain Rotter -> Video Editor Notes ({run['slug']} | niche: {run['niche']})",
+        '**Isolation rule:** Run in a **fresh context** inspecting only the decoded MP4 frames, contact sheets, and burned-in captions.',
         'Follow Phase 2 of `.agents/skills/tiktok-scroll-judge/SKILL.md` alongside `.agents/skills/video-critic/SKILL.md`.',
         f'Inspect the actual rendered cut `{target}` (especially `0.0s`, `1.0s`, `3.0s`, `video_review.py` contact sheets, burned-in captions, pacing, and audio climax timing).',
         '',

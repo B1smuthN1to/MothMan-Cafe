@@ -38,3 +38,14 @@ Apply traditional animation principles to rigid Roblox-style limbs without break
 ## 3. Concrete timing recipes
 
 Read [references/recipes.md](references/recipes.md) for exact 30 fps frame counts, key poses, easings, and contact rules across all 14 standard story actions (walk, run, sit/stand, turn, reach, door, carry, phone, lamp switch, look back/up, wake up, fear/shock/relief, stumble/fall, physical contact).
+
+## Reference motion breakdown checklist
+
+When studying a reference clip solely for movement mechanics (never copying plot or copyrighted choreography), isolate the specific beat (`t0` -> `t1`, 30 fps frames) and record a compact row in `studio/Roblox Studio/qa/<slug>-motion-ref.md`:
+
+```text
+beat | duration (frames @ 30fps) | origin joint | planted contacts | weight shift | key easing & lag | original adaptation
+```
+
+- **Four mechanical phases:** anticipation frames opposite the action, core action origin joint + limb arc, planted contacts + pelvis weight transfer, and follow-through/lag (`2-5f`) + landing hold.
+- **Horror timing & creatures:** measure stillness duration before/after turns, asymmetric stops vs fast recoils (`ease_in_expo`), footfall order, spine roll/compression, and head-lock stabilization.

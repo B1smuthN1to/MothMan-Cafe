@@ -27,7 +27,7 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 ## Phase 1: Pre-Render Self-Iteration (Script Writer <-> Brain Rotter)
 
 1. Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) alongside recent channel stats. That file auto-syncs real channel hits (`>=3x` median) and flops (`<0.5x` median) inside `<!-- OUTCOMES_START --> ... <!-- OUTCOMES_END -->` so scores calibrate against actual viewer behavior, not opinions alone.
-2. Score all 8 variants (A-H) side-by-side using the 100-point rubric above (`studio.cmd src/test_pipeline.py score ...`).
+2. Score the **Top 3 Screenplay-Judge-approved variants** side-by-side in a fresh context using the 100-point rubric above (`studio.cmd src/test_pipeline.py score ...`).
 3. **Verdicts and Gate:**
    - **`81-100` (`VIRAL_CANDIDATE`, strictly `> 80`):** Strong scroll-stop and payoff. Eligible to approve and promote to full production.
    - **`60-80` (`REVISE`):** Not strong enough to render yet. Blocked from promotion; send concrete surgical fix notes back to the Script Writer on the top 2 variants (exact weak opening line, dead middle beat, or flat ending) and re-score until one clears `> 80` (`81+`).

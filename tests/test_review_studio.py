@@ -239,27 +239,70 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertNotIn('without approving, rendering or publishing', rich[key])
             self.assertEqual(rich['seed'], 'Found footage from the trestle.')
 
+    def test_stale_watchdog_and_scorecard_and_disabled_skills_prompt(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            act_path = root / 'activity.json'
+            act_path.write_text(json.dumps({
+                'version': 1,
+                'harnesses': {
+                    'Claude': {
+                        'stage': 'animation_qa',
+                        'status': 'running',
+                        'episode': 'ep-1',
+                        'tier': 'balanced',
+                        'note': 'Old run',
+                        'updated_at': '2020-01-01T00:00:00Z',
+                    }
+                },
+            }), encoding='utf-8')
+            snap = review_studio._harness_snapshot(act_path, stale_minutes=20)
+            claude = next(h for h in snap if h['harness'] == 'Claude')
+            self.assertEqual(claude['status'], 'stale')
+            self.assertTrue(claude['stale'])
+
+            metrics_path = root / 'run-metrics.jsonl'
+            metrics_path.write_text('\n'.join([
+                json.dumps({'model': 'claude-opus-5-6', 'thinking': 'medium', 'ok': True, 'circuit_breaker': False, 'retake_counts': {}}),
+                json.dumps({'model': 'claude-opus-5-6', 'thinking': 'medium', 'ok': False, 'circuit_breaker': True, 'retake_counts': {'motion': 3}}),
+                json.dumps({'model': 'claude-sonnet-5-6', 'thinking': 'low', 'ok': True, 'circuit_breaker': False, 'retake_counts': {}}),
+            ]) + '\n', encoding='utf-8')
+            card = review_studio.build_scorecard(metrics_path)
+            self.assertEqual(card[0]['model'], 'claude-sonnet-5-6')
+            self.assertEqual(card[0]['pass_rate_pct'], 100.0)
+            opus = next(r for r in card if r['model'] == 'claude-opus-5-6')
+            self.assertEqual(opus['runs'], 2)
+            self.assertEqual(opus['circuit_breakers'], 1)
+            self.assertEqual(opus['avg_retakes'], 1.5)
+
+            prompt = review_studio.build_stage_prompt('model_rig', episode_id='ep-1', routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertIn('Disabled skills (do NOT load or use):', prompt['text'])
+            self.assertIn('roblox-studio-engine', prompt['text'])
+            self.assertIn('claude-opus-5-6 / medium', prompt['text'])
+
     def test_skills_one_click_toggle(self):
         with TemporaryDirectory() as tmp:
             presets_file = Path(tmp) / 'presets.json'
             with mock.patch.object(review_skills, 'PRESETS', presets_file):
                 listed = review_skills.dispatch('list', {})
                 target = next(s for s in listed['skills'] if s['id'] == 'roblox-studio-engine')
-                self.assertTrue(target['enabled'])
+                self.assertFalse(target['enabled'])
+                self.assertIn('roblox-studio-engine', review_skills.disabled_skill_ids(presets_file))
+                self.assertIn('roblox-rigging', review_skills.disabled_skill_ids(presets_file))
 
-                off = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
-                updated = next(s for s in off['skills'] if s['id'] == 'roblox-studio-engine')
-                self.assertFalse(updated['enabled'])
-                with self.assertRaises(ValueError):
-                    review_skills.get('roblox-studio-engine')
+                on = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
+                updated = next(s for s in on['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertTrue(updated['enabled'])
+                self.assertTrue(review_skills.get('roblox-studio-engine')['enabled'])
 
                 with self.assertRaises(ValueError):
                     review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
 
-                on = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': off['revision']})
-                restored = next(s for s in on['skills'] if s['id'] == 'roblox-studio-engine')
-                self.assertTrue(restored['enabled'])
-                self.assertTrue(review_skills.get('roblox-studio-engine')['enabled'])
+                off = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': on['revision']})
+                restored = next(s for s in off['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertFalse(restored['enabled'])
+                with self.assertRaises(ValueError):
+                    review_skills.get('roblox-studio-engine')
 
     def test_loop_run_now_and_schedule_state(self):
         with TemporaryDirectory() as tmp:

@@ -16,6 +16,7 @@ from uuid import uuid4
 import channel_metrics
 import channel_sync
 import daily_loop
+import review_skills
 from review_store import read_json, write_json
 import test_pipeline
 
@@ -25,10 +26,13 @@ ACTIVITY_FILE = ROOT / 'work' / 'harness-activity.json'
 ROUTING_FILE = ROOT / 'work' / 'agent-routing.json'
 HANDOFF_FILE = ROOT / 'work' / 'script-handoff.json'
 OMP_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'omp-run.log'
+METRICS_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'run-metrics.jsonl'
+STALE_HEARTBEAT_MINUTES = 20
 
 DEFAULT_OMP_MODEL = 'claude-opus-5-6'
 DEFAULT_OMP_THINKING = 'medium'
 VALID_OMP_THINKING = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
+DEFAULT_TIER_MODELS = dict(daily_loop.TIER_MODEL_DEFAULTS)
 
 _OMP_LOCK = threading.Lock()
 _OMP_PROC = None
@@ -472,22 +476,102 @@ def _last_sync_history(history_path: Path, limit: int = 5) -> list[dict]:
     return out
 
 
-def _harness_snapshot(activity_path: Path) -> list[dict]:
+def _parse_iso_age_minutes(ts: str) -> float | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(ts).replace('Z', '+00:00'))
+        return (datetime.now(timezone.utc) - dt).total_seconds() / 60.0
+    except ValueError:
+        return None
+
+
+def _harness_snapshot(activity_path: Path, *, omp_running: bool | None = None, stale_minutes: float = STALE_HEARTBEAT_MINUTES) -> list[dict]:
     raw = _load_activity(activity_path)['harnesses']
     names = list(KNOWN_HARNESSES) + [k for k in sorted(raw) if k not in KNOWN_HARNESSES]
     out = []
     for name in names:
         rec = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        status = rec.get('status', 'idle') if rec.get('status') in VALID_STATUSES else 'idle'
+        updated_at = rec.get('updated_at', '')
+        stale = False
+        if status == 'running':
+            age = _parse_iso_age_minutes(updated_at)
+            if age is not None and age >= stale_minutes:
+                status = 'stale'
+                stale = True
+            elif name == 'OMP' and omp_running is False and age is not None and age >= 1.0:
+                status = 'stale'
+                stale = True
         out.append({
             'harness': name,
             'stage': rec.get('stage', 'idle'),
             'episode': rec.get('episode', ''),
-            'status': rec.get('status', 'idle') if rec.get('status') in VALID_STATUSES else 'idle',
+            'status': status,
+            'stale': stale,
             'tier': rec.get('tier', '') if rec.get('tier') in ('', *VALID_TIERS) else '',
             'note': rec.get('note', ''),
-            'updated_at': rec.get('updated_at', ''),
+            'updated_at': updated_at,
         })
     return out
+
+
+def build_scorecard(metrics_path: Path = METRICS_LOG_FILE) -> list[dict]:
+    """Aggregate per-model/thinking QA gate metrics into a compact scorecard."""
+    if not metrics_path.is_file():
+        return []
+    buckets: dict[tuple[str, str], dict] = {}
+    for line in metrics_path.read_text(encoding='utf-8').splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        model = str(row.get('model') or 'unknown').strip()
+        thinking = str(row.get('thinking') or 'medium').strip()
+        key = (model, thinking)
+        b = buckets.setdefault(key, {
+            'model': model,
+            'thinking': thinking,
+            'runs': 0,
+            'passed': 0,
+            'circuit_breakers': 0,
+            'total_retakes': 0,
+        })
+        b['runs'] += 1
+        if row.get('ok'):
+            b['passed'] += 1
+        if row.get('circuit_breaker'):
+            b['circuit_breakers'] += 1
+        b['total_retakes'] += sum(int(v) for v in (row.get('retake_counts') or {}).values())
+    out = []
+    for b in buckets.values():
+        runs = max(1, b['runs'])
+        out.append({
+            **b,
+            'pass_rate_pct': round((b['passed'] / runs) * 100, 1),
+            'avg_retakes': round(b['total_retakes'] / runs, 2),
+        })
+    out.sort(key=lambda r: (r['pass_rate_pct'], -r['avg_retakes'], r['runs']), reverse=True)
+    return out
+
+
+def emit_heartbeat(
+    harness: str,
+    stage: str,
+    status: str,
+    *,
+    episode: str = '',
+    tier: str = '',
+    note: str = '',
+    activity_path: Path = ACTIVITY_FILE,
+) -> None:
+    """Best-effort CLI heartbeat writer that never interrupts production runs."""
+    try:
+        _update_harness(activity_path, harness=harness, stage=stage, status=status, episode=episode, tier=tier, note=note)
+    except Exception:
+        pass
 
 
 def build_state(
@@ -533,6 +617,7 @@ def build_state(
         *(p.get('niche', 'horror') for p in pipeline_runs),
     })
     handoff = read_json(handoff_path, None)
+    omp_info = _omp_status(loop_dir / 'omp-run.log')
     return {
         'niches': niches,
         'channels': channels,
@@ -542,8 +627,10 @@ def build_state(
         'latest_brief': _latest_brief(loop_dir),
         'radar': radar,
         'pipeline_runs': pipeline_runs,
-        'harnesses': _harness_snapshot(activity_path),
+        'harnesses': _harness_snapshot(activity_path, omp_running=omp_info['running']),
         'routing': _load_routing(routing_path),
+        'tier_models': dict(DEFAULT_TIER_MODELS),
+        'scorecard': build_scorecard(loop_dir / 'run-metrics.jsonl'),
         'stage_order': list(_STAGE_ORDER),
         'known_harnesses': list(KNOWN_HARNESSES),
         'schedule': daily_loop.schedule_command(
@@ -552,7 +639,7 @@ def build_state(
             apply=False,
             loop_dir=loop_dir,
         ),
-        'omp': _omp_status(loop_dir / 'omp-run.log'),
+        'omp': omp_info,
         'handoff': handoff,
     }
 
@@ -614,11 +701,12 @@ def build_stage_prompt(
     if stage not in _STAGE_ORDER:
         raise ValueError(f'Unknown stage {stage!r}.')
     routing = _load_routing(routing_path)[stage]
+    tier_cfg = DEFAULT_TIER_MODELS.get(routing['tier'], DEFAULT_TIER_MODELS['balanced'])
     clean_niche = _clean_niche(niche)
     ep = _clean_text(episode_id, 80) or '<ID>'
     brief = _latest_brief(loop_dir)
     lines = [
-        f"# Delegated Stage: {_STAGE_LABELS[stage]} ({routing['harness']} | tier: {routing['tier']})",
+        f"# Delegated Stage: {_STAGE_LABELS[stage]} ({routing['harness']} | tier: {routing['tier']} -> {tier_cfg['model']} / {tier_cfg['thinking']})",
         f"Niche: `{clean_niche}` | Episode: `{ep}`",
         '',
         '## Live status heartbeat (run at start & finish)',
@@ -628,6 +716,12 @@ def build_stage_prompt(
         '## Scope',
         _STAGE_INSTRUCTIONS[stage].replace('<ID>', ep),
     ]
+    try:
+        disabled = review_skills.disabled_skill_ids()
+        if disabled:
+            lines.extend(['', f"Disabled skills (do NOT load or use): `{', '.join(disabled)}`."])
+    except Exception:
+        pass
     if brief and stage in ('research_radar', 'script'):
         lines.extend([
             '',

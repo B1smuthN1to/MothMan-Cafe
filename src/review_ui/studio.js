@@ -503,8 +503,27 @@
   }
 
   function viewAgents(ctx) {
-    const { harnesses, routing, stageOrder, knownHarnesses } = ctx;
+    const { harnesses, routing, stageOrder, knownHarnesses, scorecard } = ctx;
+    const scoreRows = (scorecard || []).length
+      ? `<div style="overflow:auto"><table class="studio-table">
+          <thead><tr><th>Model</th><th>Effort</th><th>Runs</th><th>Pass Rate</th><th>Avg Retakes</th><th>Circuit Breakers</th></tr></thead>
+          <tbody>
+            ${scorecard.map(r => `<tr>
+              <td><strong>${esc(r.model)}</strong></td>
+              <td class="studio-mono">${esc(r.thinking)}</td>
+              <td class="studio-mono">${esc(r.runs)}</td>
+              <td><span class="st-pill ${r.pass_rate_pct >= 80 ? 'st-done' : (r.pass_rate_pct >= 50 ? 'st-waiting' : 'st-blocked')}">${esc(r.pass_rate_pct)}%</span></td>
+              <td class="studio-mono">${esc(r.avg_retakes)}</td>
+              <td class="studio-mono">${esc(r.circuit_breakers)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table></div>`
+      : '<div class="studio-empty">No QA gate metrics logged yet. Runs populate this automatically via <code>daily_loop.py gate</code>.</div>';
     return `
+      <div class="studio-section">
+        <h3><span>Model &amp; Harness Scorecard</span><span class="studio-mono">Auto-logged from run-metrics.jsonl</span></h3>
+        ${scoreRows}
+      </div>
       <div class="studio-section">
         <h3><span>Live Harnesses</span><span class="studio-mono">Updates via review_studio.py heartbeat</span></h3>
         <div class="studio-grid">
@@ -574,6 +593,7 @@
       brief: state.latest_brief,
       harnesses: state.harnesses || [],
       routing: state.routing || {},
+      scorecard: state.scorecard || [],
       stageOrder: state.stage_order || [],
       knownHarnesses: state.known_harnesses || ['Antigravity', 'Claude', 'OMP', 'Freehand'],
       lastSync: (state.sync_history || [])[0],

@@ -45,7 +45,7 @@ Save cards privately in `work/pitch-options.json`. Append to the JSON array with
 - `twist`: pay off an earlier visible clue. A victory or sacrifice can work better than a scare outside horror.
 - `notes`: suggest a length or part count, what each follow-up resolves, atmosphere and a music direction. Give each part at least 60 seconds and a payoff of its own. Keep music optional and separate from the TikTok cut.
 
-Recommend a favorite with a reason. Stop for the creator to compare, combine or shortlist. Selection authorizes scripting only, not production.
+Recommend a favorite with a reason. **Mode split:** In explicit manual-gate mode, stop for the creator to compare, combine or shortlist (selection authorizes scripting only, not production). In default Autonomous-to-Review / daily-loop mode, feed 8 variants straight into the Screenplay Judge (`approve-scripts`) without pausing.
 
 ### Script routing
 
@@ -57,7 +57,7 @@ Recommend a favorite with a reason. Stop for the creator to compare, combine or 
 
 ### Reference and feedback videos
 
-- For movement mechanics, anticipation, weight transfer, foot/hand contacts, creature gaits, or horror stillness timing, use `.agents/skills/motion-reference-researcher/SKILL.md` (do not duplicate story research for motion-only studies).
+- For movement mechanics, anticipation, weight transfer, foot/hand contacts, creature gaits, or horror stillness timing, use the **Reference motion breakdown checklist** in `.agents/skills/animation-craft/SKILL.md` (do not duplicate story research for motion-only studies).
 - Start with any moments the creator flagged. Otherwise sample the hook, a reaction and the payoff. Save only useful observations in the private research or QA note: `timestamp | observed detail | intended effect | change to test`.
 - For pictures, compare framing, silhouette, eyes and mouth, caption size and contrast side by side at phone size. For sound, compare equal-length reads at similar loudness and note pace, pauses and emphasis. Never identify a voice provider from pitch alone.
 - If only captions, a still or metadata are available, say so. Do not claim to have seen or heard more. Turn feedback into a short numbered list of fixes and check the affected moments before another full render.
@@ -85,4 +85,4 @@ Before locking narration, run a tight spoken-prose pass using [references/prose-
 - **Spoken voice exemplar anchoring:** Lock 2-3 reference lines per speaker (rhythm, contraction habit, register) and hold that voice steady through the climax so speakers never flatten into generic trailer prose.
 - **Separated Private Beat State Ledger:** Track `cue | place | light/prop state | who knows what` in private episode notes outside the script so stage directions never leak into narration or captions, and hand the ledger forward to `directing-craft` and `video-critic`.
 
-Stop for script approval before running `studio.cmd src/audio.py <id>` or building scenes.
+**Mode split:** In explicit manual-gate mode, stop for script approval before running `studio.cmd src/audio.py <id>` or building scenes. In Autonomous-to-Review / daily-loop mode, proceed after Screenplay Judge + Brain Rotter `81+` + fresh-context cold read pass and stop strictly at `review/<slug>/`.

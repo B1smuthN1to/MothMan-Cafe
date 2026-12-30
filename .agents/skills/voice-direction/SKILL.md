@@ -18,4 +18,4 @@ Use only the chosen cue, available duration, approved directions, and attached e
 
 - Give the evidence, exact pronunciation or delivery change, what stays fixed, a comparison check, and the next human decision. Use native controls only when the chosen model supports them; name descriptive requests and local processing separately.
 - Compare the same excerpt at matched loudness with one variable changed. Check every word, overrun, clipping, and caption timing; confirm estimated timings against the actual take. Playback speed is not independent pitch control.
-- Stop for the creator to pick a take. Never overwrite a recording or grant production approval.
+- **Mode split:** In manual mode, stop for the creator to pick a take (never overwrite a recording or grant production approval). In Autonomous-to-Review / daily-loop mode, pick the sharpest audition take automatically and stop strictly at `review/<slug>/`.

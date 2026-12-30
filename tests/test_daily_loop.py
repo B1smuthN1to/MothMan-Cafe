@@ -524,6 +524,8 @@ class DailyLoopTests(unittest.TestCase):
                     monster_slug='kaiju-rig',
                     telemetry_path=good_tel,
                     monsters_path=vault_path,
+                    loop_dir=root / 'loop',
+                    metrics_path=root / 'metrics.jsonl',
                 )
                 self.assertTrue(ok_res['ok'])
                 self.assertEqual(ok_res['blockers'], [])
@@ -534,6 +536,8 @@ class DailyLoopTests(unittest.TestCase):
                     monster_slug='missing-rig',
                     telemetry_path=bad_tel,
                     monsters_path=vault_path,
+                    loop_dir=root / 'loop',
+                    metrics_path=root / 'metrics.jsonl',
                 )
                 self.assertFalse(bad_res['ok'])
                 self.assertTrue(bad_res['retake_recommended'])
@@ -583,6 +587,8 @@ class DailyLoopTests(unittest.TestCase):
                 missing_res = daily_loop.run_quality_gate(
                     episode_id='release-test',
                     require_release=True,
+                    loop_dir=root / 'loop',
+                    metrics_path=root / 'metrics.jsonl',
                 )
                 self.assertFalse(missing_res['ok'])
                 self.assertTrue(any('release:' in b for b in missing_res['blockers']))
@@ -597,6 +603,8 @@ class DailyLoopTests(unittest.TestCase):
                 ok_res = daily_loop.run_quality_gate(
                     episode_id='release-test',
                     require_release=True,
+                    loop_dir=root / 'loop',
+                    metrics_path=root / 'metrics.jsonl',
                 )
                 self.assertTrue(ok_res['ok'])
                 self.assertTrue(ok_res['checks']['release']['ok'])
@@ -636,6 +644,43 @@ class DailyLoopTests(unittest.TestCase):
                 rec_labels, rec_count = check_mod.check_script(rec_ep)
                 self.assertEqual(rec_count, 2)
                 self.assertTrue(rec_labels)
+
+    def test_circuit_breaker_and_resumable_state(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loop_dir = root / 'loop'
+            metrics_path = root / 'metrics.jsonl'
+            ep = stories.Episode(
+                id='cb-test', title='CB-Test', part=None, duration=65,
+                script=[(0, 'Line one.'), (20, 'Line two.'), (40, 'Line three.')],
+                scene_module='missing_scene.py', sound_key='cb-test', style='analog',
+                opening_policy='free', require_town_hook=False,
+            )
+            with (
+                mock.patch.object(daily_loop, 'ROOT', root),
+                mock.patch.object(stories, 'get_episode', return_value=ep),
+                mock.patch.object(stories, 'review_dir', return_value=root / 'review' / 'CB-Test'),
+                mock.patch('check.check_script', return_value=(['LINE ONE'], 6)),
+            ):
+                r1 = daily_loop.run_quality_gate(episode_id='cb-test', loop_dir=loop_dir, metrics_path=metrics_path)
+                self.assertFalse(r1['circuit_breaker'])
+                self.assertTrue(r1['retake_recommended'])
+                r2 = daily_loop.run_quality_gate(episode_id='cb-test', loop_dir=loop_dir, metrics_path=metrics_path)
+                self.assertFalse(r2['circuit_breaker'])
+                r3 = daily_loop.run_quality_gate(episode_id='cb-test', loop_dir=loop_dir, metrics_path=metrics_path)
+                self.assertTrue(r3['circuit_breaker'])
+                self.assertFalse(r3['retake_recommended'])
+                self.assertIn('model', r3['blocked_stages'])
+                self.assertTrue(Path(r3['escalation_file']).is_file())
+
+            st = daily_loop.load_pipeline_state('CB-Test', loop_dir)
+            self.assertEqual(st['retake_counts']['model'], 3)
+            self.assertTrue(st['circuit_breaker'])
+            daily_loop.update_pipeline_stage('CB-Test', 'scripts_top3', 'done', 'A,C,H', loop_dir=loop_dir)
+            reloaded = daily_loop.load_pipeline_state('CB-Test', loop_dir)
+            self.assertEqual(reloaded['stages']['scripts_top3']['status'], 'done')
+            self.assertTrue(metrics_path.is_file())
+            self.assertEqual(len(metrics_path.read_text(encoding='utf-8').splitlines()), 3)
 
 
 if __name__ == '__main__':
