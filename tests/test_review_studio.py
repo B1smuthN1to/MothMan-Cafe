@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import threading
 import unittest
@@ -311,10 +313,34 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertEqual(imp['imported']['kind'], 'overview')
             self.assertEqual(imp['state']['daily_overview']['tiktok']['total_views'], 5000)
 
+    def test_user_env_restores_studio_orig_vars(self):
+        tools_cache = str(review_studio.ROOT / '.tools' / 'cache')
+        base = {
+            'HOME': str(review_studio.ROOT / '.tools' / 'home'),
+            'USERPROFILE': str(review_studio.ROOT / '.tools' / 'home'),
+            'APPDATA': str(review_studio.ROOT / '.tools' / 'home' / 'Roaming'),
+            'LOCALAPPDATA': str(review_studio.ROOT / '.tools' / 'home' / 'Local'),
+            'XDG_CACHE_HOME': tools_cache,
+            'STUDIO_ORIG_USERPROFILE': r'C:\Users\tester',
+            'STUDIO_ORIG_APPDATA': r'C:\Users\tester\AppData\Roaming',
+            'STUDIO_ORIG_LOCALAPPDATA': r'C:\Users\tester\AppData\Local',
+        }
+        env = review_studio._user_env(base)
+        self.assertEqual(env['USERPROFILE'], r'C:\Users\tester')
+        self.assertEqual(env['HOME'], r'C:\Users\tester')
+        self.assertEqual(env['APPDATA'], r'C:\Users\tester\AppData\Roaming')
+        self.assertEqual(env['LOCALAPPDATA'], r'C:\Users\tester\AppData\Local')
+        self.assertNotIn('XDG_CACHE_HOME', env)
+
+        with_home = dict(base, STUDIO_ORIG_HOME=r'C:\Users\custom-home')
+        env2 = review_studio._user_env(with_home)
+        self.assertEqual(env2['HOME'], r'C:\Users\custom-home')
+
     def test_omp_start_log_stop_lifecycle(self):
         class FakeProc:
             def __init__(self, cmd, **kwargs):
                 self.cmd = cmd
+                self.kwargs = kwargs
                 self.pid = 42424
                 self._rc = None
                 if kwargs.get('stdout'):
@@ -347,16 +373,40 @@ class ReviewStudioTests(unittest.TestCase):
                 handoff_path=root / 'handoff.json',
                 pipeline_dir=root / 'test-pipeline',
             )
-            with mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'):
-                res = review_studio.dispatch('omp_start', {'skip_pull': True, 'model': 'opus', 'prewalk': True, '_popen': fake_popen}, **kw)
+            fake_env = {
+                'HOME': str(review_studio.ROOT / '.tools' / 'home'),
+                'USERPROFILE': str(review_studio.ROOT / '.tools' / 'home'),
+                'STUDIO_ORIG_USERPROFILE': r'C:\Users\tester',
+                'XDG_CACHE_HOME': str(review_studio.ROOT / '.tools' / 'cache'),
+            }
+            with (
+                mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'),
+                mock.patch.dict('review_studio.os.environ', fake_env, clear=False),
+            ):
+                # Default console launch (opus 5.6, medium thinking, real user env)
+                res = review_studio.dispatch('omp_start', {'skip_pull': True, '_popen': fake_popen}, **kw)
                 self.assertTrue(res['omp']['running'])
                 self.assertEqual(res['omp']['pid'], 42424)
-                self.assertIn('--model', captured[0].cmd)
-                self.assertIn('opus', captured[0].cmd)
-                self.assertIn('--prewalk', captured[0].cmd)
-                self.assertIn('OMP fake started', res['omp']['log_tail'])
+                self.assertEqual(res['omp']['model'], 'claude-opus-5-6')
+                self.assertEqual(res['omp']['thinking'], 'medium')
+                p0 = captured[0]
+                self.assertIn('--model', p0.cmd)
+                self.assertIn('claude-opus-5-6', p0.cmd)
+                self.assertIn('--thinking', p0.cmd)
+                self.assertIn('medium', p0.cmd)
+                self.assertIn('--prewalk', p0.cmd)
+                self.assertEqual(p0.kwargs['env']['USERPROFILE'], r'C:\Users\tester')
+                self.assertEqual(p0.kwargs['env']['HOME'], r'C:\Users\tester')
+                self.assertNotIn('XDG_CACHE_HOME', p0.kwargs['env'])
+                if os.name == 'nt':
+                    self.assertEqual(res['omp']['mode'], 'console')
+                    self.assertEqual(p0.kwargs.get('creationflags'), subprocess.CREATE_NEW_CONSOLE)
+                    self.assertNotIn('stdout', p0.kwargs)
+                    self.assertEqual(res['omp']['log_tail'], '')
                 omp_h = next(h for h in res['state']['harnesses'] if h['harness'] == 'OMP')
                 self.assertEqual(omp_h['status'], 'running')
+                self.assertIn('claude-opus-5-6', omp_h['note'])
+                self.assertIn('medium', omp_h['note'])
 
                 with self.assertRaisesRegex(ValueError, 'already running'):
                     review_studio.dispatch('omp_start', {'skip_pull': True, '_popen': fake_popen}, **kw)
@@ -368,6 +418,14 @@ class ReviewStudioTests(unittest.TestCase):
                         self.assertIn('42424', mock_kill.call_args[0][0])
                     omp_h2 = next(h for h in stopped['state']['harnesses'] if h['harness'] == 'OMP')
                     self.assertEqual(omp_h2['status'], 'idle')
+
+                # Headless log-capture fallback when new_console=False
+                res_log = review_studio.dispatch('omp_start', {'skip_pull': True, 'new_console': False, '_popen': fake_popen}, **kw)
+                self.assertTrue(res_log['omp']['running'])
+                self.assertEqual(res_log['omp']['mode'], 'log')
+                self.assertIn('OMP fake started', res_log['omp']['log_tail'])
+                with mock.patch('review_studio.subprocess.run'):
+                    review_studio.dispatch('omp_stop', {}, **kw)
             review_studio._OMP_PROC = None
             review_studio._OMP_LOG_FH = None
 

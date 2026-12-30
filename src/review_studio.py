@@ -26,10 +26,17 @@ ROUTING_FILE = ROOT / 'work' / 'agent-routing.json'
 HANDOFF_FILE = ROOT / 'work' / 'script-handoff.json'
 OMP_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'omp-run.log'
 
+DEFAULT_OMP_MODEL = 'claude-opus-5-6'
+DEFAULT_OMP_THINKING = 'medium'
+VALID_OMP_THINKING = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
+
 _OMP_LOCK = threading.Lock()
 _OMP_PROC = None
 _OMP_LOG_FH = None
 _OMP_LAST_EXIT: int | None = None
+_OMP_MODE: str = 'console'
+_OMP_MODEL: str = DEFAULT_OMP_MODEL
+_OMP_THINKING: str = DEFAULT_OMP_THINKING
 
 KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand')
 VALID_STATUSES = ('idle', 'running', 'waiting', 'blocked', 'done')
@@ -78,6 +85,26 @@ def _tail_text(path: Path, max_bytes: int = 8000) -> str:
         return ''
 
 
+def _user_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Restore the user's real profile env vars so external CLIs find existing logins."""
+    env = dict(os.environ if base_env is None else base_env)
+    for k, v in list(env.items()):
+        if k.startswith('STUDIO_ORIG_') and v:
+            env[k.removeprefix('STUDIO_ORIG_')] = v
+    if env.get('STUDIO_ORIG_USERPROFILE') and not env.get('STUDIO_ORIG_HOME'):
+        env['HOME'] = env['USERPROFILE']
+    xdg = env.get('XDG_CACHE_HOME', '')
+    if xdg:
+        tools_root = (ROOT / '.tools').resolve()
+        try:
+            xdg_path = Path(xdg).resolve()
+            if xdg_path == tools_root or tools_root in xdg_path.parents:
+                env.pop('XDG_CACHE_HOME', None)
+        except OSError:
+            pass
+    return env
+
+
 def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
     global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
     with _OMP_LOCK:
@@ -100,61 +127,88 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
                     except OSError:
                         pass
                     _OMP_LOG_FH = None
-        return {
-            'running': running,
-            'pid': pid,
-            'exit_code': exit_code,
-            'log_file': str(log_path),
-            'log_tail': _tail_text(log_path),
-        }
+        mode = _OMP_MODE
+        model = _OMP_MODEL
+        thinking = _OMP_THINKING
+    return {
+        'running': running,
+        'pid': pid,
+        'exit_code': exit_code,
+        'mode': mode,
+        'model': model,
+        'thinking': thinking,
+        'log_file': str(log_path),
+        'log_tail': '' if mode == 'console' else _tail_text(log_path),
+    }
 
 
 def start_omp(
     prompt_file: Path,
     *,
-    model: str = 'opus',
+    model: str = DEFAULT_OMP_MODEL,
+    thinking: str = DEFAULT_OMP_THINKING,
     prewalk: bool = True,
+    new_console: bool = True,
     log_path: Path = OMP_LOG_FILE,
     activity_path: Path = ACTIVITY_FILE,
     popen=subprocess.Popen,
 ) -> dict:
-    """Launch Claude inside OMP on prompt_file in the background with manual Stop control."""
-    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
+    """Launch Claude inside OMP on prompt_file using the user's real PC login."""
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT, _OMP_MODE, _OMP_MODEL, _OMP_THINKING
     status = _omp_status(log_path)
     if status['running']:
         raise ValueError(f"OMP is already running (PID {status['pid']}). Stop it before starting another run.")
     omp_bin = shutil.which('omp')
     if not omp_bin:
         raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
-    clean_model = _clean_text(model, 60) or 'opus'
-    cmd = [omp_bin, '--model', clean_model]
+    clean_model = _clean_text(model, 80) or DEFAULT_OMP_MODEL
+    clean_thinking = _clean_text(thinking, 20).lower() or DEFAULT_OMP_THINKING
+    if clean_thinking not in VALID_OMP_THINKING:
+        raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
+    cmd = [omp_bin, '--model', clean_model, '--thinking', clean_thinking]
     if prewalk:
         cmd.append('--prewalk')
     cmd.append(f'@{prompt_file}')
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_fh = log_path.open('w', encoding='utf-8', errors='replace')
-    try:
+    env = _user_env()
+    if new_console and os.name == 'nt':
+        mode = 'console'
+        log_fh = None
         proc = popen(
             cmd,
             cwd=str(ROOT),
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
+            env=env,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
         )
-    except Exception:
-        log_fh.close()
-        raise
+    else:
+        mode = 'log'
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_fh = log_path.open('w', encoding='utf-8', errors='replace')
+        try:
+            proc = popen(
+                cmd,
+                cwd=str(ROOT),
+                env=env,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+            )
+        except Exception:
+            log_fh.close()
+            raise
     with _OMP_LOCK:
         _OMP_PROC = proc
         _OMP_LOG_FH = log_fh
         _OMP_LAST_EXIT = None
+        _OMP_MODE = mode
+        _OMP_MODEL = clean_model
+        _OMP_THINKING = clean_thinking
     _update_harness(
         activity_path,
         harness='OMP',
         stage='autonomous_loop',
         status='running',
         tier='balanced',
-        note=f'Running {clean_model} (PID {getattr(proc, "pid", "?")})',
+        note=f'Running {clean_model} ({clean_thinking}, PID {getattr(proc, "pid", "?")})',
     )
     return _omp_status(log_path)
 
@@ -620,12 +674,16 @@ def dispatch(
             fetcher=fetcher,
         )
         prompt_path = Path(brief['files']['agent_prompt'])
-        model = _clean_text(body.get('model', 'opus'), 60) or 'opus'
+        model = _clean_text(body.get('model', DEFAULT_OMP_MODEL), 80) or DEFAULT_OMP_MODEL
+        thinking = _clean_text(body.get('thinking', DEFAULT_OMP_THINKING), 20) or DEFAULT_OMP_THINKING
         prewalk = bool(body.get('prewalk', True))
+        new_console = bool(body.get('new_console', True))
         omp_info = start_omp(
             prompt_path,
             model=model,
+            thinking=thinking,
             prewalk=prewalk,
+            new_console=new_console,
             log_path=loop_dir / 'omp-run.log',
             activity_path=activity_path,
             popen=body.get('_popen', subprocess.Popen),

@@ -9,6 +9,8 @@
   let scheduleInfo = null;
   let loading = false;
   let pollTimer = null;
+  let ompModel = 'claude-opus-5-6';
+  let ompThinking = 'medium';
 
   const call = (action, body = {}) => api('/api/studio/' + action, body);
   const activeNiche = () => (nicheFilter === 'all' ? 'horror' : nicheFilter);
@@ -85,12 +87,30 @@
           <div class="studio-bar-group">
             ${ompRunning
               ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop Claude (OMP)</button>`
-              : `<button class="btn primary" id="st-omp-start" type="button">Start Claude (OMP)</button>`}
+              : `<select id="st-omp-model" aria-label="OMP model" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
+                  <option value="claude-opus-5-6"${ompModel === 'claude-opus-5-6' ? ' selected' : ''}>Opus 5.6</option>
+                  <option value="claude-opus-5-5"${ompModel === 'claude-opus-5-5' ? ' selected' : ''}>Opus 5.5</option>
+                  <option value="claude-opus-4-7"${ompModel === 'claude-opus-4-7' ? ' selected' : ''}>Opus 4.7</option>
+                  <option value="opus"${ompModel === 'opus' ? ' selected' : ''}>Latest Opus</option>
+                </select>
+                <select id="st-omp-thinking" aria-label="OMP thinking effort" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 8px;font-size:.82rem">
+                  <option value="low"${ompThinking === 'low' ? ' selected' : ''}>Low</option>
+                  <option value="medium"${ompThinking === 'medium' ? ' selected' : ''}>Medium</option>
+                  <option value="high"${ompThinking === 'high' ? ' selected' : ''}>High</option>
+                  <option value="max"${ompThinking === 'max' ? ' selected' : ''}>Max</option>
+                </select>
+                <button class="btn primary" id="st-omp-start" type="button">Start Claude (OMP)</button>`}
             <button class="btn ghost" id="st-run-now" type="button">Prepare Brief Only</button>
             <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
           </div>
         </div>
-        ${(ompRunning || (omp && omp.log_tail)) ? `<div class="studio-card" style="gap:6px">
+        ${ompRunning && omp.mode === 'console' ? `<div class="studio-card" style="gap:4px">
+          <div class="studio-card-head">
+            <span class="studio-mono"><strong>Claude (OMP) Terminal Active</strong> · ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)} · PID ${esc(omp.pid || '?')}</span>
+          </div>
+          <div class="studio-mono">Claude (OMP) is open in a separate terminal window (PID ${esc(omp.pid || '?')}, ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)}). Watch or interact in that window, or click Stop Claude (OMP) to close it.</div>
+        </div>` : ''}
+        ${((ompRunning && omp.mode !== 'console') || (omp && omp.log_tail)) ? `<div class="studio-card" style="gap:6px">
           <div class="studio-card-head">
             <span class="studio-mono"><strong>Live Claude (OMP) Log</strong>${omp.exit_code != null && !ompRunning ? ` · exited (${esc(omp.exit_code)})` : ''}</span>
             <button class="btn ghost" id="st-omp-refresh" type="button" style="padding:2px 8px;font-size:.74rem">Refresh Log</button>
@@ -446,11 +466,13 @@
         } catch {}
       }, 3000);
     }
+    on('#st-omp-model', 'onchange', e => { ompModel = e.target.value; });
+    on('#st-omp-thinking', 'onchange', e => { ompThinking = e.target.value; });
     on('#st-omp-start', 'onclick', async () => {
       try {
-        const res = await call('omp_start', { model: 'opus', prewalk: true });
+        const res = await call('omp_start', { model: ompModel, thinking: ompThinking, prewalk: true, new_console: true });
         state = res.state;
-        toast(`Started Claude (OMP) PID ${res.omp?.pid || '?'}`);
+        toast(`Opened Claude (OMP) terminal (${ompModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
         paint(container);
       } catch (e) { err(e); }
     });
