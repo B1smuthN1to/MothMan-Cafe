@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+import daily_loop
 import review_studio
 import test_pipeline
 
@@ -185,6 +187,25 @@ class TestPipelineTests(unittest.TestCase):
             res = review_studio.dispatch('pipeline_promote', {'slug': 'office-ghost'}, **kw)
             self.assertEqual(res['winner']['variant']['id'], 'B')
             self.assertEqual(res['state']['pipeline_runs'][0]['status'], 'promoted')
+
+
+    def test_default_runs_report_each_step_and_checkpoint_only_finished_stages(self):
+        with TemporaryDirectory() as tmp, \
+                patch.object(test_pipeline, 'DEFAULT_PIPELINE_DIR', Path(tmp)), \
+                patch.object(daily_loop, 'update_pipeline_stage') as stage, \
+                patch.object(review_studio, 'emit_heartbeat') as beat:
+            kw = {'pipeline_dir': Path(tmp)}
+            test_pipeline.create_run('pier-test', niche='horror', concept='Foghorn answers back', **kw)
+            test_pipeline.update_variant('pier-test', 'A', hook='The horn said my name.', **kw)
+            test_pipeline.score_variant('pier-test', 'A', scroll_stop=18, hook_punch=18, pacing_resets=17, phone_clarity=17, payoff_rewatch=17, **kw)
+            test_pipeline.add_editor_note('pier-test', '4.0s', 'Too dark', 'Lift the key', **kw)
+            stage.assert_not_called()
+            self.assertEqual([c.args[1:3] for c in beat.call_args_list], [('script', 'running'), ('storyboard_judge', 'done'), ('render_critic', 'running')])
+            self.assertIn('87/100', beat.call_args_list[1].kwargs['note'])
+
+            test_pipeline.approve_scripts('pier-test', 'A,B,C', **kw)
+            test_pipeline.promote_winner('pier-test', 'A', **kw)
+            self.assertEqual([c.args[1:3] for c in stage.call_args_list], [('scripts_top3', 'done'), ('winner_81', 'done')])
 
 
 if __name__ == '__main__':

@@ -84,6 +84,18 @@ def _recompute_ranking(run: dict) -> dict:
     return run
 
 
+def _report(slug: str, activity: str, status: str, note: str, *, tier: str = '', checkpoint: tuple[str, str] | None = None) -> None:
+    """Show progress in the Review App. A (stage, note) checkpoint marks a finished daily-loop stage."""
+    import daily_loop
+    import review_studio
+    if checkpoint:
+        try:
+            daily_loop.update_pipeline_stage(slug, checkpoint[0], 'done', checkpoint[1])
+        except OSError as exc:
+            print(f'Warning: could not save the {checkpoint[0]} checkpoint: {exc}')
+    review_studio.emit_heartbeat('OMP', activity, status, episode=slug, tier=tier, note=note)
+
+
 def load_run(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> dict:
     path = _run_path(slug, pipeline_dir)
     data = read_json(path, None)
@@ -198,13 +210,7 @@ def update_variant(
         run['status'] = 'awaiting_judge'
     write_json(_run_path(run['slug'], pipeline_dir), run)
     if pipeline_dir == DEFAULT_PIPELINE_DIR:
-        try:
-            import daily_loop
-            import review_studio
-            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
-            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
-        except Exception:
-            pass
+        _report(run['slug'], 'script', 'running', f"Variant {var['id']} updated")
     return run
 
 
@@ -251,13 +257,7 @@ def score_variant(
         run['status'] = 'judged' if all(isinstance(v.get('review'), dict) for v in run['variants']) else 'awaiting_judge'
     write_json(_run_path(run['slug'], pipeline_dir), run)
     if pipeline_dir == DEFAULT_PIPELINE_DIR:
-        try:
-            import daily_loop
-            import review_studio
-            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
-            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
-        except Exception:
-            pass
+        _report(run['slug'], 'storyboard_judge', 'done', f"Variant {var['id']}: {total}/100 {_verdict(total)}")
     return run
 
 
@@ -299,13 +299,8 @@ def promote_winner(
     write_json(_run_path(run['slug'], pipeline_dir), run)
     write_json(pipeline_dir / run['slug'] / 'winner.json', winner)
     if pipeline_dir == DEFAULT_PIPELINE_DIR:
-        try:
-            import daily_loop
-            import review_studio
-            daily_loop.update_pipeline_stage(run['slug'], 'winner_81', 'done', f"Variant {target_id} ({review['total_score']}/100)")
-            review_studio.emit_heartbeat('OMP', 'test_pipeline', 'done', episode=run['slug'], note=f"Promoted {target_id} ({review['total_score']}/100)")
-        except Exception:
-            pass
+        summary = f"{target_id} ({review['total_score']}/100)"
+        _report(run['slug'], 'test_pipeline', 'done', f'Promoted {summary}', checkpoint=('winner_81', f'Variant {summary}'))
     return {'run': run, 'winner': winner}
 
 
@@ -346,13 +341,7 @@ def approve_scripts(
     run['updated_at'] = now
     write_json(_run_path(run['slug'], pipeline_dir), run)
     if pipeline_dir == DEFAULT_PIPELINE_DIR:
-        try:
-            import daily_loop
-            import review_studio
-            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
-            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
-        except Exception:
-            pass
+        _report(run['slug'], 'screenplay_judge', 'done', f"Top {len(selected)}: {','.join(selected)}", tier='lightweight', checkpoint=('scripts_top3', ','.join(selected)))
     return run
 
 
@@ -385,13 +374,7 @@ def add_editor_note(
     run['updated_at'] = _now_iso()
     write_json(_run_path(run['slug'], pipeline_dir), run)
     if pipeline_dir == DEFAULT_PIPELINE_DIR:
-        try:
-            import daily_loop
-            import review_studio
-            daily_loop.update_pipeline_stage(run['slug'], 'scripts_top3', 'done', ','.join(selected))
-            review_studio.emit_heartbeat('OMP', 'screenplay_judge', 'done', episode=run['slug'], tier='lightweight', note=f"Top {len(selected)}: {','.join(selected)}")
-        except Exception:
-            pass
+        _report(run['slug'], 'render_critic', 'done' if resolved else 'running', f"Editor note {notes[-1]['timestamp']}: {clean_issue}")
     return run
 
 
