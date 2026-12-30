@@ -160,8 +160,8 @@
         <div class="pipeline-flow" aria-label="Automated flow">
           <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
           <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
-          <div class="pf-step"><strong>3. 3x Scripts &amp; Boards</strong><span>Variants A / B / C</span></div>
-          <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score 0-100 (&gt;=75)</span></div>
+          <div class="pf-step"><strong>3. 8x Scripts &amp; Boards</strong><span>Variants A - H</span></div>
+          <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score &gt;80 (81+)</span></div>
           <div class="pf-step"><strong>5. Model &amp; Motion QA</strong><span>Max 2 retakes</span></div>
           <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>${autoChainOn ? 'Approve -> auto-starts next video' : 'Human publish gate'}</span></div>
         </div>
@@ -254,7 +254,7 @@
     const { pipelineRuns } = ctx;
     return `
       <div class="studio-section">
-        <h3><span>3-Variant Storyboard Gate</span><span class="studio-mono">Score A/B/C with TikTok Brain Rotter before full render</span></h3>
+        <h3><span>8-Variant Storyboard Gate</span><span class="studio-mono">Score A-H with TikTok Brain Rotter (must score &gt;80 / 81+ to promote)</span></h3>
         <div class="studio-list">
           ${pipelineRuns.map(run => `<div class="studio-card" style="gap:10px">
             <div class="studio-card-head">
@@ -266,7 +266,7 @@
               <div class="studio-bar-group">
                 <button class="btn ghost" type="button" data-pipe-prompt="variants" data-pipe-slug="${esc(run.slug)}">Build Prompt</button>
                 <button class="btn primary" type="button" data-pipe-prompt="judge" data-pipe-slug="${esc(run.slug)}">Brain Rotter Prompt</button>
-                <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.leader_id && run.status !== 'promoted' ? '' : 'disabled'}>Promote Winner</button>
+                <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.ready_to_promote && run.status !== 'promoted' ? '' : 'disabled'} title="Only winners scoring above 80 (81+) can be promoted">Promote Winner</button>
               </div>
             </div>
             ${run.concept ? `<div class="muted" style="font-size:.84rem">${esc(run.concept)}</div>` : ''}
@@ -284,14 +284,15 @@
                 </div>`;
               }).join('')}
             </div>
-          </div>`).join('') || '<div class="studio-empty">No 3-variant test runs yet. Start one below before spending render time.</div>'}
+          </div>`).join('') || '<div class="studio-empty">No 8-variant test runs yet. Start one below before spending render time.</div>'}
         </div>
         <details class="st-drawer" ${pipelineRuns.length ? '' : 'open'}>
-          <summary>Start a new 3-variant run</summary>
+          <summary>Start a new 8-variant run</summary>
           <form class="studio-form" id="st-pipe-form">
             <label>Run slug<input name="slug" placeholder="pier-signal-test" required></label>
             <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
-            <label style="grid-column:span 2">Concept<input name="concept" placeholder="Core premise to spin into A/B/C variants"></label>
+            <label>Variants<input name="count" type="number" min="2" max="10" value="8"></label>
+            <label style="grid-column:span 2">Concept<input name="concept" placeholder="Core premise to spin into A-H variants"></label>
             <button class="btn primary" type="submit">Create Run</button>
           </form>
         </details>
@@ -299,7 +300,7 @@
           <summary>Manual quick-score a variant</summary>
           <form class="studio-form" id="st-score-form">
             <label>Slug<input name="slug" placeholder="run slug" required></label>
-            <label>Variant<select name="variant"><option>A</option><option>B</option><option>C</option></select></label>
+            <label>Variant<select name="variant">${['A','B','C','D','E','F','G','H','I','J'].map(v => `<option>${v}</option>`).join('')}</select></label>
             <label>Scroll stop<input name="scroll_stop" type="number" min="0" max="20" value="15"></label>
             <label>Hook punch<input name="hook_punch" type="number" min="0" max="20" value="15"></label>
             <label>Pacing<input name="pacing_resets" type="number" min="0" max="20" value="15"></label>
@@ -654,7 +655,7 @@
 
     on('#st-pipe-form', 'onsubmit', async e => {
       e.preventDefault();
-      try { state = await call('pipeline_create', Object.fromEntries(new FormData(e.target))); toast('3-variant run created'); paint(container); }
+      try { state = await call('pipeline_create', Object.fromEntries(new FormData(e.target))); toast('8-variant run created'); paint(container); }
       catch (ex) { err(ex); }
     });
     on('#st-score-form', 'onsubmit', async e => {

@@ -1,4 +1,4 @@
-"""Pre-production 3-variant test pipeline with TikTok Brain Rotter storyboard scoring."""
+"""Pre-production 8-variant test pipeline with TikTok Brain Rotter storyboard scoring."""
 from __future__ import annotations
 
 import argparse
@@ -11,8 +11,9 @@ from review_store import read_json, write_json
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PIPELINE_DIR = ROOT / 'work' / 'test-pipeline'
-VIRAL_PASS_SCORE = 75
+VIRAL_PASS_SCORE = 81
 SWIPE_CUTOFF = 60
+DEFAULT_VARIANT_COUNT = 8
 RUBRIC_KEYS = ('scroll_stop', 'hook_punch', 'pacing_resets', 'phone_clarity', 'payoff_rewatch')
 DEFAULT_LENSES = {
     'A': 'Shock / Visual Threat Frame-1',
@@ -20,6 +21,11 @@ DEFAULT_LENSES = {
     'C': 'POV Immersion / Twist Payoff',
     'D': 'Contrarian / Reverse Reveal',
     'E': 'Audio-First Cold Open',
+    'F': 'Ticking-Clock Countdown Stake',
+    'G': 'Uncanny Detail Close-Up',
+    'H': 'Social Dilemma / Comment Debate',
+    'I': 'Found-Footage / Tape Evidence',
+    'J': 'False-Safety Escalation Flip',
 }
 
 
@@ -36,8 +42,8 @@ def _validate_slug(slug: str) -> str:
 
 def _validate_variant_id(variant_id: str) -> str:
     clean = str(variant_id or '').strip().upper()
-    if not re.fullmatch(r'[A-E]', clean):
-        raise ValueError(f'Invalid variant ID {variant_id!r}: expected one of A, B, C, D, E.')
+    if not re.fullmatch(r'[A-J]', clean):
+        raise ValueError(f'Invalid variant ID {variant_id!r}: expected one of A through J.')
     return clean
 
 
@@ -55,7 +61,7 @@ def _run_path(slug: str, pipeline_dir: Path) -> Path:
 
 
 def _verdict(score: int) -> str:
-    if score >= 78:
+    if score >= VIRAL_PASS_SCORE:
         return 'VIRAL_CANDIDATE'
     if score >= SWIPE_CUTOFF:
         return 'REVISE'
@@ -105,14 +111,14 @@ def create_run(
     *,
     niche: str = 'horror',
     concept: str = '',
-    count: int = 3,
+    count: int = DEFAULT_VARIANT_COUNT,
     pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
 ) -> dict:
-    """Create a private multi-variant test run (default 3 distinct storyboard variants A/B/C)."""
+    """Create a private multi-variant test run (default 8 distinct script + storyboard variants A-H)."""
     clean_slug = _validate_slug(slug)
     n = int(count)
-    if not 2 <= n <= 5:
-        raise ValueError('Variant count must be between 2 and 5.')
+    if not 2 <= n <= 10:
+        raise ValueError('Variant count must be between 2 and 10.')
     ids = list(DEFAULT_LENSES.keys())[:n]
     now = _now_iso()
     run = {
@@ -248,10 +254,10 @@ def promote_winner(
     review = var.get('review')
     if not isinstance(review, dict):
         raise ValueError(f'Variant {target_id} has not been scored yet.')
-    if int(review['total_score']) < SWIPE_CUTOFF and not force:
+    if int(review['total_score']) < VIRAL_PASS_SCORE and not force:
         raise ValueError(
             f"Variant {target_id} scored {review['total_score']}/100 ({review['verdict']}). "
-            'Revise or rebuild instead of rendering a SWIPE_PAST storyboard (pass force=True to override).'
+            f'Score must be above 80 ({VIRAL_PASS_SCORE}+) to approve for full production (pass force=True to override).'
         )
     now = _now_iso()
     run['winner_id'] = target_id
@@ -262,7 +268,7 @@ def promote_winner(
         'niche': run['niche'],
         'concept': run['concept'],
         'promoted_at': now,
-        'forced': bool(force and int(review['total_score']) < SWIPE_CUTOFF),
+        'forced': bool(force and int(review['total_score']) < VIRAL_PASS_SCORE),
         'variant': var,
         'next_step': 'Full production to review/<slug>/ only (never auto-approve or auto-publish).',
     }
@@ -273,26 +279,29 @@ def promote_winner(
 
 def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
     run = load_run(slug, pipeline_dir=pipeline_dir)
+    n = len(run['variants'])
+    vid_list = '|'.join(v['id'] for v in run['variants'])
     lines = [
-        f"# 3-Variant Storyboard Builder ({run['slug']} | niche: {run['niche']})",
+        f"# {n}-Variant Script & Storyboard Builder ({run['slug']} | niche: {run['niche']})",
         f"Concept: {run['concept'] or '(fill from daily brief)'}",
         '',
-        'Build ONLY lightweight Frame-1 + storyboard previews (NO full MP4 renders yet) for each variant:',
+        'Draft distinct script hooks/outlines and lightweight Frame-1 + storyboard previews (NO TTS audio or full MP4 renders yet) for each variant:',
     ]
     for v in run['variants']:
-        lines.append(f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, and twist payoff.")
+        lines.append(f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, script angle, and twist payoff.")
     lines.extend([
         '',
         'After saving each variant preview image (`frame1-hook.png` + `storyboard.jpg`), register it with:',
-        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <A|B|C> --hook "..." --summary "..." --frame1 "<path>" --storyboard "<path>"`',
+        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --frame1 "<path>" --storyboard "<path>"`',
         '',
-        'Token-efficiency rules: reuse approved Monster Vault rigs/sets, keep each variant materially different (not paraphrases), and stop before full rendering.',
+        'Token-efficiency rules: reuse approved Monster Vault rigs/sets, keep each variant materially different (not paraphrases), and stop before full audio/rendering.',
     ])
     return '\n'.join(lines)
 
 
 def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
     run = load_run(slug, pipeline_dir=pipeline_dir)
+    vid_list = '|'.join(v['id'] for v in run['variants'])
     lines = [
         f"# TikTok Brain Rotter Storyboard Judge ({run['slug']} | niche: {run['niche']})",
         'Follow `.agents/skills/tiktok-scroll-judge/SKILL.md`.',
@@ -310,11 +319,11 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '',
         '## Score each variant (0-20 per axis, total 0-100)',
         'Axes: `scroll_stop`, `hook_punch`, `pacing_resets`, `phone_clarity`, `payoff_rewatch`.',
-        'Bands: `78+ VIRAL_CANDIDATE` | `60-77 REVISE` | `<60 SWIPE_PAST`.',
+        f'Bands: `{VIRAL_PASS_SCORE}+ VIRAL_CANDIDATE (>80 pass)` | `60-80 REVISE` | `<60 SWIPE_PAST`.',
         'Record every variant using:',
-        f'`studio.cmd src/test_pipeline.py score --slug {run["slug"]} --variant <A|B|C> --scroll-stop N --hook-punch N --pacing-resets N --phone-clarity N --payoff-rewatch N --verdict "<brutal 1-line take>"`',
+        f'`studio.cmd src/test_pipeline.py score --slug {run["slug"]} --variant <{vid_list}> --scroll-stop N --hook-punch N --pacing-resets N --phone-clarity N --payoff-rewatch N --verdict "<brutal 1-line take>"`',
         '',
-        f'If the top score is >= {VIRAL_PASS_SCORE}, recommend promoting that winner to full production (`review/<slug>/`). If none hit {VIRAL_PASS_SCORE}, kill or revise them before burning render time.',
+        f'Approve and promote a winner ONLY if its score is strictly above 80 (`>= {VIRAL_PASS_SCORE}/100`). If none score above 80, revise the top 2 variants before burning TTS audio or full render time.',
     ])
     return '\n'.join(lines)
 
@@ -324,11 +333,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--dir', type=Path, default=DEFAULT_PIPELINE_DIR, help='Override work/test-pipeline dir')
     sub = parser.add_subparsers(dest='command')
 
-    p_init = sub.add_parser('init', help='Create a new 3-variant test pipeline run')
+    p_init = sub.add_parser('init', help='Create a new 8-variant test pipeline run')
     p_init.add_argument('--slug', required=True)
     p_init.add_argument('--niche', default='horror')
     p_init.add_argument('--concept', default='')
-    p_init.add_argument('--count', type=int, default=3)
+    p_init.add_argument('--count', type=int, default=DEFAULT_VARIANT_COUNT)
 
     sub.add_parser('list', help='List all test pipeline runs')
 
@@ -360,7 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pro.add_argument('--variant', default='')
     p_pro.add_argument('--force', action='store_true')
 
-    p_pv = sub.add_parser('prompt-variants', help='Print the 3-variant storyboard builder prompt')
+    p_pv = sub.add_parser('prompt-variants', help='Print the 8-variant script and storyboard builder prompt')
     p_pv.add_argument('--slug', required=True)
 
     p_pj = sub.add_parser('prompt-judge', help='Print the TikTok Brain Rotter judge prompt')

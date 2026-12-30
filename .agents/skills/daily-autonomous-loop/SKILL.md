@@ -29,9 +29,9 @@ Use this skill only when the creator invokes the automated daily loop or runs a 
    - Register the episode in private `src/productions/catalog.py` and `src/productions/scores.py`.
    - Run `studio.cmd src/check.py ID` to verify `61s+` duration, caption lengths, hook brevity, and `10-15s` beat resets.
    - Run `studio.cmd src/audio.py ID` and `studio.cmd src/check.py ID --audio`.
-4. **3-Variant Storyboard Test & Brain Rotter Gate (before full render)**
-   - Run `studio.cmd src/test_pipeline.py init --slug <slug>` to create 3 distinct variant hooks/storyboards (A/B/C).
-   - Score each variant's actual `frame1-hook.png` and `storyboard.jpg` with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`). Promote only the winning variant (`>=75/100`) before spending full render time.
+4. **8-Variant Script & Storyboard Test & Brain Rotter Gate (before TTS audio or full render)**
+   - Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight hooks/storyboards (A through H).
+   - Score each variant's actual `frame1-hook.png` and `storyboard.jpg` with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`). Approve and promote ONLY a winner scoring strictly above 80 (`>= 81/100`) before synthesizing TTS audio or spending full render time. If none score above 80, revise the top 2 variants until one clears `> 80`.
 5. **Hard Model Gate (before animating)**
    - Reuse approved assets from `studio.cmd src/monsters.py list` or vetted rigged `.glb`/Blender models. Never build hero creatures from primitive sticks.
    - Verify rig capability (`Rig.inspect` or Blender armature/shape-key check) and inspect one clean model frame before blocking animation.

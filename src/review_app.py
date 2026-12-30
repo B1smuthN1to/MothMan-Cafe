@@ -1796,7 +1796,7 @@ function renderCreatorTab(){
         <div style="flex:1">
           <label>Pipeline</label>
           <select onchange="pcSet('pipeline_mode',this.value)">
-            <option value="auto_review_3x" ${pc.pipeline_mode==='auto_review_3x'?'selected':''}>Auto -&gt; review/ (3 scripts + 3 boards + Brain Rotter)</option>
+            <option value="auto_review_3x" ${pc.pipeline_mode==='auto_review_3x'?'selected':''}>Auto -&gt; review/ (8 scripts + 8 boards + Brain Rotter &gt;80)</option>
             <option value="standard" ${pc.pipeline_mode==='standard'?'selected':''}>Manual human gates</option>
           </select>
         </div>

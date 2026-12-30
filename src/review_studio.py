@@ -947,7 +947,7 @@ def dispatch(
             str(body.get('slug', '')),
             niche=_clean_niche(body.get('niche', 'horror')),
             concept=str(body.get('concept', '')),
-            count=int(body.get('count', 3) or 3),
+            count=int(body.get('count', test_pipeline.DEFAULT_VARIANT_COUNT) or test_pipeline.DEFAULT_VARIANT_COUNT),
             pipeline_dir=pipeline_dir,
         )
         return _state()

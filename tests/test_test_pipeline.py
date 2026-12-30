@@ -1,4 +1,4 @@
-"""Isolated unit tests for the 3-variant test pipeline and TikTok Brain Rotter judge."""
+"""Isolated unit tests for the 8-variant test pipeline and TikTok Brain Rotter judge."""
 from __future__ import annotations
 
 import json
@@ -15,17 +15,14 @@ class TestPipelineTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             pdir = Path(tmp) / 'test-pipeline'
             run = test_pipeline.create_run('pier-test', niche='horror', concept='Foghorn answers back', pipeline_dir=pdir)
-            self.assertEqual([v['id'] for v in run['variants']], ['A', 'B', 'C'])
+            self.assertEqual([v['id'] for v in run['variants']], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])
+            self.assertEqual(run['pass_score'], 81)
             self.assertEqual(run['status'], 'drafting')
 
-            for vid, hook in (
-                ('A', 'A shadow rose beside the dock lights.'),
-                ('B', 'Never answer the horn after midnight.'),
-                ('C', 'My sonar picked up footsteps under the pier.'),
-            ):
+            for vid in ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'):
                 test_pipeline.update_variant(
                     'pier-test', vid,
-                    hook=hook,
+                    hook=f'Hook for variant {vid}.',
                     storyboard_path=f'work/test-pipeline/pier-test/{vid}-board.jpg',
                     frame1_path=f'work/test-pipeline/pier-test/{vid}-f1.png',
                     pipeline_dir=pdir,
@@ -34,7 +31,7 @@ class TestPipelineTests(unittest.TestCase):
             loaded = test_pipeline.load_run('pier-test', pipeline_dir=pdir)
             self.assertEqual(loaded['status'], 'awaiting_judge')
 
-            # Variant A: SWIPE_PAST (45/100)
+            # Variant A: SWIPE_PAST (45/100) -> blocked
             test_pipeline.score_variant(
                 'pier-test', 'A',
                 scroll_stop=9, hook_punch=9, pacing_resets=9, phone_clarity=9, payoff_rewatch=9,
@@ -44,14 +41,26 @@ class TestPipelineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 test_pipeline.promote_winner('pier-test', 'A', pipeline_dir=pdir)
 
-            # Variant B: REVISE (68/100)
-            test_pipeline.score_variant(
+            # Variant B: exactly 80/100 -> REVISE, NOT approved (must be strictly above 80, i.e. 81+)
+            at_80 = test_pipeline.score_variant(
                 'pier-test', 'B',
-                scroll_stop=14, hook_punch=14, pacing_resets=13, phone_clarity=14, payoff_rewatch=13,
-                verdict_note='Hook works but mid-section drags.',
+                scroll_stop=16, hook_punch=16, pacing_resets=16, phone_clarity=16, payoff_rewatch=16,
+                verdict_note='Close, needs stronger Frame 1.',
                 pipeline_dir=pdir,
             )
-            # Variant C: VIRAL_CANDIDATE (87/100)
+            self.assertFalse(at_80['ready_to_promote'])
+            self.assertEqual(next(v for v in at_80['variants'] if v['id'] == 'B')['review']['verdict'], 'REVISE')
+            with self.assertRaisesRegex(ValueError, 'above 80'):
+                test_pipeline.promote_winner('pier-test', 'B', pipeline_dir=pdir)
+
+            # Score remaining variants D-H at 70 and Variant C at 87/100 (VIRAL_CANDIDATE)
+            for vid in ('D', 'E', 'F', 'G', 'H'):
+                test_pipeline.score_variant(
+                    'pier-test', vid,
+                    scroll_stop=14, hook_punch=14, pacing_resets=14, phone_clarity=14, payoff_rewatch=14,
+                    verdict_note='Solid draft.',
+                    pipeline_dir=pdir,
+                )
             judged = test_pipeline.score_variant(
                 'pier-test', 'C',
                 scroll_stop=18, hook_punch=18, pacing_resets=17, phone_clarity=17, payoff_rewatch=17,
@@ -129,7 +138,8 @@ class TestPipelineTests(unittest.TestCase):
             jp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'judge'}, **kw)
             self.assertIn('TikTok Brain Rotter', jp['text'])
             vp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'variants'}, **kw)
-            self.assertIn('3-Variant Storyboard Builder', vp['text'])
+            self.assertIn('8-Variant Script & Storyboard Builder', vp['text'])
+            self.assertEqual(len(st['pipeline_runs'][0]['variants']), 8)
 
             res = review_studio.dispatch('pipeline_promote', {'slug': 'office-ghost'}, **kw)
             self.assertEqual(res['winner']['variant']['id'], 'B')

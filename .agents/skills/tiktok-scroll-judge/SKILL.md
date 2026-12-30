@@ -1,10 +1,10 @@
 ---
 name: tiktok-scroll-judge
-description: Brutal "TikTok Brain Rotter" storyboard judge that scores 3 video variants on scroll-stop power, hook punch, pacing resets, phone clarity, and payoff before full rendering.
+description: Brutal "TikTok Brain Rotter" storyboard judge that scores 8 video variants (A-H) on scroll-stop power, hook punch, pacing resets, phone clarity, and payoff, approving only winners strictly above 80/100 (81+) before full rendering.
 ---
 # TikTok Brain Rotter Storyboard Judge
 
-Use this skill during the 3-variant test pipeline (`src/test_pipeline.py`) before spending time on full renders.
+Use this skill during the 8-variant test pipeline (`src/test_pipeline.py`) before spending time on TTS audio or full renders.
 
 ## Mindset
 
@@ -14,7 +14,7 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 
 - Actually open and inspect each variant's `frame1-hook.png` and `storyboard.jpg`.
 - Never infer visual quality from text descriptions alone. If an image is missing, mark it unavailable and penalize `scroll_stop` and `phone_clarity`.
-- Judge all 3 variants side-by-side so scores reflect real contrast, not grade inflation.
+- Judge all 8 variants (A-H) side-by-side so scores reflect real contrast, not grade inflation.
 
 ## 100-Point Rubric (0-20 per axis)
 
@@ -26,8 +26,8 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 
 ## Verdicts and Gate
 
-- **`78-100` (`VIRAL_CANDIDATE`):** Strong scroll-stop and payoff. Eligible to promote to full render.
-- **`60-77` (`REVISE`):** Decent bone structure, weak hook or mid-beat. Give one surgical fix before rendering.
+- **`81-100` (`VIRAL_CANDIDATE`, strictly `> 80`):** Strong scroll-stop and payoff. Eligible to approve and promote to full production.
+- **`60-80` (`REVISE`):** Not strong enough to render yet. Blocked from promotion; revise the top 2 variants until one clears `> 80` (`81+`).
 - **`0-59` (`SWIPE_PAST`):** Dead on arrival. Block promotion and rebuild.
 
-Record every variant score with `studio.cmd src/test_pipeline.py score ...`. Never promote a `SWIPE_PAST` variant, and never approve or publish a final video cut. Promoting a winner only authorizes full production into `review/<slug>/`.
+Record every variant score with `studio.cmd src/test_pipeline.py score ...`. Only promote a variant scoring strictly above 80 (`>= 81/100`), and never approve or publish a final video cut. Promoting a winner only authorizes full production into `review/<slug>/`.
