@@ -215,12 +215,13 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         '2. Research recent viral videos on TikTok, Instagram Reels, and YouTube Shorts.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
         '4. Draft and validate an original 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with `studio.cmd src/audio.py ID`.\n'
-        '5. **Model Gate:** Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks). Verify rig and inspect a clean model frame before animating.\n'
-        f"6. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
-        '7. **Render & Video Gate:** Render with the fast VHS/EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`). Run:\n'
+        '5. **3-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 3 distinct variant storyboards/Frame-1 hooks (A/B/C), judge them with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and promote only the winner (`>=75/100`) before full rendering.\n'
+        '6. **Model Gate:** Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks). Verify rig and inspect a clean model frame before animating.\n'
+        f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
+        '8. **Render & Video Gate:** Render with the fast VHS/EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`). Run:\n'
         '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4`\n'
         f"   Inspect `video_review.py` contact sheets and auto-retake up to {brief['max_auto_retakes']} times if defects appear.\n"
-        '8. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
+        '9. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
     )
 
 

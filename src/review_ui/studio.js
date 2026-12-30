@@ -43,6 +43,8 @@
     const channels = (state.channels || []).filter(matchNiche);
     const radarChannels = ((state.radar && state.radar.channels) || []).filter(matchNiche);
     const radarIdeas = ((state.radar && state.radar.ideas) || []).filter(matchNiche);
+    const pipelineRuns = (state.pipeline_runs || []).filter(matchNiche);
+    const verdictCls = v => v === 'VIRAL_CANDIDATE' ? 'st-done' : (v === 'REVISE' ? 'st-waiting' : (v === 'SWIPE_PAST' ? 'st-blocked' : ''));
     const metrics = state.metrics || { total_logged: 0, platforms: {} };
     const brief = state.latest_brief;
     const harnesses = state.harnesses || [];
@@ -180,6 +182,62 @@
       </section>
 
       <section class="studio-section">
+        <h3><span>3-Variant Test Pipeline &amp; TikTok Brain Rotter Judge</span><span class="studio-mono">Kill weak storyboards before full render</span></h3>
+        <form class="studio-form" id="st-pipe-form">
+          <label>Run slug<input name="slug" placeholder="pier-signal-test" required></label>
+          <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
+          <label style="grid-column:span 2">Concept<input name="concept" placeholder="Core premise to spin into A/B/C variants"></label>
+          <button class="btn primary" type="submit">Start 3-Variant Run</button>
+        </form>
+        <div class="studio-list">
+          ${pipelineRuns.map(run => `<div class="studio-card">
+            <div class="studio-card-head">
+              <div>
+                <strong>${esc(run.slug)}</strong>
+                <span class="st-pill ${run.status === 'promoted' ? 'st-done' : (run.ready_to_promote ? 'st-running' : 'st-watch')}">${esc(run.status)}</span>
+                <span class="studio-mono">niche=${esc(run.niche)}${run.leader_id ? ` | leader=${esc(run.leader_id)} (${esc(run.leader_score)}/100)` : ''}</span>
+              </div>
+              <div class="studio-bar-group">
+                <button class="btn ghost" type="button" data-pipe-prompt="variants" data-pipe-slug="${esc(run.slug)}">Copy 3-Variant Prompt</button>
+                <button class="btn primary" type="button" data-pipe-prompt="judge" data-pipe-slug="${esc(run.slug)}">Copy Brain Rotter Prompt</button>
+                <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.leader_id && run.status !== 'promoted' ? '' : 'disabled'}>Promote Winner</button>
+              </div>
+            </div>
+            ${run.concept ? `<div class="muted" style="font-size:.82rem">${esc(run.concept)}</div>` : ''}
+            <div class="studio-grid">
+              ${(run.variants || []).map(v => {
+                const rev = v.review;
+                return `<div class="studio-item" style="flex-direction:column;align-items:stretch">
+                  <div class="studio-card-head">
+                    <strong>Variant ${esc(v.id)}</strong>
+                    ${rev ? `<span class="st-pill ${verdictCls(rev.verdict)}">${esc(rev.total_score)}/100 ${esc(rev.verdict)}</span>` : '<span class="st-pill">unscored</span>'}
+                  </div>
+                  <div class="studio-mono">${esc(v.lens || '')}</div>
+                  ${v.hook ? `<div style="font-size:.82rem">"${esc(v.hook)}"</div>` : '<div class="muted" style="font-size:.8rem">Hook pending</div>'}
+                  <div class="studio-mono">${v.frame1_path ? 'frame1=' + esc(v.frame1_path) : 'no frame1'} | ${v.storyboard_path ? 'board=' + esc(v.storyboard_path) : 'no storyboard'}</div>
+                  ${rev?.note ? `<div class="muted" style="font-size:.8rem">Judge: ${esc(rev.note)}</div>` : ''}
+                </div>`;
+              }).join('')}
+            </div>
+          </div>`).join('') || '<div class="muted">No 3-variant test runs yet for this niche. Start one above before rendering full videos.</div>'}
+        </div>
+        <details>
+          <summary class="studio-mono">Manual quick-score a variant</summary>
+          <form class="studio-form" id="st-score-form" style="margin-top:8px">
+            <label>Slug<input name="slug" placeholder="run slug" required></label>
+            <label>Variant<select name="variant"><option>A</option><option>B</option><option>C</option></select></label>
+            <label>Scroll stop<input name="scroll_stop" type="number" min="0" max="20" value="15"></label>
+            <label>Hook punch<input name="hook_punch" type="number" min="0" max="20" value="15"></label>
+            <label>Pacing<input name="pacing_resets" type="number" min="0" max="20" value="15"></label>
+            <label>Phone clarity<input name="phone_clarity" type="number" min="0" max="20" value="15"></label>
+            <label>Payoff<input name="payoff_rewatch" type="number" min="0" max="20" value="15"></label>
+            <label style="grid-column:span 2">Verdict note<input name="verdict_note" placeholder="Why you stayed or swiped"></label>
+            <button class="btn ok" type="submit">Save Score</button>
+          </form>
+        </details>
+      </section>
+
+      <section class="studio-section">
         <h3><span>Live Harness Activity</span><span class="studio-mono">OMP, Antigravity, Claude, Freehand</span></h3>
         <div class="studio-grid">
           ${harnesses.map(h => `<div class="studio-card">
@@ -311,6 +369,35 @@
     container.querySelectorAll('[data-rm-ri]').forEach(btn => btn.onclick = async () => {
       try { state = await call('radar_remove_idea', { id: btn.dataset.rmRi }); paint(container); }
       catch (ex) { err(ex); }
+    });
+    container.querySelector('#st-pipe-form').onsubmit = async e => {
+      e.preventDefault();
+      try { state = await call('pipeline_create', Object.fromEntries(new FormData(e.target))); toast('3-variant run created'); paint(container); }
+      catch (ex) { err(ex); }
+    };
+    container.querySelector('#st-score-form').onsubmit = async e => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target));
+      for (const k of ['scroll_stop', 'hook_punch', 'pacing_resets', 'phone_clarity', 'payoff_rewatch']) body[k] = Number(body[k]);
+      try { state = await call('pipeline_score', body); toast('Brain Rotter score saved'); paint(container); }
+      catch (ex) { err(ex); }
+    };
+    container.querySelectorAll('[data-pipe-prompt]').forEach(btn => btn.onclick = async () => {
+      try {
+        const res = await call('pipeline_prompt', { slug: btn.dataset.pipeSlug, kind: btn.dataset.pipePrompt });
+        promptOut = res.text;
+        promptMeta = `${res.stage} -> ${res.harness} (${res.tier})`;
+        await copy(promptOut, `Copied ${btn.dataset.pipePrompt} prompt`);
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-pipe-promote]').forEach(btn => btn.onclick = async () => {
+      try {
+        const res = await call('pipeline_promote', { slug: btn.dataset.pipePromote });
+        state = res.state;
+        toast(`Promoted Variant ${res.winner?.variant?.id || ''} to full production`);
+        paint(container);
+      } catch (ex) { err(ex); }
     });
     const gen = async (stage, extra = {}) => {
       const episode_id = container.querySelector('#st-prompt-ep')?.value.trim() || '';

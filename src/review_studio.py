@@ -12,6 +12,7 @@ import channel_metrics
 import channel_sync
 import daily_loop
 from review_store import read_json, write_json
+import test_pipeline
 
 ROOT = Path(__file__).resolve().parent.parent
 RADAR_FILE = ROOT / 'work' / 'viral-radar.json'
@@ -198,6 +199,7 @@ def build_state(
     activity_path: Path = ACTIVITY_FILE,
     routing_path: Path = ROUTING_FILE,
     handoff_path: Path = HANDOFF_FILE,
+    pipeline_dir: Path = test_pipeline.DEFAULT_PIPELINE_DIR,
 ) -> dict:
     channels = channel_sync.load_channels(channels_path).get('channels') or []
     for c in channels:
@@ -205,11 +207,13 @@ def build_state(
     profile = channel_metrics.load_profile(profile_path)
     metrics = channel_metrics.generate_report(profile)
     radar = _load_radar(radar_path)
+    pipeline_runs = test_pipeline.list_runs(pipeline_dir=pipeline_dir)
     niches = sorted({
         *DEFAULT_NICHES,
         *(c.get('niche', 'horror') for c in channels),
         *(r.get('niche', 'horror') for r in radar['channels']),
         *(i.get('niche', 'horror') for i in radar['ideas']),
+        *(p.get('niche', 'horror') for p in pipeline_runs),
     })
     handoff = read_json(handoff_path, None)
     return {
@@ -219,6 +223,7 @@ def build_state(
         'sync_history': _last_sync_history(history_path),
         'latest_brief': _latest_brief(loop_dir),
         'radar': radar,
+        'pipeline_runs': pipeline_runs,
         'harnesses': _harness_snapshot(activity_path),
         'routing': _load_routing(routing_path),
         'stage_order': list(_STAGE_ORDER),
@@ -335,6 +340,7 @@ def dispatch(
     activity_path: Path = ACTIVITY_FILE,
     routing_path: Path = ROUTING_FILE,
     handoff_path: Path = HANDOFF_FILE,
+    pipeline_dir: Path = test_pipeline.DEFAULT_PIPELINE_DIR,
     fetcher=None,
 ) -> dict:
     def _state():
@@ -347,6 +353,7 @@ def dispatch(
             activity_path=activity_path,
             routing_path=routing_path,
             handoff_path=handoff_path,
+            pipeline_dir=pipeline_dir,
         )
 
     if action == 'state':
@@ -529,6 +536,62 @@ def dispatch(
             routing_path=routing_path,
             loop_dir=loop_dir,
         )
+
+    if action == 'pipeline_create':
+        test_pipeline.create_run(
+            str(body.get('slug', '')),
+            niche=_clean_niche(body.get('niche', 'horror')),
+            concept=str(body.get('concept', '')),
+            count=int(body.get('count', 3) or 3),
+            pipeline_dir=pipeline_dir,
+        )
+        return _state()
+
+    if action == 'pipeline_update':
+        test_pipeline.update_variant(
+            str(body.get('slug', '')),
+            str(body.get('variant', '')),
+            hook=body.get('hook'),
+            script_summary=body.get('script_summary'),
+            storyboard_path=body.get('storyboard_path'),
+            frame1_path=body.get('frame1_path'),
+            pacing_notes=body.get('pacing_notes'),
+            pipeline_dir=pipeline_dir,
+        )
+        return _state()
+
+    if action == 'pipeline_score':
+        test_pipeline.score_variant(
+            str(body.get('slug', '')),
+            str(body.get('variant', '')),
+            scroll_stop=int(body.get('scroll_stop', 0)),
+            hook_punch=int(body.get('hook_punch', 0)),
+            pacing_resets=int(body.get('pacing_resets', 0)),
+            phone_clarity=int(body.get('phone_clarity', 0)),
+            payoff_rewatch=int(body.get('payoff_rewatch', 0)),
+            verdict_note=str(body.get('verdict_note', '')),
+            reviewer=str(body.get('reviewer', 'TikTok Brain Rotter')),
+            pipeline_dir=pipeline_dir,
+        )
+        return _state()
+
+    if action == 'pipeline_promote':
+        res = test_pipeline.promote_winner(
+            str(body.get('slug', '')),
+            str(body.get('variant', '')),
+            force=bool(body.get('force', False)),
+            pipeline_dir=pipeline_dir,
+        )
+        return {'winner': res['winner'], 'state': _state()}
+
+    if action == 'pipeline_prompt':
+        slug = str(body.get('slug', '')).strip()
+        kind = str(body.get('kind', 'judge')).strip().lower()
+        if kind == 'variants':
+            return {'stage': 'pipeline_variants', 'harness': 'Antigravity', 'tier': 'balanced',
+                    'text': test_pipeline.build_variants_prompt(slug, pipeline_dir=pipeline_dir)}
+        return {'stage': 'pipeline_judge', 'harness': 'Claude', 'tier': 'lightweight',
+                'text': test_pipeline.build_brain_rotter_prompt(slug, pipeline_dir=pipeline_dir)}
 
     raise ValueError(f'Unknown studio action: {action}')
 

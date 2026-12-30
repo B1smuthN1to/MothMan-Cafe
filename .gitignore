@@ -71,6 +71,8 @@
 !/.agents/skills/voice-direction/SKILL.md
 !/.agents/skills/targeted-retake/
 !/.agents/skills/targeted-retake/SKILL.md
+!/.agents/skills/tiktok-scroll-judge/
+!/.agents/skills/tiktok-scroll-judge/SKILL.md
 !/.agents/skills/video-critic/
 !/.agents/skills/video-critic/SKILL.md
 !/.agents/skills/video-critic/references/
@@ -132,6 +134,7 @@
 !/tests/test_review_providers.py
 !/tests/test_review_speech.py
 !/tests/test_review_studio.py
+!/tests/test_test_pipeline.py
 !/tests/test_review_workspace.py
 !/tests/test_review_opening.py
 !/tests/test_review_ui.py
@@ -143,6 +146,7 @@
 !/src/studio_capture.py
 !/src/soundtrack.py
 !/src/stories.py
+!/src/test_pipeline.py
 !/src/three_render.py
 !/src/thumbnail.py
 !/src/video_review.py
