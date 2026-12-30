@@ -682,6 +682,52 @@ class DailyLoopTests(unittest.TestCase):
             self.assertTrue(metrics_path.is_file())
             self.assertEqual(len(metrics_path.read_text(encoding='utf-8').splitlines()), 3)
 
+    def test_postmortem_prompt_and_save_preserves_outcomes_and_lessons(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prof_path = root / 'profile.json'
+            loop_dir = root / 'loop'
+            pb_path = root / 'scroll-judge-playbook.md'
+            channel_metrics.save_profile({
+                'posts': [
+                    {'platform': 'tiktok', 'title': 'Hit One', 'views': 9000, 'duration': 68, 'date': '2026-12-20', 'series_format': 'default'},
+                    {'platform': 'tiktok', 'title': 'Mid One', 'views': 1000, 'duration': 65, 'date': '2026-12-21', 'series_format': 'default'},
+                    {'platform': 'tiktok', 'title': 'Mid Two', 'views': 1000, 'duration': 65, 'date': '2026-12-22', 'series_format': 'default'},
+                    {'platform': 'tiktok', 'title': 'Flop One', 'views': 120, 'duration': 45, 'date': '2026-12-23', 'series_format': 'default'},
+                ]
+            }, prof_path)
+            rep = channel_metrics.generate_report(channel_metrics.load_profile(prof_path))
+            daily_loop.sync_playbook_outcomes(rep, playbook_path=pb_path)
+            pb_path.write_text(pb_path.read_text(encoding='utf-8') + '\n- WIN | Existing lesson stays intact.\n', encoding='utf-8')
+
+            pm = daily_loop.build_postmortem_prompt(profile_path=prof_path, playbook_path=pb_path, loop_dir=loop_dir)
+            self.assertEqual(len(pm['hits']), 1)
+            self.assertEqual(len(pm['flops']), 1)
+            self.assertIn('Hit One', pm['prompt'])
+            self.assertIn('Flop One', pm['prompt'])
+            self.assertIn('save-postmortem', pm['prompt'])
+            self.assertTrue(Path(pm['file']).is_file())
+
+            daily_loop.save_postmortem_findings('- Why Hits Won: clear taboo question in first 2s.', playbook_path=pb_path)
+            txt = pb_path.read_text(encoding='utf-8')
+            self.assertIn('<!-- OUTCOMES_START -->', txt)
+            self.assertIn('<!-- POSTMORTEM_START -->', txt)
+            self.assertIn('Why Hits Won: clear taboo question', txt)
+            self.assertIn('WIN | Existing lesson stays intact.', txt)
+
+            # Updating replaces only the POSTMORTEM block
+            daily_loop.save_postmortem_findings('- Why Hits Won: sharper Frame-1 silhouette.', playbook_path=pb_path)
+            txt2 = pb_path.read_text(encoding='utf-8')
+            self.assertNotIn('clear taboo question', txt2)
+            self.assertIn('sharper Frame-1 silhouette', txt2)
+            self.assertIn('WIN | Existing lesson stays intact.', txt2)
+
+            import review_studio
+            res = review_studio.dispatch('postmortem_prompt', {}, profile_path=prof_path, loop_dir=loop_dir)
+            self.assertEqual(res['stage'], 'hits_vs_flops')
+            self.assertEqual(res['hits'], 1)
+            self.assertEqual(res['flops'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

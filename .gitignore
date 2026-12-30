@@ -7,6 +7,10 @@
 !/requirements.txt
 !/studio.cmd
 !/Open-Review-App.cmd
+!/docs/
+!/docs/index.html
+!/docs/privacy.html
+!/docs/terms.html
 
 !/.agents/
 !/.agents/skills/

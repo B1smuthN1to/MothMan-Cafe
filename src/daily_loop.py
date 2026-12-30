@@ -25,6 +25,8 @@ METRICS_LOG_FILE = DEFAULT_LOOP_DIR / 'run-metrics.jsonl'
 DEFAULT_PLAYBOOK = ROOT / 'studio' / 'Roblox Studio' / 'research' / 'scroll-judge-playbook.md'
 OUTCOMES_START = '<!-- OUTCOMES_START -->'
 OUTCOMES_END = '<!-- OUTCOMES_END -->'
+POSTMORTEM_START = '<!-- POSTMORTEM_START -->'
+POSTMORTEM_END = '<!-- POSTMORTEM_END -->'
 MAX_AUTO_RETAKES = 2
 PIPELINE_STAGES = ('research', 'scripts_top3', 'winner_81', 'audio', 'model', 'motion', 'render', 'release')
 TIER_MODEL_DEFAULTS = {
@@ -272,6 +274,142 @@ def sync_playbook_outcomes(report: dict, *, playbook_path: Path = DEFAULT_PLAYBO
             + block
             + '\n\n## Agent Lessons (WIN / SWIPE)\n'
             '- Add 1-2 concrete WIN or SWIPE lessons after each judged run.\n'
+        )
+    playbook_path.write_text(updated, encoding='utf-8')
+    return playbook_path
+
+
+def _match_local_episode(post: dict) -> dict:
+    """Best-effort match of a logged post against local Episode scripts/media without guessing."""
+    slug_hint = str(post.get('slug') or '').strip().lower()
+    title_low = str(post.get('title') or '').strip().lower()
+    matched = None
+    for ep in getattr(stories, 'EPISODES', {}).values():
+        ep_slug = str(ep.slug or '').lower()
+        ep_title = str(ep.title or '').replace('-', ' ').lower()
+        if (slug_hint and slug_hint in (str(ep.id).lower(), ep_slug)) or (ep_title and ep_title in title_low):
+            matched = ep
+            break
+    if not matched:
+        return {}
+    info: dict = {
+        'episode_id': matched.id,
+        'slug': matched.slug,
+        'duration': matched.duration,
+        'style': getattr(matched, 'style', ''),
+        'opening_hook': matched.script[0][1] if matched.script else '',
+    }
+    for bucket in ('published-videos', 'ready-to-publish', 'review'):
+        folder = ROOT / bucket / matched.slug
+        if folder.is_dir():
+            if (folder / 'thumbnail.png').is_file():
+                info['thumbnail'] = str(folder / 'thumbnail.png')
+            if (folder / 'tiktok-upload.txt').is_file():
+                info['upload_sheet'] = str(folder / 'tiktok-upload.txt')
+            break
+    return info
+
+
+def build_postmortem_prompt(
+    *,
+    profile_path: Path = channel_metrics.DEFAULT_PROFILE,
+    playbook_path: Path = DEFAULT_PLAYBOOK,
+    loop_dir: Path = DEFAULT_LOOP_DIR,
+) -> dict:
+    """Build a fresh-context lightweight Hits vs. Flops Post-Mortem analyst prompt."""
+    profile = channel_metrics.load_profile(profile_path)
+    report = channel_metrics.generate_report(profile)
+    posts = []
+    for plat, info in (report.get('platforms') or {}).items():
+        for post in info.get('recent') or []:
+            posts.append({
+                'platform': plat,
+                'title': str(post.get('title') or '').strip(),
+                'views': int(post.get('views', 0)),
+                'ratio': float(post.get('ratio', 0.0)),
+                'duration': float(post.get('duration', 0.0) or 0.0),
+                'date': str(post.get('date') or ''),
+                'slug': str(post.get('slug') or ''),
+                'local': _match_local_episode(post),
+            })
+    hits = sorted([p for p in posts if p['ratio'] >= 3.0], key=lambda p: (p['ratio'], p['views']), reverse=True)[:5]
+    flops = sorted([p for p in posts if 0.0 < p['ratio'] < 0.5], key=lambda p: (p['ratio'], p['views']))[:5]
+
+    def _fmt(item: dict) -> str:
+        loc = item['local']
+        extra = []
+        if item['duration'] > 0:
+            extra.append(f"{int(round(item['duration']))}s")
+        if loc.get('style'):
+            extra.append(f"style={loc['style']}")
+        if loc.get('opening_hook'):
+            extra.append(f"hook={loc['opening_hook']!r}")
+        if loc.get('thumbnail'):
+            extra.append(f"thumb=`{loc['thumbnail']}`")
+        if loc.get('upload_sheet'):
+            extra.append(f"sheet=`{loc['upload_sheet']}`")
+        suffix = (' | ' + ' | '.join(extra)) if extra else ' | (no local files matched; analyze title/stats only)'
+        return f"- [{item['platform']}] **{item['ratio']:.2f}x** ({item['views']} views) | {item['title']}{suffix}"
+
+    lines = [
+        '# Hits vs. Flops Post-Mortem Analyst (fresh context | tier: lightweight)',
+        '**Isolation rule:** Inspect ONLY the real outcomes and matched local artifacts listed below. Never invent unseen frames, audio, or metrics for unmatched posts.',
+        '',
+        f"## Real Hits (>= 3x median): {len(hits)}",
+        *([_fmt(h) for h in hits] if hits else ['- None logged yet.']),
+        '',
+        f"## Real Flops (< 0.5x median): {len(flops)}",
+        *([_fmt(f) for f in flops] if flops else ['- None logged yet.']),
+        '',
+        '## Compare Hits vs. Flops on 5 concrete axes',
+        '1. **Opening hook / title curiosity gap:** What question, taboo, or stake stops the thumb immediately in Hits vs. falls flat in Flops?',
+        '2. **Frame-1 visual (when `thumb` is present):** Subject clarity, scale, brightness, and emotion on a muted phone screen.',
+        '3. **Topic & series pattern:** Shared lore, sequel momentum, or familiar-vs-uncanny tension driving 3x+ multipliers.',
+        '4. **Runtime & pacing:** Length differences (`61s+` vs shorter) and beat density.',
+        '5. **One concrete next experiment:** State exactly what the next 8-variant batch should double down on AND what pattern to retire.',
+        '',
+        '## Save findings into the shared playbook (required)',
+        'Write a crisp Markdown summary (max 10 bullets: `Why Hits Won`, `Why Flops Died`, `Next Test`) to `work/daily-loop/postmortem.md`, then run:',
+        '`studio.cmd src/daily_loop.py save-postmortem --file work/daily-loop/postmortem.md`',
+        f"This updates `{playbook_path.as_posix()}` without erasing Live Channel Outcomes or Agent Lessons.",
+    ]
+    prompt = '\n'.join(lines) + '\n'
+    loop_dir.mkdir(parents=True, exist_ok=True)
+    out_file = loop_dir / 'postmortem-prompt.md'
+    out_file.write_text(prompt, encoding='utf-8')
+    return {'prompt': prompt, 'hits': hits, 'flops': flops, 'file': str(out_file)}
+
+
+def save_postmortem_findings(markdown_text: str, *, playbook_path: Path = DEFAULT_PLAYBOOK) -> Path:
+    """Persist Hits vs. Flops analysis inside POSTMORTEM markers without erasing outcomes or agent lessons."""
+    body = str(markdown_text or '').strip()
+    if not body:
+        raise ValueError('Post-mortem markdown text cannot be empty.')
+    block = '\n'.join([
+        POSTMORTEM_START,
+        '## Hits vs. Flops Post-Mortem (analyst)',
+        f'_Updated: {_now_iso()}_',
+        '',
+        body,
+        POSTMORTEM_END,
+    ])
+    playbook_path.parent.mkdir(parents=True, exist_ok=True)
+    if playbook_path.is_file():
+        existing = playbook_path.read_text(encoding='utf-8')
+        if POSTMORTEM_START in existing and POSTMORTEM_END in existing:
+            head, rest = existing.split(POSTMORTEM_START, 1)
+            _, tail = rest.split(POSTMORTEM_END, 1)
+            updated = head.rstrip() + '\n\n' + block + '\n' + tail.lstrip('\n')
+        elif OUTCOMES_END in existing:
+            head, tail = existing.split(OUTCOMES_END, 1)
+            updated = head + OUTCOMES_END + '\n\n' + block + '\n' + tail.lstrip('\n')
+        else:
+            updated = existing.rstrip() + '\n\n' + block + '\n'
+    else:
+        updated = (
+            '# Scroll Judge Retention Playbook\n\n'
+            'Shared calibration note read by the Script Writer and TikTok Brain Rotter before every run.\n\n'
+            + block + '\n'
         )
     playbook_path.write_text(updated, encoding='utf-8')
     return playbook_path
@@ -558,6 +696,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         '- **Resumable checkpoints:** Check `studio.cmd src/daily_loop.py resume --slug <slug>` before starting work and skip stages already marked `done` in `work/daily-loop/state-<slug>.json`.\n'
         f"- **Retake circuit breaker:** `daily_loop.py gate` enforces a hard max of `{brief['max_auto_retakes']}` failed retries per stage. If `circuit_breaker: true` is returned, read `work/daily-loop/escalation-<slug>.md`, stop cleanly, and flag for human review.\n\n"
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
+        '1b. **Hits vs. Flops Post-Mortem (when outcomes exist):** If `scroll-judge-playbook.md` has `REAL HITS` / `REAL FLOPS` and no recent `POSTMORTEM` block (or new videos were pulled), spawn a **fresh-context lightweight analyst** (`studio.cmd src/daily_loop.py postmortem`) to diagnose *why* hits won and flops stalled, and save findings via `studio.cmd src/daily_loop.py save-postmortem --file work/daily-loop/postmortem.md` before drafting variants.\n'
         '2. **Cache-first research:** Read `studio/Roblox Studio/research/viral-benchmarks.md` (reuse if `<= 14` days old for this niche) and `work/viral-radar.json` first. Only run fresh web search if the niche is missing or `viral-benchmarks.md` is stale (`> 14` days); append compact hook, pacing, and TikTok song/sound entries (`title + artist/creator` + exact TikTok search phrase) there instead of creating duplicate `<slug>-research.md` files.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
         f"   - **Experimentation level: `{exp['level']}% ({exp['band']})` for `{exp['niche']}`.** {exp['guidance']}\n"
@@ -902,6 +1041,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_resume.add_argument('--slug', required=True, help='Episode slug')
     p_resume.add_argument('--json', action='store_true', dest='as_json')
 
+    p_pm = sub.add_parser('postmortem', help='Generate fresh-context Hits vs. Flops Post-Mortem analyst prompt')
+    p_pm.add_argument('--json', action='store_true', dest='as_json')
+
+    p_spm = sub.add_parser('save-postmortem', help='Save Hits vs. Flops Post-Mortem findings into scroll-judge-playbook.md')
+    p_spm.add_argument('--file', type=Path, default=None, dest='pm_file', help='Markdown file containing findings')
+    p_spm.add_argument('--text', default='', dest='pm_text', help='Inline markdown text')
+
     p_sched = sub.add_parser('schedule', help='Show or register daily Windows Task Scheduler trigger')
     p_sched.add_argument('--time', default='08:00', dest='time_hhmm', help='Daily start time HH:MM (24h)')
     p_sched.add_argument('--agent-cmd', default='', help='Optional headless agent CLI command to chain after prepare')
@@ -952,6 +1098,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {stage:14} {info['status']:8} {info.get('note', '')}")
             if st['retake_counts']:
                 print(f"Retake counts: {st['retake_counts']}")
+        return 0
+    if cmd == 'postmortem':
+        res = build_postmortem_prompt()
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Post-mortem prompt saved: {res['file']} (hits={len(res['hits'])}, flops={len(res['flops'])})")
+            print(res['prompt'])
+        return 0
+    if cmd == 'save-postmortem':
+        content = args.pm_file.read_text(encoding='utf-8') if args.pm_file else args.pm_text
+        saved = save_postmortem_findings(content)
+        print(f'Saved Hits vs. Flops post-mortem -> {saved}')
         return 0
     if cmd == 'status':
         _print_status(DEFAULT_LOOP_DIR, channel_sync.DEFAULT_CHANNELS, channel_sync.DEFAULT_HISTORY)

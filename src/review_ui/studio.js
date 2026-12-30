@@ -400,6 +400,7 @@
                 <option value="views"${perfSort === 'views' ? ' selected' : ''}>Top Views</option>
                 <option value="ratio"${perfSort === 'ratio' ? ' selected' : ''}>Best vs Median</option>
               </select>
+              <button type="button" class="btn ghost" id="st-postmortem">Analyze Hits vs Flops</button>
             </span>
           </h3>
           <div class="studio-mono">Live outcomes auto-sync into <code>scroll-judge-playbook.md</code> on every Pull Stats so the Script Writer and Brain Rotter learn from real views.</div>
@@ -697,6 +698,15 @@
     on('#st-niche', 'onchange', e => { nicheFilter = e.target.value; paint(container); });
     container.querySelectorAll('[data-perf-plat]').forEach(b => b.onclick = () => { perfPlatform = b.dataset.perfPlat; paint(container); });
     on('#st-perf-sort', 'onchange', e => { perfSort = e.target.value; paint(container); });
+    on('#st-postmortem', 'onclick', async () => {
+      try {
+        const res = await call('postmortem_prompt', {});
+        promptOut = res.text || '';
+        promptMeta = `Hits vs Flops Post-Mortem (${res.hits || 0} hits / ${res.flops || 0} flops -> ${res.tier || 'lightweight'})`;
+        if (promptOut) await copy(promptOut, 'Copied Hits vs Flops analyst prompt');
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     if (state?.omp?.running && container.isConnected && S.tab === 'studio') {
       pollTimer = setTimeout(async () => {

@@ -1157,6 +1157,26 @@ def dispatch(
         )
         return {'winner': res['winner'], 'state': _state()}
 
+    if action == 'postmortem_prompt':
+        res = daily_loop.build_postmortem_prompt(
+            profile_path=profile_path,
+            playbook_path=(
+                daily_loop.DEFAULT_PLAYBOOK
+                if profile_path == channel_metrics.DEFAULT_PROFILE
+                else (loop_dir / 'scroll-judge-playbook.md')
+            ),
+            loop_dir=loop_dir,
+        )
+        return {
+            'stage': 'hits_vs_flops',
+            'harness': 'OMP',
+            'tier': 'lightweight',
+            'text': res['prompt'],
+            'hits': len(res['hits']),
+            'flops': len(res['flops']),
+            'file': res['file'],
+        }
+
     if action == 'pipeline_prompt':
         slug = str(body.get('slug', '')).strip()
         kind = str(body.get('kind', 'judge')).strip().lower()
