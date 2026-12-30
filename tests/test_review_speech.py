@@ -235,3 +235,71 @@ class SpeechTests(unittest.TestCase):
         _, captions = speech.accepted(self.ep)[0]
         self.assertLess(len(captions[0][2]), len(prefix))
         self.assertEqual(check.check_captions(self.ep, captions), (0, 0))
+
+
+    def test_remote_synthesis_with_new_tts_providers_and_custom_voices(self):
+        # ElevenLabs: preset voices plus custom voice ID and resolved destination preview.
+        self.profile = dict(
+            provider='elevenlabs',
+            destination='https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=pcm_24000',
+            model='eleven_multilingual_v2',
+            format='elevenlabs',
+            voices=['21m00Tcm4TlvDq8ikWAM'],
+            custom_voice=True,
+            controls=['speed'],
+            speech_prefix='',
+            version='el-v1',
+        )
+        self.card = {'profile': 'el-profile', 'voice': 'customClonedVoice99', 'speed': 1.05}
+        view, params = self.preview()
+        self.assertEqual(
+            view['request']['destination'],
+            'https://api.elevenlabs.io/v1/text-to-speech/customClonedVoice99?output_format=pcm_24000',
+        )
+        state = self.call('generate', **params)
+        self.assertEqual(state['slots']['A']['request']['voice'], 'customClonedVoice99')
+        self.assertEqual(self.speak.call_args.kwargs['voice'], 'customClonedVoice99')
+        self.assertEqual(self.speak.call_args.kwargs['speed'], 1.05)
+        with self.assertRaisesRegex(ValueError, 'voice ID'):
+            self.preview(voice='../bad?x=1')
+
+        # OpenAI HTTP TTS (gpt-4o-mini-tts): fixed voice list with instructions and speed.
+        self.profile = dict(
+            provider='openai',
+            destination='https://api.openai.com/v1/audio/speech',
+            model='gpt-4o-mini-tts',
+            format='speech',
+            voices=['alloy', 'nova', 'onyx'],
+            custom_voice=False,
+            controls=['instructions', 'speed'],
+            speech_prefix='',
+            version='oa-v1',
+        )
+        self.card = {'profile': 'oa-tts', 'voice': 'nova', 'emotion': 'tense', 'speed': 0.95}
+        state = self.generate(slot='B')
+        self.assertEqual(state['slots']['B']['request']['format'], 'speech')
+        self.assertEqual(self.speak.call_args.kwargs['voice'], 'nova')
+        self.assertEqual(self.speak.call_args.kwargs['instructions'], 'Read quietly.\nEmotion: tense')
+        self.assertEqual(self.speak.call_args.kwargs['speed'], 0.95)
+        with self.assertRaisesRegex(ValueError, 'voice'):
+            self.preview(voice='not-an-openai-voice')
+
+        # Azure Speech SSML: custom voice ID and speed without instructions.
+        self.profile = dict(
+            provider='azure_speech',
+            destination='https://eastus.tts.speech.microsoft.com/cognitiveservices/v1',
+            model='neural',
+            format='azure_ssml',
+            voices=['en-US-AriaNeural'],
+            custom_voice=True,
+            controls=['speed'],
+            speech_prefix='',
+            version='az-v1',
+        )
+        self.card = {'profile': 'az-tts', 'voice': 'en-GB-RyanNeural', 'speed': 1.15}
+        state = self.generate(slot='A')
+        self.assertEqual(state['slots']['A']['request']['format'], 'azure_ssml')
+        self.assertEqual(self.speak.call_args.kwargs['voice'], 'en-GB-RyanNeural')
+        self.assertEqual(self.speak.call_args.kwargs['speed'], 1.15)
+        self.accept(slot='A')
+        self.assertIn(0, speech.accepted(self.ep))

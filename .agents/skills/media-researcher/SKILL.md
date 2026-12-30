@@ -64,6 +64,16 @@ Every script must pass all five checks before audio synthesis or 3D scene coding
 4. **Mute-watch legibility & caption chunking (3D Roblox shorts):** Every beat maps to an unmistakable physical change on block avatars, flush faces, or props. Chunk spoken lines into short `1-3` word caption beats with `1` stressed emphasis word, and sync captions to the actual synthesized voice timestamps (if TTS alters a word, update the caption to match spoken audio).
 5. **Independent cold-read test:** Give one fresh reader only the narration, with no outline or design notes. Ask for a plain retelling and any unclear beats. If they hesitate or misread a beat, get a revision and repeat the cold read. Choose word count from the approved pace and time available for speech. Never fill a pause just to hit a target.
 
-## 3. Script sign-off and unslop
+## 3. Spoken prose pass and beat state ledger
 
-Read the selected script aloud and edit the local notes. Remove filler, unexplained jargon and vague cause and effect. Use the `unslop` skill if available. Stop for script approval before running `studio.cmd src/audio.py <id>` or building scenes.
+Before locking narration, run a tight spoken-prose pass using [references/prose-craft.md](references/prose-craft.md) and read every cue aloud:
+
+- **Rule 8 formatting:** Straight quotes only, zero em or en dashes, no decorative ellipses (`...`), active verbs, and concrete mechanisms.
+- **Physical evidence over emotion labels and autonomic cliches:** Replace named feelings ("felt terrified") and stock body reactions ("heart pounded") with visible prop or avatar actions that read muted on a phone screen.
+- **Filter-verb purge:** Cut `felt`, `saw`, `heard`, `noticed`, `realized`, and `seemed` so the viewer hits the object, sound, or movement directly.
+- **Root-cause structural anti-slop:** Remove binary negation contrasts ("not X, it was Y"), rhythmic triplets (tricolons), trailing `-ing` explanatory clauses, and summary morals. End cold on the final concrete fact or rule.
+- **Spent-move progression and urgency cadence:** Never replay the same hesitation or scare move twice. Escalate to a new physical action on every beat and shorten sentence length as stakes climb.
+- **Spoken voice exemplar anchoring:** Lock 2-3 reference lines per speaker (rhythm, contraction habit, register) and hold that voice steady through the climax so speakers never flatten into generic trailer prose.
+- **Separated Private Beat State Ledger:** Track `cue | place | light/prop state | who knows what` in private episode notes outside the script so stage directions never leak into narration or captions, and hand the ledger forward to `directing-craft` and `video-critic`.
+
+Stop for script approval before running `studio.cmd src/audio.py <id>` or building scenes.

@@ -85,6 +85,7 @@
       if(ep.id===S.id)Agent.open({items,skill:items.some(i=>i.kind==='range')?'targeted-retake':'video-critic'});
     },saved.timeline);
     if(S.tab==='scripts' && ep && !ep.unregistered) bindEpisode(ep);
+    if(S.tab==='ready' && ep && !ep.unregistered && el('social-upload-panel')) Social.mountUpload(el('social-upload-panel'), ep);
     main.scrollTop=saved.scroll;
     Agent.stageChanged();
   }
@@ -144,6 +145,7 @@
   function showSettings(){
     settings.showModal();
     Connections.mount(el('connections'));
+    if(window.Social && el('social-accounts')) Social.mountAccounts(el('social-accounts'));
   }
 
   const seedStarter=()=>S.pc.starter==='Custom...'?S.pc.customStarter.trim():S.pc.starter;

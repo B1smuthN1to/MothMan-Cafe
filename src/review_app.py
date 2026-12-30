@@ -16,7 +16,8 @@ import sys
 import threading
 import time
 import urllib.error
-from urllib.parse import quote, unquote, urlsplit
+from html import escape as _html_escape
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 import urllib.request
 import webbrowser
 
@@ -30,6 +31,8 @@ import review_speech
 import review_studio
 import review_workspace
 from review_store import digest, read_json, write_json
+import social_accounts
+import social_upload
 import stories
 
 NOTES_DIR = Path('work/review-notes')
@@ -43,7 +46,7 @@ _STATE_LOCK = threading.RLock()
 _LOCAL_TOKEN = secrets.token_hex(32)
 _UI = Path(__file__).with_name('review_ui')
 _UI_FILES = ('workspace.js', 'workspace.css', 'skills.js', 'agent.js', 'media.js', 'media.css',
-             'connections.js', 'connections.css', 'speech.js', 'speech.css', 'studio.js', 'studio.css')
+             'connections.js', 'connections.css', 'speech.js', 'speech.css', 'studio.js', 'studio.css', 'social.js')
 _AUDIO_CHECK_CACHE: dict[str, tuple[tuple, bool, str]] = {}
 _INITIAL_EPISODES_OBJ = stories.EPISODES
 
@@ -52,7 +55,7 @@ def _compute_app_fingerprint() -> str:
     h = hashlib.sha256()
     root = Path(__file__).resolve().parent
     for target in [*sorted(root.glob('review_*.py')), *(root / f'{name}.py' for name in
-                   ('publish', 'stories', 'audio', 'check')), *(_UI / name for name in _UI_FILES),
+                   ('publish', 'stories', 'audio', 'check', 'social_accounts', 'social_upload')), *(_UI / name for name in _UI_FILES),
                    *sorted(review_skills.BUNDLE.glob('*/SKILL.md'))]:
         if target.is_file():
             h.update(target.read_bytes())
@@ -202,7 +205,8 @@ def _collect_bucket_files(folder: Path, bucket: str, slug: str) -> dict:
     if not folder.exists():
         return {}
     out = {}
-    for name in ('TikTok.mp4', 'Scored.mp4', 'storyboard.jpg', 'thumbnail.png', 'tiktok-upload.txt'):
+    for name in ('TikTok.mp4', 'Scored.mp4', 'YouTube.mp4', 'storyboard.jpg', 'thumbnail.png',
+                 'thumbnail-youtube.png', 'youtube-chapters.txt', 'upload-package.json', 'tiktok-upload.txt'):
         path = folder / name
         if path.is_file():
             key = name.split('.')[0].lower().replace('-', '_')
@@ -210,7 +214,7 @@ def _collect_bucket_files(folder: Path, bucket: str, slug: str) -> dict:
     upload_txt = folder / 'tiktok-upload.txt'
     if upload_txt.is_file():
         out['upload_text'] = upload_txt.read_text(encoding='utf-8')
-    if 'tiktok' not in out and 'scored' not in out:
+    if 'tiktok' not in out and 'scored' not in out and 'youtube' not in out:
         extra_mp4 = sorted(p for p in folder.glob('*.mp4') if p.is_file())
         if extra_mp4:
             mp4 = extra_mp4[0]
@@ -219,18 +223,7 @@ def _collect_bucket_files(folder: Path, bucket: str, slug: str) -> dict:
 
 
 def _verify_manifest_hashes(folder: Path, manifest: dict | None) -> tuple[bool, list[str]]:
-    if not manifest:
-        return False, ['Missing manifest.json']
-    bad = []
-    for name, info in manifest.get('files', {}).items():
-        target = folder / name
-        if not target.is_file():
-            bad.append(f'Missing {name}')
-            continue
-        expected = info.get('sha256')
-        if expected and publish._sha256(target) != expected:
-            bad.append(f'SHA-256 mismatch: {name}')
-    return len(bad) == 0, bad
+    return publish.verify_manifest_hashes(folder, manifest)
 
 
 def _episode_payload(ep) -> dict:
@@ -283,9 +276,9 @@ def _episode_payload(ep) -> dict:
     done_files = _collect_bucket_files(done_dir, 'published-videos', ep.slug)
     pub_hashes_ok, pub_hash_errors = _verify_manifest_hashes(pub_dir, pub_manifest) if pub_manifest else (False, [])
 
-    has_review_media = any(k in rev_files for k in ('tiktok', 'scored', 'storyboard', 'thumbnail'))
-    has_pub_media = any(k in pub_files for k in ('tiktok', 'scored'))
-    done_has_mp4 = any(k in done_files for k in ('tiktok', 'scored'))
+    has_review_media = any(k in rev_files for k in ('tiktok', 'scored', 'youtube', 'storyboard', 'thumbnail'))
+    has_pub_media = any(k in pub_files for k in ('tiktok', 'scored', 'youtube'))
+    done_has_mp4 = any(k in done_files for k in ('tiktok', 'scored', 'youtube'))
     is_published = bool(done_manifest is not None or done_has_mp4)
     done_media_bytes = sum(p.stat().st_size for p in done_dir.glob('*.mp4') if p.is_file()) if done_dir.is_dir() else 0
     done_total_bytes = sum(p.stat().st_size for p in done_dir.rglob('*') if p.is_file()) if done_dir.is_dir() else 0
@@ -341,9 +334,11 @@ def _episode_payload(ep) -> dict:
         'ready_folder': str(pub_dir.resolve()),
         'ready_hashes_ok': pub_hashes_ok,
         'ready_hash_errors': pub_hash_errors,
+        'ready_publications': (pub_manifest.get('publications') or {}) if pub_manifest else {},
         'is_published': is_published,
         'published_at': done_manifest.get('published_at') if done_manifest else None,
         'published_url': (done_manifest.get('tiktok_url') or '') if done_manifest else '',
+        'published_publications': (done_manifest.get('publications') or {}) if done_manifest else {},
         'published_folder': str(done_dir.resolve()),
         'published_files': done_files,
         'published_has_mp4': done_has_mp4,
@@ -367,9 +362,9 @@ def _unregistered_folder_payload(slug: str) -> dict:
     pub_files = _collect_bucket_files(pub_dir, 'ready-to-publish', slug)
     done_files = _collect_bucket_files(done_dir, 'published-videos', slug)
     pub_hashes_ok, pub_hash_errors = _verify_manifest_hashes(pub_dir, pub_manifest) if pub_manifest else (False, [])
-    has_review_media = any(k in rev_files for k in ('tiktok', 'scored', 'storyboard', 'thumbnail'))
-    has_pub_media = any(k in pub_files for k in ('tiktok', 'scored'))
-    done_has_mp4 = any(k in done_files for k in ('tiktok', 'scored'))
+    has_review_media = any(k in rev_files for k in ('tiktok', 'scored', 'youtube', 'storyboard', 'thumbnail'))
+    has_pub_media = any(k in pub_files for k in ('tiktok', 'scored', 'youtube'))
+    done_has_mp4 = any(k in done_files for k in ('tiktok', 'scored', 'youtube'))
     is_published = bool(done_manifest is not None or done_has_mp4)
     done_media_bytes = sum(p.stat().st_size for p in done_dir.glob('*.mp4') if p.is_file()) if done_dir.is_dir() else 0
     done_total_bytes = sum(p.stat().st_size for p in done_dir.rglob('*') if p.is_file()) if done_dir.is_dir() else 0
@@ -412,9 +407,11 @@ def _unregistered_folder_payload(slug: str) -> dict:
         'ready_folder': str(pub_dir.resolve()),
         'ready_hashes_ok': pub_hashes_ok,
         'ready_hash_errors': pub_hash_errors,
+        'ready_publications': (pub_manifest.get('publications') or {}) if pub_manifest else {},
         'is_published': is_published,
         'published_at': done_manifest.get('published_at') if done_manifest else None,
         'published_url': (done_manifest.get('tiktok_url') or '') if done_manifest else '',
+        'published_publications': (done_manifest.get('publications') or {}) if done_manifest else {},
         'published_folder': str(done_dir.resolve()),
         'published_files': done_files,
         'published_has_mp4': done_has_mp4,
@@ -1293,6 +1290,8 @@ pre.upload-pre{
       <div id="appearance-status" class="muted" role="status"></div>
     </fieldset>
     <h3>Connections</h3><div id="connections"></div>
+    <hr class="divider">
+    <h3>Social Accounts</h3><div id="social-accounts"></div>
   </div>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -1492,9 +1491,10 @@ function renderScriptTab(ep){
 
 function renderDailiesTab(ep){
   const f=ep.review_files||{};
-  const vUrl=(f.tiktok&&f.tiktok.url)||(f.scored&&f.scored.url)||'';
+  const vUrl=(f.tiktok&&f.tiktok.url)||(f.scored&&f.scored.url)||(f.youtube&&f.youtube.url)||'';
   const wrapCls=S.layout==='stacked'?'stacked':'split';
-  const hasTikTok=Boolean(f.tiktok), hasScored=Boolean(f.scored);
+  const hasTikTok=Boolean(f.tiktok), hasScored=Boolean(f.scored), hasYouTube=Boolean(f.youtube);
+  const defCut=hasTikTok?'tiktok':(hasScored?'scored':(hasYouTube?'youtube':'tiktok'));
   const stLabel=ep.review_status==='retake'?'Needs Edits':(ep.review_status==='wfa'?'Waiting':'Approved');
   return `
   <div class="toolbar">
@@ -1547,9 +1547,11 @@ function renderDailiesTab(ep){
         <div class="row">
           <div class="actions">
             <select id="cut-sel" style="width:auto">
-              <option value="tiktok" ${hasTikTok?'':'disabled'}>TikTok.mp4</option>
-              <option value="scored" ${hasScored?'':'disabled'}>Scored.mp4</option>
-              <option value="both" ${hasTikTok&&hasScored?'':'disabled'}>Both cuts</option>
+              <option value="tiktok" ${hasTikTok?'':'disabled'} ${defCut==='tiktok'?'selected':''}>TikTok.mp4</option>
+              <option value="scored" ${hasScored?'':'disabled'} ${defCut==='scored'?'selected':''}>Scored.mp4</option>
+              <option value="youtube" ${hasYouTube?'':'disabled'} ${defCut==='youtube'?'selected':''}>YouTube.mp4</option>
+              <option value="both" ${hasTikTok&&hasScored?'':'disabled'}>Both vertical cuts</option>
+              <option value="all" ${hasTikTok&&hasScored&&hasYouTube?'':'disabled'}>All cuts</option>
             </select>
             <label class="muted" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="copy-mode" checked> Keep copy in review/</label>
           </div>
@@ -1566,7 +1568,8 @@ function renderDailiesTab(ep){
 
 function renderReadyTab(ep){
   const f=ep.ready_files||{};
-  const vUrl=(f.tiktok&&f.tiktok.url)||(f.scored&&f.scored.url)||'';
+  const vUrl=(f.tiktok&&f.tiktok.url)||(f.scored&&f.scored.url)||(f.youtube&&f.youtube.url)||'';
+  const cutBadges=['tiktok','scored','youtube','thumbnail_youtube','youtube_chapters'].filter(k=>f[k]).map(k=>pill('info',f[k].name)).join('');
   return `
   <div class="toolbar">
     <div class="actions">
@@ -1590,6 +1593,8 @@ function renderReadyTab(ep){
           <div><h4 class="section-h" style="margin-bottom:8px">Storyboard</h4>${f.storyboard?`<img class="board-img" src="${f.storyboard.url}" onclick="zoomImg('${f.storyboard.url}')" alt="Storyboard">`:'<div class="muted">No storyboard.jpg</div>'}</div>
         </div>
       </div>
+      ${cutBadges?`<div class="box"><div class="row"><h4 class="section-h">Approved Artifacts</h4><div class="actions">${cutBadges}</div></div></div>`:''}
+      ${ep.unregistered?'':'<div class="box" id="social-upload-panel"></div>'}
       <div class="box">
         <div class="row" style="margin-bottom:8px"><h4 class="section-h">Mark as Published</h4><span class="muted">Moves files to published-videos/</span></div>
         <div class="field"><label>TikTok URL (optional)</label><input type="text" id="pub-url" placeholder="https://www.tiktok.com/@.../video/..."></div>
@@ -1608,7 +1613,12 @@ function renderReadyTab(ep){
 
 function renderPublishedTab(ep){
   const f=ep.published_files||{};
-  const vUrl=(f.tiktok&&f.tiktok.url)||(f.scored&&f.scored.url)||'';
+  const vUrl=(f.tiktok&&f.tiktok.url)||(f.scored&&f.scored.url)||(f.youtube&&f.youtube.url)||'';
+  const pubs=ep.published_publications||{};
+  const pubLinks=[['youtube','Open YouTube'],['instagram','Open Instagram'],['tiktok','Open TikTok']]
+    .map(([k,lbl])=>{const u=pubs[k]?.url||'';return u.startsWith('https://')?`<a class="btn ghost" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${lbl}</a>`:'';})
+    .filter(Boolean).join('');
+  const cutBadges=['tiktok','scored','youtube','thumbnail_youtube','youtube_chapters'].filter(k=>f[k]).map(k=>pill('info',f[k].name)).join('');
   return `
   <div class="toolbar">
     <div class="actions">
@@ -1617,7 +1627,7 @@ function renderPublishedTab(ep){
       ${ep.published_has_mp4?pill('approved',`Local MP4 · ${fmtBytes(ep.published_media_bytes)}`):pill('info','Cloud Only · Local MP4 Cleared')}
     </div>
     <div class="actions">
-      ${ep.published_url?.startsWith('https://')?`<a class="btn ghost" href="${esc(ep.published_url)}" target="_blank" rel="noopener noreferrer">Open TikTok URL</a>`:''}
+      ${pubLinks || (ep.published_url?.startsWith('https://')?`<a class="btn ghost" href="${esc(ep.published_url)}" target="_blank" rel="noopener noreferrer">Open TikTok URL</a>`:'')}
       <button class="btn primary" onclick="copyText(${js(ep.published_folder)})">Copy Folder Path</button>
     </div>
   </div>
@@ -1647,6 +1657,7 @@ function renderPublishedTab(ep){
           <button class="btn bad" onclick="purgePublished(S.id,${ep.published_media_bytes})" ${ep.published_has_mp4||ep.has_review?'':'disabled'}>Delete Local Media</button>
         </div>
       </div>
+      ${cutBadges?`<div class="box"><div class="row"><h4 class="section-h">Published Artifacts</h4><div class="actions">${cutBadges}</div></div></div>`:''}
       <div class="box">
         <div class="thumb-grid">
           <div><h4 class="section-h" style="margin-bottom:8px">Cover Thumbnail</h4>${f.thumbnail?`<div class="thumb-box"><img src="${f.thumbnail.url}" onclick="zoomImg('${f.thumbnail.url}')" style="cursor:zoom-in" alt="Cover"></div>`:'<div class="muted">No thumbnail.png</div>'}</div>
@@ -2100,13 +2111,14 @@ document.addEventListener('keydown',ev=>{
 <script src="/ui/skills.js"></script>
 <script src="/ui/studio.js"></script>
 <script src="/ui/agent.js"></script>
+<script src="/ui/social.js"></script>
 <script src="/ui/workspace.js"></script>
 </body>
 </html>
 """
 
 
-def _post_workspace(area, action, body):
+def _post_workspace(area, action, body, *, redirect_base=''):
     if area == 'workspace':
         return _WORKSPACE.dispatch(action, body)
     if area == 'studio':
@@ -2115,6 +2127,11 @@ def _post_workspace(area, action, body):
             return review_studio.dispatch(action, body)
     if area == 'providers':
         return review_providers.dispatch(action, body)
+    if area == 'social':
+        if action in ('package-get', 'package-save', 'preview', 'upload'):
+            with _STATE_LOCK:
+                _maybe_reload_catalog()
+        return social_upload.dispatch(action, body, redirect_base=redirect_base)
     if area == 'media':
         return review_media.dispatch(action, body)
     if area == 'speech':
@@ -2261,10 +2278,43 @@ class ReviewHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
+    def _handle_oauth_callback(self, platform: str) -> None:
+        port = self.server.server_address[1]
+        host = self.headers.get('Host', '')
+        if host not in (f'127.0.0.1:{port}', f'localhost:{port}'):
+            self.close_connection = True
+            self._send_json(403, {'error': 'Invalid OAuth callback host.'})
+            return
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=False)
+        state = (query.get('state') or [''])[0]
+        code = (query.get('code') or [''])[0]
+        err = (query.get('error') or [''])[0]
+        try:
+            social_accounts.finish_oauth(platform, state=state, code=code, error=err)
+            ok, msg = True, f'{platform} account connected. You can close this window.'
+            status = 200
+        except (ValueError, KeyError) as exc:
+            ok, msg = False, str(exc)
+            status = 400
+        payload = json.dumps({'type': 'social-oauth-done', 'platform': platform, 'ok': ok, 'error': '' if ok else msg})
+        html = (
+            '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>OAuth Complete</title></head>'
+            '<body style="background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;padding:24px">'
+            f'<h3>{_html_escape("Connected" if ok else "Connection failed")}</h3>'
+            f'<p>{_html_escape(msg)}</p>'
+            f'<script>if(window.opener){{window.opener.postMessage({payload},window.location.origin);}}</script>'
+            '</body></html>'
+        )
+        self._send_bytes(status, 'text/html; charset=utf-8', html.encode('utf-8'))
+
     def do_GET(self):
+        route = unquote(self.path.split('?', 1)[0])
+        oauth_match = re.fullmatch(r'/oauth/callback/(youtube|instagram|tiktok)', route)
+        if oauth_match:
+            self._handle_oauth_callback(oauth_match.group(1))
+            return
         if not self._local():
             return
-        route = unquote(self.path.split('?', 1)[0])
         if route == '/':
             raw = _HTML.replace('REVIEW_TOKEN', _LOCAL_TOKEN).encode('utf-8')
             self._send_bytes(200, 'text/html; charset=utf-8', raw)
@@ -2341,10 +2391,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send_json(400, {'error': 'Expected a JSON object.'})
             return
-        match = re.fullmatch(r'/api/(workspace|providers|media|speech|skills|gates|prompts|studio)/([a-z0-9_-]+)', route)
+        match = re.fullmatch(r'/api/(workspace|providers|media|speech|skills|gates|prompts|studio|social)/([a-z0-9_-]+)', route)
         if match:
             try:
-                payload = _post_workspace(*match.groups(), body)
+                port = self.server.server_address[1]
+                payload = _post_workspace(*match.groups(), body, redirect_base=f'http://127.0.0.1:{port}')
             except (KeyError, TypeError, IndexError, AttributeError, OverflowError, RecursionError):
                 self._send_json(400, {'error': 'Invalid or missing fields. Refresh the selection.'})
             except (ValueError, RuntimeError) as exc:

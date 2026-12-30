@@ -190,8 +190,10 @@ def _plan(body, src):
     profile_id = _text(options.get('profile'), 128)
     p = _profile(profile_id, body.get('profile_version'))
     voice = _text(options.get('voice'), 128)
-    if not voice or (p['voices'] and voice not in p['voices']):
+    if not voice or (p['voices'] and not p.get('custom_voice') and voice not in p['voices']):
         raise ValueError('Choose a voice for this profile.')
+    if '{voice}' in p['destination'] and (not re.fullmatch(r'[A-Za-z0-9._-]+', voice) or '..' in voice):
+        raise ValueError('Choose a valid voice ID without spaces or URL characters.')
     local = profile_id == 'kokoro'
     card = dict(profile=profile_id, voice=voice, gain=_number(options.get('gain', 0), -18, 12),
                 pronunciation=_text(options.get('pronunciation', ''), 2000))
@@ -200,6 +202,8 @@ def _plan(body, src):
     if not text or len(text) > 4096:
         raise ValueError('Use a speakable cue of at most 4096 characters.')
     request = {k: p[k] for k in ('provider', 'model', 'format', 'destination')}
+    if '{voice}' in request['destination']:
+        request['destination'] = request['destination'].replace('{voice}', voice)
     request.update(text=text, voice=voice)
     if 'speed' in p['controls']:
         limits = (.5, 2) if local else (.25, 4)

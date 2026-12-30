@@ -47,9 +47,22 @@ class LocalService(BaseHTTPRequestHandler):
         self.send_response(405)
         self.end_headers()
 
+    def do_GET(self):
+        self.server.requests.append((self.path, self.headers, None))
+        status, reply = self.server.reply
+        self.send_response(status)
+        if status == 307:
+            self.send_header('Location', '/never-send-here')
+        data = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers['Content-Length']))
-        self.server.requests.append((self.path, self.headers, json.loads(body)))
+        ctype = (self.headers.get('Content-Type') or '').lower()
+        parsed = json.loads(body) if ctype.startswith('application/json') else body.decode('utf-8')
+        self.server.requests.append((self.path, self.headers, parsed))
         status, reply = self.server.reply
         self.send_response(status)
         if status == 307:
@@ -445,3 +458,366 @@ class Providers(unittest.TestCase):
             self.assertNotIn(KEY, str(exc.exception))
             self.assertEqual(handshake.call_count, 3)
             self.assertEqual(ws.send.call_count, 2)
+
+
+    def _loopback_http(self):
+        orig_http = p._http
+        port = self.server.server_port
+
+        def routed(config, key, payload, check):
+            parts = p.urlsplit(config['destination'])
+            dest = f'http://127.0.0.1:{port}{parts.path}'
+            if parts.query:
+                dest += '?' + parts.query
+            return orig_http({**config, 'destination': dest, 'local': True}, key, payload, check)
+
+        return patch.object(p, '_http', routed)
+
+    def test_catalog_and_common_model_lists(self):
+        listed = p.dispatch('list', {})
+        self.assertIn('catalog', listed)
+        self.assertIn('profiles', listed)
+        self.assertIn('models', listed)
+        self.assertIn('can_remember', listed)
+        agent_ids = {entry['id'] for entry in listed['catalog']['agent']}
+        speech_ids = {entry['id'] for entry in listed['catalog']['speech']}
+        for name in ('openai', 'anthropic', 'google', 'openrouter', 'groq', 'deepseek',
+                     'xai', 'mistral', 'together', 'fireworks', 'perplexity', 'ollama', 'lmstudio', 'custom'):
+            self.assertIn(name, agent_ids)
+        for name in ('openai', 'google', 'elevenlabs', 'cartesia', 'deepgram',
+                     'fishaudio', 'google_tts', 'azure_speech', 'kokoro_api', 'custom'):
+            self.assertIn(name, speech_ids)
+        for model in ('gpt-4o', 'gpt-4o-mini', 'o3-mini'):
+            self.assertIn(model, listed['models']['agent']['openai'])
+        for model in ('gemini-2.5-flash', 'gemini-2.5-pro'):
+            self.assertIn(model, listed['models']['agent']['google'])
+        for model in ('gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'):
+            self.assertIn(model, listed['models']['speech']['openai'])
+        ollama = next(e for e in listed['catalog']['agent'] if e['id'] == 'ollama')
+        self.assertTrue(ollama['editable_base'] and ollama['default_local'] and ollama['default_anonymous'])
+        self.assertEqual(ollama['default_base'], 'http://127.0.0.1:11434/v1')
+        kokoro = next(e for e in listed['catalog']['speech'] if e['id'] == 'kokoro_api')
+        self.assertTrue(kokoro['editable_base'] and kokoro['default_local'] and kokoro['default_anonymous'])
+        self.assertEqual(kokoro['default_base'], 'http://127.0.0.1:8880/v1')
+
+    def test_anthropic_messages_text_image_usage_and_stop_reason(self):
+        reply = {
+            'id': 'msg_1',
+            'type': 'message',
+            'role': 'assistant',
+            'stop_reason': 'end_turn',
+            'content': [{'type': 'thinking', 'thinking': 'private'}, {'type': 'text', 'text': 'OK'}],
+            'usage': {'input_tokens': 11, 'output_tokens': 4},
+        }
+        self.server.reply = 200, reply
+        resolved = p.dispatch('resolve', {'purpose': 'agent', 'provider': 'anthropic',
+                                          'model': 'claude-sonnet-4-5'})['profile']
+        self.assertEqual(resolved['format'], 'messages')
+        self.assertEqual(resolved['destination'], 'https://api.anthropic.com/v1/messages')
+        self.assertEqual(resolved['media'], ['image'])
+        with self._loopback_http():
+            profile = self.verify(self.save(name='Claude', provider='anthropic', model='claude-sonnet-4-5'))
+            res = p.generate(profile['id'], profile['version'], 'Describe [F1].',
+                             [{'id': 'F1', 'mime': 'image/png', 'data': b'pngbytes'}],
+                             max_tokens=128, temperature=0.3)
+        self.assertEqual(res['text'], 'OK')
+        self.assertEqual(res['usage'], {'input_tokens': 11, 'output_tokens': 4})
+        path, headers, body = self.server.requests[-1]
+        self.assertEqual(path, '/v1/messages')
+        self.assertEqual(headers['x-api-key'], KEY)
+        self.assertEqual(headers['anthropic-version'], '2023-06-01')
+        self.assertNotIn('Authorization', headers)
+        self.assertEqual(body['max_tokens'], 128)
+        self.assertEqual(body['temperature'], 0.3)
+        self.assertEqual(body['messages'], [{'role': 'user', 'content': [
+            {'type': 'text', 'text': 'Describe [F1].'},
+            {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png',
+                                         'data': base64.b64encode(b'pngbytes').decode('ascii')}},
+        ]}])
+        for bad_reason in ('max_tokens', 'refusal', 'stop_sequence', 'tool_use', None):
+            with self.assertRaises(ValueError):
+                p._agent_response('messages', {**reply, 'stop_reason': bad_reason}, KEY)
+        # Custom compatibility='anthropic' works over loopback directly.
+        custom = self.verify(self.save(name='Custom Claude', compatibility='anthropic',
+                                       model='claude-3-5-haiku-latest', media=['image']))
+        self.assertEqual(custom['format'], 'messages')
+        self.assertEqual(custom['destination'], self.base + '/v1/messages')
+        p.generate(custom['id'], custom['version'], 'Ping', [], max_tokens=64)
+        self.assertEqual(self.server.requests[-1][1]['x-api-key'], KEY)
+        self.assertEqual(self.server.requests[-1][1]['anthropic-version'], '2023-06-01')
+
+    def test_openai_compatible_cloud_and_local_agent_presets(self):
+        cloud = [
+            ('openrouter', 'anthropic/claude-sonnet-4-5', 'https://openrouter.ai/api/v1/chat/completions'),
+            ('groq', 'llama-3.3-70b-versatile', 'https://api.groq.com/openai/v1/chat/completions'),
+            ('deepseek', 'deepseek-chat', 'https://api.deepseek.com/v1/chat/completions'),
+            ('xai', 'grok-3', 'https://api.x.ai/v1/chat/completions'),
+            ('mistral', 'mistral-large-latest', 'https://api.mistral.ai/v1/chat/completions'),
+            ('together', 'meta-llama/Llama-3.3-70B-Instruct-Turbo', 'https://api.together.xyz/v1/chat/completions'),
+            ('fireworks', 'accounts/fireworks/models/llama-v3p3-70b-instruct',
+             'https://api.fireworks.ai/inference/v1/chat/completions'),
+            ('perplexity', 'sonar', 'https://api.perplexity.ai/chat/completions'),
+        ]
+        for prov, model, expected in cloud:
+            with self.subTest(provider=prov):
+                res = p.dispatch('resolve', {'purpose': 'agent', 'provider': prov, 'model': model})['profile']
+                self.assertEqual((res['format'], res['destination']), ('chat', expected))
+        self.server.reply = 200, CHAT
+        with self._loopback_http():
+            for prov, model, expected in cloud[:2]:
+                profile = self.verify(self.save(name=prov, provider=prov, model=model))
+                out = p.generate(profile['id'], profile['version'], 'Hi', [], max_tokens=64, temperature=0.5)
+                self.assertEqual(out['text'], 'OK')
+                path, headers, body = self.server.requests[-1]
+                self.assertEqual(path, p.urlsplit(expected).path)
+                self.assertEqual(headers['Authorization'], 'Bearer ' + KEY)
+                self.assertEqual(body['max_tokens'], 64)
+                self.assertNotIn('max_completion_tokens', body)
+        # Local presets default to local=True, anonymous=True and editable base URL.
+        for prov, default_dest in [
+            ('ollama', 'http://127.0.0.1:11434/v1/chat/completions'),
+            ('lmstudio', 'http://127.0.0.1:1234/v1/chat/completions'),
+        ]:
+            res = p.dispatch('resolve', {'purpose': 'agent', 'provider': prov, 'model': 'llama3.2'})['profile']
+            self.assertEqual(res['destination'], default_dest)
+            self.assertTrue(res['local'] and res['anonymous'])
+        # Save and verify Ollama directly against our loopback server without a key.
+        saved = p.dispatch('save', {'name': 'Local Ollama', 'purpose': 'agent', 'provider': 'ollama',
+                                    'model': 'llama3.2', 'base': self.base + '/v1'})['profile']
+        self.assertTrue(saved['local'] and saved['anonymous'])
+        verified = self.verify(saved)
+        out = p.generate(verified['id'], verified['version'], 'Local ping', [], max_tokens=32)
+        self.assertEqual(out['text'], 'OK')
+        self.assertNotIn('Authorization', self.server.requests[-1][1])
+        self.assertEqual(self.server.requests[-1][0], '/proxy/v1/chat/completions')
+
+    def test_openai_http_tts_alongside_realtime(self):
+        self.server.reply = 200, sample()
+        res = p.dispatch('resolve', {'purpose': 'speech', 'provider': 'openai', 'model': 'gpt-4o-mini-tts'})['profile']
+        self.assertEqual((res['format'], res['destination']), ('speech', 'https://api.openai.com/v1/audio/speech'))
+        self.assertEqual(res['controls'], ['instructions', 'speed'])
+        for voice in ('alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar'):
+            self.assertIn(voice, res['voices'])
+        with self._loopback_http():
+            prof = self.verify(self.save(name='OpenAI HTTP TTS', purpose='speech', provider='openai', model='gpt-4o-mini-tts'))
+            wav = p.speak(prof['id'], prof['version'], 'Speak softly.', voice='nova', instructions='calm', speed=0.9)
+            self.assertEqual(wav, sample())
+            path, headers, body = self.server.requests[-1]
+            self.assertEqual(path, '/v1/audio/speech')
+            self.assertEqual(headers['Authorization'], 'Bearer ' + KEY)
+            self.assertEqual(body, {'model': 'gpt-4o-mini-tts', 'input': 'Speak softly.', 'voice': 'nova',
+                                    'response_format': 'wav', 'instructions': 'calm', 'speed': 0.9})
+            tts1 = self.verify(self.save(name='OpenAI TTS-1', purpose='speech', provider='openai', model='tts-1'))
+            self.assertEqual(tts1['controls'], ['speed'])
+            with self.assertRaises(ValueError):
+                p.speak(tts1['id'], tts1['version'], 'Hi', voice='fable', instructions='not allowed')
+
+    def test_elevenlabs_pcm_to_wav_and_template_binding(self):
+        raw_pcm = b'\0\0\x01\0\x02\0\x03\0'
+        expected_wav = p._pcm_to_wav(raw_pcm, 24000)
+        self.server.reply = 200, raw_pcm
+        resolved = p.dispatch('resolve', {'purpose': 'speech', 'provider': 'elevenlabs',
+                                          'model': 'eleven_multilingual_v2'})['profile']
+        self.assertEqual(resolved['destination'], 'https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=pcm_24000')
+        self.assertTrue(resolved['custom_voice'])
+        with self._loopback_http():
+            saved = self.save(name='ElevenLabs', purpose='speech', provider='elevenlabs', model='eleven_multilingual_v2')
+            conn = p._all()[saved['id']]
+            binding_before = conn.binding()
+            prof = self.verify(saved)
+            wav = p.speak(prof['id'], prof['version'], 'Night falls.', voice='customVoiceId123', speed=1.1)
+            self.assertEqual(wav, expected_wav)
+            self.assertEqual(conn.binding(), binding_before)
+            path, headers, body = self.server.requests[-1]
+            self.assertEqual(path, '/v1/text-to-speech/customVoiceId123?output_format=pcm_24000')
+            self.assertEqual(headers['xi-api-key'], KEY)
+            self.assertNotIn('Authorization', headers)
+            self.assertEqual(body['text'], 'Night falls.')
+            self.assertEqual(body['model_id'], 'eleven_multilingual_v2')
+            self.assertEqual(body['voice_settings']['speed'], 1.1)
+            # Also accepts direct WAV response.
+            self.server.reply = 200, sample()
+            self.assertEqual(p.speak(prof['id'], prof['version'], 'Direct wav.', voice='21m00Tcm4TlvDq8ikWAM'), sample())
+            # Rejects path/query injection in voice ID.
+            for bad_voice in ('../evil', 'voice?key=1', 'a/b', 'bad voice'):
+                with self.assertRaises(ValueError):
+                    p.speak(prof['id'], prof['version'], 'Hi', voice=bad_voice)
+
+    def test_cartesia_deepgram_fishaudio_google_tts_azure_and_kokoro_api(self):
+        # Cartesia
+        self.server.reply = 200, sample()
+        with self._loopback_http():
+            cart = self.verify(self.save(name='Cartesia', purpose='speech', provider='cartesia', model='sonic-2'))
+            self.assertEqual(cart['destination'], 'https://api.cartesia.ai/tts/bytes')
+            self.assertEqual(p.speak(cart['id'], cart['version'], 'Step inside.', voice='a0e99841-438c-4a64-b679-ae501e7d6091'), sample())
+            path, headers, body = self.server.requests[-1]
+            self.assertEqual(path, '/tts/bytes')
+            self.assertEqual(headers['X-API-Key'], KEY)
+            self.assertEqual(headers['Cartesia-Version'], '2024-06-10')
+            self.assertEqual(body, {
+                'model_id': 'sonic-2',
+                'transcript': 'Step inside.',
+                'voice': {'mode': 'id', 'id': 'a0e99841-438c-4a64-b679-ae501e7d6091'},
+                'output_format': {'container': 'wav', 'encoding': 'pcm_s16le', 'sample_rate': 24000},
+            })
+
+            # Deepgram Aura
+            dg = self.verify(self.save(name='Deepgram', purpose='speech', provider='deepgram', model='aura-2'))
+            self.assertEqual(dg['destination'],
+                             'https://api.deepgram.com/v1/speak?model={voice}&encoding=linear16&container=wav&sample_rate=24000')
+            self.assertEqual(p.speak(dg['id'], dg['version'], 'Listen closely.', voice='aura-2-apollo-en'), sample())
+            path, headers, body = self.server.requests[-1]
+            self.assertEqual(path, '/v1/speak?model=aura-2-apollo-en&encoding=linear16&container=wav&sample_rate=24000')
+            self.assertEqual(headers['Authorization'], 'Token ' + KEY)
+            self.assertEqual(body, {'text': 'Listen closely.'})
+
+            # Fish Audio
+            fish = self.verify(self.save(name='Fish', purpose='speech', provider='fishaudio', model='speech-1.6'))
+            self.assertEqual(fish['destination'], 'https://api.fish.audio/v1/tts')
+            self.assertEqual(p.speak(fish['id'], fish['version'], 'Stay quiet.', voice='ref-voice-99'), sample())
+            path, headers, body = self.server.requests[-1]
+            self.assertEqual(path, '/v1/tts')
+            self.assertEqual(headers['Authorization'], 'Bearer ' + KEY)
+            self.assertEqual(headers['model'], 'speech-1.6')
+            self.assertEqual(body, {'text': 'Stay quiet.', 'reference_id': 'ref-voice-99', 'format': 'wav'})
+
+            # Google Cloud TTS (base64 WAV)
+            self.server.reply = 200, {'audioContent': base64.b64encode(sample()).decode('ascii')}
+            gtts = self.verify(self.save(name='Google TTS', purpose='speech', provider='google_tts', model='neural2'))
+            self.assertEqual(gtts['destination'], 'https://texttospeech.googleapis.com/v1/text:synthesize')
+            self.assertEqual(p.speak(gtts['id'], gtts['version'], 'Door locked.', voice='en-GB-Neural2-B', speed=1.25), sample())
+            path, headers, body = self.server.requests[-1]
+            self.assertEqual(path, '/v1/text:synthesize')
+            self.assertEqual(headers['x-goog-api-key'], KEY)
+            self.assertEqual(body, {
+                'input': {'text': 'Door locked.'},
+                'voice': {'languageCode': 'en-GB', 'name': 'en-GB-Neural2-B'},
+                'audioConfig': {'audioEncoding': 'LINEAR16', 'speakingRate': 1.25},
+            })
+
+        # Azure Speech: regional host + XML-escaped SSML over direct loopback
+        azure_default = p.dispatch('resolve', {'purpose': 'speech', 'provider': 'azure_speech', 'model': 'neural'})['profile']
+        self.assertEqual(azure_default['destination'], 'https://eastus.tts.speech.microsoft.com/cognitiveservices/v1')
+        azure_west = p.dispatch('resolve', {'purpose': 'speech', 'provider': 'azure_speech', 'model': 'neural',
+                                            'base': 'https://westus2.tts.speech.microsoft.com'})['profile']
+        self.assertEqual(azure_west['destination'], 'https://westus2.tts.speech.microsoft.com/cognitiveservices/v1')
+        self.server.reply = 200, sample()
+        azure = self.verify(self.save(name='Azure Local', purpose='speech', provider='azure_speech',
+                                      model='neural', base=self.base, local=True))
+        self.assertEqual(azure['destination'], self.base + '/cognitiveservices/v1')
+        self.assertEqual(p.speak(azure['id'], azure['version'], 'Tom & Jerry <loud>', voice='en-US-AriaNeural', speed=1.2), sample())
+        path, headers, body = self.server.requests[-1]
+        self.assertEqual(path, '/proxy/cognitiveservices/v1')
+        self.assertEqual(headers['Ocp-Apim-Subscription-Key'], KEY)
+        self.assertEqual(headers['X-Microsoft-OutputFormat'], 'riff-24khz-16bit-mono-pcm')
+        self.assertEqual(headers['Content-Type'], 'application/ssml+xml')
+        self.assertIn('Tom &amp; Jerry &lt;loud&gt;', body)
+        self.assertIn('<prosody rate="+20%">', body)
+        self.assertIn("name='en-US-AriaNeural'", body)
+
+        # Kokoro API local OpenAI-compatible preset
+        kokoro_default = p.dispatch('resolve', {'purpose': 'speech', 'provider': 'kokoro_api', 'model': 'kokoro'})['profile']
+        self.assertEqual(kokoro_default['destination'], 'http://127.0.0.1:8880/v1/audio/speech')
+        self.assertTrue(kokoro_default['local'] and kokoro_default['anonymous'])
+        kokoro = self.verify(p.dispatch('save', {'name': 'Kokoro FastAPI', 'purpose': 'speech',
+                                                 'provider': 'kokoro_api', 'model': 'kokoro',
+                                                 'base': self.base + '/v1'})['profile'])
+        self.assertEqual(p.speak(kokoro['id'], kokoro['version'], 'Local speech.', voice='af_heart', speed=0.95), sample())
+        path, headers, body = self.server.requests[-1]
+        self.assertEqual(path, '/proxy/v1/audio/speech')
+        self.assertNotIn('Authorization', headers)
+        self.assertEqual(body, {'model': 'kokoro', 'input': 'Local speech.', 'voice': 'af_heart',
+                                'response_format': 'wav', 'speed': 0.95})
+
+
+    def test_model_discovery_polling_across_providers_and_security(self):
+        # Catalog marks live-pollable vs preset-only providers
+        listed = p.dispatch('list', {})['catalog']
+        agent_by_id = {entry['id']: entry for entry in listed['agent']}
+        speech_by_id = {entry['id']: entry for entry in listed['speech']}
+        self.assertTrue(agent_by_id['openai']['supports_model_poll'])
+        self.assertTrue(agent_by_id['anthropic']['supports_model_poll'])
+        self.assertTrue(agent_by_id['ollama']['supports_model_poll'])
+        self.assertFalse(agent_by_id['perplexity']['supports_model_poll'])
+        self.assertTrue(speech_by_id['elevenlabs']['supports_model_poll'])
+        self.assertFalse(speech_by_id['azure_speech']['supports_model_poll'])
+
+        # 1. Local anonymous OpenAI-compatible polling (Ollama / Custom / Kokoro API)
+        self.server.reply = 200, {'data': [
+            {'id': 'qwen2.5:14b', 'owned_by': 'library'},
+            {'id': 'llama3.3', 'owned_by': 'meta'},
+        ]}
+        res = p.dispatch('models', {'purpose': 'agent', 'provider': 'ollama', 'base': self.base + '/v1'})
+        self.assertEqual(res['source'], 'endpoint')
+        self.assertEqual([m['id'] for m in res['models']], ['llama3.3', 'qwen2.5:14b'])
+        path, headers, _ = self.server.requests[-1]
+        self.assertEqual(path, '/proxy/v1/models')
+        self.assertNotIn('Authorization', headers)
+
+        # 2. Cloud providers via patched loopback transport (Anthropic, Google Gemini, OpenAI, ElevenLabs)
+        def loopback_http(config, key, payload, check, method=None):
+            url = p.urlsplit(config['destination'])
+            suffix = url.path + (f'?{url.query}' if url.query else '')
+            return real_http({**config, 'destination': self.base.rsplit('/proxy', 1)[0] + suffix, 'local': True}, key, payload, check, method=method)
+
+        real_http = p._http
+        with patch.object(p, '_http', side_effect=loopback_http):
+            # Anthropic /v1/models with typed key before saving (blank model allowed)
+            self.server.reply = 200, {'data': [
+                {'id': 'claude-sonnet-4-5', 'display_name': 'Claude Sonnet 4.5'},
+                {'id': 'claude-3-5-haiku-latest', 'display_name': 'Claude 3.5 Haiku'},
+            ]}
+            anth = p.dispatch('models', {'purpose': 'agent', 'provider': 'anthropic', 'model': '', 'key': KEY})
+            self.assertEqual(anth['destination'], 'https://api.anthropic.com/v1/models')
+            self.assertEqual([m['id'] for m in anth['models']], ['claude-3-5-haiku-latest', 'claude-sonnet-4-5'])
+            self.assertEqual(anth['models'][1]['label'], 'Claude Sonnet 4.5')
+            path, headers, _ = self.server.requests[-1]
+            self.assertEqual(path, '/v1/models')
+            self.assertEqual(headers['x-api-key'], KEY)
+            self.assertEqual(headers['anthropic-version'], '2023-06-01')
+
+            # Google Gemini /v1beta/models strips models/ prefix and filters compatible models per purpose
+            self.server.reply = 200, {'models': [
+                {'name': 'models/gemini-2.5-pro', 'displayName': 'Gemini 2.5 Pro'},
+                {'name': 'models/gemini-3.8-flash-tts', 'displayName': 'Gemini Flash TTS'},
+                {'name': 'models/text-embedding-004', 'displayName': 'Embedding'},
+            ]}
+            g_agent = p.dispatch('models', {'purpose': 'agent', 'provider': 'google', 'key': KEY})
+            self.assertEqual([m['id'] for m in g_agent['models']], ['gemini-2.5-pro'])
+            g_speech = p.dispatch('models', {'purpose': 'speech', 'provider': 'google', 'key': KEY})
+            self.assertEqual([m['id'] for m in g_speech['models']], ['gemini-3.8-flash-tts'])
+            self.assertEqual(self.server.requests[-1][1]['x-goog-api-key'], KEY)
+
+            # ElevenLabs /v1/models parses top-level array with xi-api-key
+            self.server.reply = 200, [
+                {'model_id': 'eleven_multilingual_v2', 'name': 'Eleven Multilingual v2'},
+                {'model_id': 'eleven_flash_v2_5', 'name': 'Eleven Flash v2.5'},
+            ]
+            el = p.dispatch('models', {'purpose': 'speech', 'provider': 'elevenlabs', 'key': KEY})
+            self.assertEqual([m['id'] for m in el['models']], ['eleven_flash_v2_5', 'eleven_multilingual_v2'])
+            self.assertEqual(self.server.requests[-1][1]['xi-api-key'], KEY)
+
+        # 3. Saved profile reuses key ONLY on exact matching endpoint; swapped base must reject without new key
+        saved = self.save(name='Saved Custom', base=self.base, local=True, model='m1')
+        self.server.reply = 200, {'data': [{'id': 'm1'}, {'id': 'm2'}]}
+        same = p.dispatch('models', {'id': saved['id'], 'purpose': 'agent', 'provider': 'custom',
+                                     'base': self.base, 'local': True, 'model': 'm1'})
+        self.assertEqual([m['id'] for m in same['models']], ['m1', 'm2'])
+        self.assertEqual(self.server.requests[-1][1]['Authorization'], 'Bearer ' + KEY)
+
+        with self.assertRaisesRegex(ValueError, 'Enter an API key'):
+            p.dispatch('models', {'id': saved['id'], 'purpose': 'agent', 'provider': 'custom',
+                                  'base': self.base.rsplit('/proxy', 1)[0] + '/other-host', 'local': True, 'model': 'm1'})
+
+        # 4. Key echo in /models response is rejected
+        self.server.reply = 200, {'data': [{'id': 'safe-model', 'owned_by': KEY}]}
+        with self.assertRaisesRegex(ValueError, 'echoed credentials'):
+            p.dispatch('models', {'purpose': 'agent', 'provider': 'custom', 'base': self.base,
+                                  'local': True, 'key': KEY})
+
+        # 5. Preset-only provider falls back cleanly without contacting network
+        before = len(self.server.requests)
+        pplx = p.dispatch('models', {'purpose': 'agent', 'provider': 'perplexity'})
+        self.assertEqual(pplx['source'], 'preset')
+        self.assertIn('sonar-pro', [m['id'] for m in pplx['models']])
+        self.assertEqual(len(self.server.requests), before)

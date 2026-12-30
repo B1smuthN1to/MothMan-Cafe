@@ -27,7 +27,7 @@ Once approved, pass the saved PNG to Roblox Studio via `store_image` and supply 
 - **Arguments:** `pipelineName="npc"`, `r15Plus=false`, `dynamicHead=false`
 - **Text prompt:**
 
-> Stylized Roblox horror monster guardian, hulking broad-shouldered build with massive hunched upper torso tapering to heavy bent legs and thick clawed arms, dark charcoal matted fur with lighter slate-gray chest shading for contrast, two thick curved pale-gray horns, heavy brow ridge, bright glowing white pinhole eyes, eerie closed-jaw fang hint, standing upright in neutral A-pose facing forward, clean game-ready Roblox creature proportions
+> Stylized Roblox horror monster guardian, hulking broad-shouldered build with massive hunched upper torso tapering to heavy bent legs and thick clawed arms, dark charcoal matted fur with lighter slate-gray chest shading for contrast, two thick curved pale-gray horns, heavy brow ridge, bright glowing white pinhole eyes, closed jaw with two pale lower fangs protruding past the lip seam, standing upright in neutral A-pose facing forward, clean game-ready Roblox creature proportions
 
 Pose the crouched emergence, heavy shoulder hunch, or timid recoil afterward using `Motor6D` offsets.
 
@@ -51,7 +51,7 @@ After generation, attach `Motor6D` joints at each shoulder, hip, and neck seam (
 - **Arguments:** `pipelineName="npc"`, `r15Plus=false`, `dynamicHead=true` (when subtle jaw/head facial rigging helps) or `false`
 - **Text prompt:**
 
-> Stylized Roblox horror tall gaunt stalker creature, elongated narrow torso, abnormally long slender arms reaching past knees, dark weathered charcoal coat and skin contrast, hollow shadowed eye sockets with tiny pale staring pupils, subtle eerie elongated grin, standing upright in clean neutral A-pose facing forward, game-ready stylized proportions
+> Stylized Roblox horror tall gaunt stalker creature, elongated narrow torso, abnormally long slender arms reaching past knees, dark weathered charcoal coat and skin contrast, hollow shadowed eye sockets with tiny pale staring pupils, narrow closed-mouth grin stretching past the cheek plane, standing upright in clean neutral A-pose facing forward, game-ready stylized proportions
 
 ---
 

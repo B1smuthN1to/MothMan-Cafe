@@ -15,7 +15,7 @@ Register episodes in `src/productions/catalog.py` with `style='lowpoly'` or `sty
 
 | Style | Best for | What the engine does | Script opening rule |
 | --- | --- | --- | --- |
-| `'lowpoly'` | Clean PS1 explainers, eerily quiet retro outdoors | Renders 468 rows (263x468 in 9:16) with nearest-neighbor upscale (chunky pixels), no antialiasing, light fog (`0.035`) | Cold opening allowed (does not require `"In this town,"`) |
+| `'lowpoly'` | Clean PS1 explainers, empty, low-activity retro outdoors | Renders 468 rows (263x468 in 9:16) with nearest-neighbor upscale (chunky pixels), no antialiasing, light fog (`0.035`) | Cold opening allowed (does not require `"In this town,"`) |
 | `'analog'` | Found footage, EAS broadcasts, security tapes, forest/bunker dread | Renders 468 rows, dense fog (`0.085`), VHS scanlines on the HUD layer | Cold opening allowed (`"Tape four..."`, `"Emergency alert..."`) |
 
 Captions draw on the HUD canvas above the pixelated 3D layer, so every word stays sharp on phones.
@@ -33,8 +33,7 @@ Never mix the bevelled Roblox avatars (`createAvatar`) into `lowpoly` or `analog
 - **Never a frozen frame by accident:** give each shot a slow push, pull or drift, and give characters blinks, gaze shifts and narration-driven mouths.
 - **Readable darkness:** a mostly black frame works when one subject still reads on a phone. Lift shadows that only hide the set or faces.
 - **Build the hero:** sculpt faces and clothing for the characters on screen instead of stacking plain boxes.
-
 - **Single practical light + thick fog:** one amber streetlight, cabin window, or cyan CRT in heavy `scene.fog` (`FogExp2` `0.06-0.09`) so distant pines dissolve into black-teal mist (`directing-craft` value separation still applies).
-- **Stillness beats frenzy:** hold eerie shots slightly longer while silhouettes barely drift, or slowly push the camera down an empty corridor toward a glowing CRT or doorway.
+- **Stillness beats frenzy:** hold tense low-motion shots slightly longer while silhouettes barely drift, or slowly push the camera down an empty corridor toward a glowing CRT or doorway.
 - **Optional VHS HUD:** draw timestamps or REC marks inside the scene (a camera-facing plane with a `CanvasTexture`), keeping the lower-third caption band clear.
 - **Pair with `channel-growth`:** output clean `TikTok.mp4` for trending in-app horror ambient tracks or `Scored.mp4` with sparse drone/static foley (`soundtrack.py`).

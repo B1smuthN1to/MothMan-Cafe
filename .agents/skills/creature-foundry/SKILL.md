@@ -75,4 +75,4 @@ Once a monster enters the scene:
 studio.cmd src/monsters.py add <slug> --name "Creature Name" --engine roblox-studio --rig r15 --asset-id <id> --scale 1.25 --tags "horror,bulky,horned" --status approved
 ```
 
-Copy or adapt [templates/monster.md](../../templates/monster.md) inside `studio/Roblox Studio/monsters/<slug>.md` (created automatically by `monsters.py add`) for joint contracts and appearance notes.
+Copy or adapt [templates/monster.md](../../../templates/monster.md) inside `studio/Roblox Studio/monsters/<slug>.md` (created automatically by `monsters.py add`) for joint contracts and appearance notes.
