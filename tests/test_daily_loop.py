@@ -422,6 +422,41 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(b2['directive']['mode'], 'streak_plus_viral_experiment')
             self.assertEqual(len(b2['streaks']), 1)
 
+            pb_path = Path(b2['files']['playbook'])
+            self.assertTrue(pb_path.is_file())
+            pb_text = pb_path.read_text(encoding='utf-8')
+            self.assertIn('REAL HITS (>=3x median)', pb_text)
+            self.assertIn('Ep 3', pb_text)
+
+            # Re-sync preserves manual WIN/SWIPE lessons outside the marker block
+            pb_path.write_text(pb_text + '- WIN: Close-up timer on 0.0s held viewers.\n', encoding='utf-8')
+            channel_metrics.log_post(
+                platform='youtube',
+                title='Flop Cut',
+                views=200,
+                series_format='analog-kaiju',
+                duration=68,
+                post_date='2026-12-31',
+                profile_path=prof_path,
+            )
+            b3 = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2026-12-31',
+            )
+            pb_after = pb_path.read_text(encoding='utf-8')
+            self.assertIn('Close-up timer on 0.0s held viewers.', pb_after)
+            self.assertIn('Flop Cut', pb_after)
+            self.assertIn('REAL FLOPS (<0.5x median)', pb_after)
+            p3_text = Path(b3['files']['agent_prompt']).read_text(encoding='utf-8')
+            self.assertIn('DROP-OFF RISK', p3_text)
+            self.assertIn('--audition', p3_text)
+
     def test_quality_gate_pass_and_fail(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

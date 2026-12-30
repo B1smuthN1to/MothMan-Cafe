@@ -71,6 +71,7 @@ Every script must pass all five checks before audio synthesis or 3D scene coding
 3. **One planted payoff & climax peak:** The final twist reuses only a concrete detail already shown in the first half, or lands one unmistakable audio-visual climax beat.
 4. **Mute-watch legibility & caption chunking (3D Roblox shorts):** Every beat maps to an unmistakable physical change on block avatars, flush faces, or props. Chunk spoken lines into short `1-3` word caption beats with `1` stressed emphasis word, and sync captions to the actual synthesized voice timestamps (if TTS alters a word, update the caption to match spoken audio).
 5. **Independent cold-read test:** Give one fresh reader only the narration, with no outline or design notes. Ask for a plain retelling and any unclear beats. If they hesitate or misread a beat, get a revision and repeat the cold read. Choose word count from the approved pace and time available for speech. Never fill a pause just to hit a target.
+6. **5-second drop-off risk map:** Tag every 5-second window (`0-5s`, `5-10s`, `10-15s`, ...) with its concrete visual change or tension reset. Mark any flat window as `DROP-OFF RISK` and tighten it at script time before audio synthesis or rendering.
 
 ## 3. Spoken prose pass and beat state ledger
 

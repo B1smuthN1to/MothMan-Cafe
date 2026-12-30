@@ -98,7 +98,10 @@ class TestPipelineTests(unittest.TestCase):
             self.assertEqual(json.loads(winner_file.read_text(encoding='utf-8'))['variant']['id'], 'C')
 
             self.assertIn('scroll-judge-playbook.md', v_prompt)
+            self.assertIn('5-second drop-off risk map', v_prompt)
             self.assertIn('scroll-judge-playbook.md', j_prompt)
+            self.assertIn('Live Channel Outcomes', j_prompt)
+            self.assertIn('DROP-OFF RISK', j_prompt)
             post_prompt = test_pipeline.build_post_render_judge_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('editor-note', post_prompt)
             self.assertIn('scroll-judge-playbook.md', post_prompt)

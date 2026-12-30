@@ -19,6 +19,9 @@ import video_review
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOOP_DIR = ROOT / 'work' / 'daily-loop'
 SCHEDULE_FILE = DEFAULT_LOOP_DIR / 'schedule.json'
+DEFAULT_PLAYBOOK = ROOT / 'studio' / 'Roblox Studio' / 'research' / 'scroll-judge-playbook.md'
+OUTCOMES_START = '<!-- OUTCOMES_START -->'
+OUTCOMES_END = '<!-- OUTCOMES_END -->'
 MAX_AUTO_RETAKES = 2
 
 PRESET_CHOICES = {
@@ -142,6 +145,62 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def sync_playbook_outcomes(report: dict, *, playbook_path: Path = DEFAULT_PLAYBOOK) -> Path | None:
+    """Sync real channel hits (>=3x median) and flops (<0.5x median) into scroll-judge-playbook.md without erasing agent lessons."""
+    posts = []
+    for plat, info in (report.get('platforms') or {}).items():
+        for post in info.get('recent') or []:
+            posts.append({
+                'platform': plat,
+                'title': str(post.get('title') or '').strip(),
+                'views': int(post.get('views', 0)),
+                'ratio': float(post.get('ratio', 0.0)),
+                'date': str(post.get('date') or ''),
+            })
+    if not posts:
+        return None
+    hits = sorted([p for p in posts if p['ratio'] >= 3.0], key=lambda p: (p['ratio'], p['views']), reverse=True)[:6]
+    flops = sorted([p for p in posts if 0.0 < p['ratio'] < 0.5], key=lambda p: (p['ratio'], p['views']))[:6]
+    lines = [
+        OUTCOMES_START,
+        '## Live Channel Outcomes (auto-synced)',
+        f"_Updated: {_now_iso()} | Logged posts: {len(posts)}_",
+        '',
+        '### REAL HITS (>=3x median)',
+    ]
+    if hits:
+        lines.extend(f"- [{p['platform']}] {p['ratio']:.2f}x ({p['views']} views) | {p['title']}" for p in hits)
+    else:
+        lines.append('- None logged yet.')
+    lines.extend(['', '### REAL FLOPS (<0.5x median)'])
+    if flops:
+        lines.extend(f"- [{p['platform']}] {p['ratio']:.2f}x ({p['views']} views) | {p['title']}" for p in flops)
+    else:
+        lines.append('- None logged yet.')
+    lines.append(OUTCOMES_END)
+    block = '\n'.join(lines)
+
+    playbook_path.parent.mkdir(parents=True, exist_ok=True)
+    if playbook_path.is_file():
+        existing = playbook_path.read_text(encoding='utf-8')
+        if OUTCOMES_START in existing and OUTCOMES_END in existing:
+            head, rest = existing.split(OUTCOMES_START, 1)
+            _, tail = rest.split(OUTCOMES_END, 1)
+            updated = head.rstrip() + '\n\n' + block + '\n' + tail.lstrip('\n')
+        else:
+            updated = existing.rstrip() + '\n\n' + block + '\n'
+    else:
+        updated = (
+            '# Scroll Judge Retention Playbook\n\n'
+            'Shared calibration note read by the Script Writer and TikTok Brain Rotter before every run.\n\n'
+            + block
+            + '\n\n## Agent Lessons (WIN / SWIPE)\n'
+            '- Add 1-2 concrete WIN or SWIPE lessons after each judged run.\n'
+        )
+    playbook_path.write_text(updated, encoding='utf-8')
+    return playbook_path
+
+
 def _top_performers(report: dict, limit: int = 5) -> list[dict]:
     items = []
     for plat, info in (report.get('platforms') or {}).items():
@@ -204,6 +263,7 @@ def prepare_daily_brief(
     experiment_level: int | None = None,
     niche: str = '',
     presets: dict | None = None,
+    playbook_path: Path | None = None,
 ) -> dict:
     """Pull daily stats (unless skipped) and emit private brief + autonomous agent prompt files."""
     day = today or date.today().isoformat()
@@ -285,6 +345,8 @@ def prepare_daily_brief(
     md_path = loop_dir / f'brief-{day}.md'
     prompt_path = loop_dir / 'agent-prompt.md'
 
+    target_playbook = playbook_path if playbook_path is not None else (DEFAULT_PLAYBOOK if review_root is None else loop_dir / 'scroll-judge-playbook.md')
+    synced_playbook = sync_playbook_outcomes(report, playbook_path=target_playbook)
     json_path.write_text(json.dumps(brief, indent=2) + '\n', encoding='utf-8')
     md_path.write_text(_render_brief_md(brief), encoding='utf-8')
     prompt_path.write_text(_render_agent_prompt(brief, md_path), encoding='utf-8')
@@ -292,6 +354,7 @@ def prepare_daily_brief(
         'json': str(json_path),
         'markdown': str(md_path),
         'agent_prompt': str(prompt_path),
+        'playbook': str(synced_playbook) if synced_playbook else '',
     }
     return brief
 
@@ -399,8 +462,8 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
         f"   - **Experimentation level: `{exp['level']}% ({exp['band']})` for `{exp['niche']}`.** {exp['guidance']}\n"
         + preset_line
-        + f"4. **8-Variant Pre-Render Test Pipeline (Script Writer <-> Brain Rotter):** Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present). Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight storyboards/Frame-1 hooks (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs instead of reusing the same voice every time). Judge all 8 side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`.\n"
-        '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with the winning variant\'s best-fit voice (`studio.cmd src/audio.py ID`, using `--audition` if comparing candidates).\n'
+        + f"4. **8-Variant Pre-Render Test Pipeline (Script Writer <-> Brain Rotter):** Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present, including auto-synced real hits/flops). Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight storyboards/Frame-1 hooks (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs instead of reusing the same voice every time). Include a **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window; fix any flat `DROP-OFF RISK` stretch before audio/render). Judge all 8 side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`.\n"
+        '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID`. When `voice=auto` and `voice_source` is `auto` or `kokoro`, run a quick **3-voice `0-5s` hook audition cascade** (`studio.cmd src/audio.py --audition work/auditions/<slug>-hook.txt --voices <v1> <v2> <v3> --opening free`) and pick the voice with the sharpest scroll-stop pacing/WPM before synthesizing full audio (`studio.cmd src/audio.py ID`).\n'
         f"6. **Model Gate:** {MODEL_GATE_STEPS[p['monster_mode']]} "
         'Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"

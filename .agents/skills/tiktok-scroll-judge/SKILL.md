@@ -20,13 +20,13 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 
 1. **`scroll_stop` (0-20):** Does Frame 1 (`0.0s`) stop the thumb with the sound OFF? Strong focal silhouette, obvious danger/curiosity/joke, zero dead space.
 2. **`hook_punch` (0-20):** Do the first 3 seconds promise a clear stake, rule, or payoff worth waiting for? Reward sharp deadpan humor, absurd mundane rules, or ironic understatement that lowers the viewer's guard before the scare, not just grim dread. Also check that each variant's `voice_plan` matches its tone instead of repeating the same default voice on every variant.
-3. **`pacing_resets` (0-20):** Does the storyboard visibly shift shot size, lighting, prop state, or tension every 10-15 seconds? No identical 3-second dead holds.
+3. **`pacing_resets` (0-20):** Does the storyboard visibly shift shot size, lighting, prop state, or tension every 10-15 seconds? Flag any 5-second window with no visual or stake change as `DROP-OFF RISK`. No identical 3-second dead holds.
 4. **`phone_clarity` (0-20):** Readable on a tiny vertical screen? Bright enough contrast, clear faces/creatures, no text/UI overlap, no primitive stick-figure slop.
 5. **`payoff_rewatch` (0-20):** Does the ending pay off an early planted clue and trigger comments, shares, or a rewatch loop? Dark irony or a sharp deadpan twist that makes viewers comment counts as strong payoff.
 
 ## Phase 1: Pre-Render Self-Iteration (Script Writer <-> Brain Rotter)
 
-1. Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) alongside recent channel stats so you know which hook patterns actually win vs. get swiped past on this channel.
+1. Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) alongside recent channel stats. That file auto-syncs real channel hits (`>=3x` median) and flops (`<0.5x` median) inside `<!-- OUTCOMES_START --> ... <!-- OUTCOMES_END -->` so scores calibrate against actual viewer behavior, not opinions alone.
 2. Score all 8 variants (A-H) side-by-side using the 100-point rubric above (`studio.cmd src/test_pipeline.py score ...`).
 3. **Verdicts and Gate:**
    - **`81-100` (`VIRAL_CANDIDATE`, strictly `> 80`):** Strong scroll-stop and payoff. Eligible to approve and promote to full production.

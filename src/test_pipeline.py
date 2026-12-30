@@ -331,6 +331,7 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         '',
         'Assign a deliberate, story-matched `--voice-plan` across variants instead of reusing `classic` on every one '
         '(vary Kokoro `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs).',
+        'Include a compact **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window) for the top contenders so flat stretches get fixed at script time.',
         '',
         'After saving each variant preview image (`frame1-hook.png` + `storyboard.jpg`), register it with:',
         f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --voice-plan "..." --frame1 "<path>" --storyboard "<path>"`',
@@ -347,7 +348,8 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         f"# TikTok Brain Rotter Storyboard Judge ({run['slug']} | niche: {run['niche']})",
         'Follow `.agents/skills/tiktok-scroll-judge/SKILL.md`.',
         'Act like an impatient doomscrolling viewer with a 0.8-second attention span. Swipe immediately at slow intros, dark/muddy frames, or generic setups.',
-        'Inspect the actual `frame1-hook.png` and `storyboard.jpg` images for EVERY variant before scoring. Mark missing images unavailable and penalize them.',
+        'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (including auto-synced `Live Channel Outcomes`) to calibrate scores against real viewer hits and flops.',
+        'Inspect the actual `frame1-hook.png` and `storyboard.jpg` images for EVERY variant before scoring. Mark missing images unavailable and penalize them. Flag any 5-second window with no visual or stake reset as `DROP-OFF RISK`.',
         '',
         '## Variants to Compare Side-by-Side',
     ]
