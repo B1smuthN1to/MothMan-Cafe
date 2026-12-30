@@ -131,7 +131,12 @@ class TestPipelineTests(unittest.TestCase):
             self.assertIn('Prose & Hook Doctor', doctor_prompt)
             self.assertIn('prose-craft.md', doctor_prompt)
             self.assertIn('POSTMORTEM', doctor_prompt)
+            self.assertIn('Top 3 approved scripts', doctor_prompt)
+            self.assertIn('Variant B', doctor_prompt)
             self.assertIn('Variant C', doctor_prompt)
+            self.assertIn('Variant H', doctor_prompt)
+            self.assertNotIn('Variant A', doctor_prompt)
+            self.assertIn('TikTok Brain Rotter', doctor_prompt)
             self.assertIn('--strict-prose', doctor_prompt)
 
             import io

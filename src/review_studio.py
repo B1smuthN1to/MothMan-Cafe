@@ -62,7 +62,7 @@ DEFAULT_ROUTING = {
     'prose_doctor': {
         'harness': 'OMP',
         'tier': 'heavy',
-        'goal': 'Heavy-tier spoken-word punch-up on ONLY the 1 winning ~180-word script before TTS audio.',
+        'goal': 'Heavy-tier spoken-word punch-up on the Screenplay-Judge-approved Top 3 scripts (~540 words) before storyboards & Brain Rotter.',
     },
     'model_rig': {
         'harness': 'OMP',
@@ -373,11 +373,13 @@ _STAGE_INSTRUCTIONS = {
         'Do not create 3D scenes or render.'
     ),
     'prose_doctor': (
-        'Run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the single winning ~180-word script '
+        'Run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the Screenplay-Judge-approved Top 3 scripts '
         'using `.agents/skills/media-researcher/references/prose-craft.md` and `studio/Roblox Studio/research/scroll-judge-playbook.md` '
-        '(`POSTMORTEM` + `REAL HITS`). Punch up the opening 10 words, spoken rhythm, subtext, human detail, and cold ending. '
-        'Verify with `studio.cmd src/check.py <ID> --strict-prose` before `studio.cmd src/audio.py <ID>`. '
-        'Do not touch other variants, scenes, or renders.'
+        '(`POSTMORTEM` + `REAL HITS`) **before** building the 3 storyboards and sending them to the TikTok Brain Rotter. '
+        'Punch up each opening 10 words, spoken rhythm, subtext, human detail, and cold ending, save each via '
+        '`studio.cmd src/test_pipeline.py update --slug <slug> --variant <ID> --hook "..." --summary "..."`, '
+        'and verify the final winning episode with `studio.cmd src/check.py <ID> --strict-prose` before `studio.cmd src/audio.py <ID>`. '
+        'Do not touch eliminated variants, scenes, or renders.'
     ),
     'model_rig': (
         'Check `studio.cmd src/monsters.py list` first, but reuse an existing asset ONLY when it genuinely fits '

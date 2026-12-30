@@ -75,7 +75,7 @@ Every script must pass all five checks before audio synthesis or 3D scene coding
 
 ## 3. Spoken prose pass and beat state ledger
 
-Before locking narration, run a tight spoken-prose pass using [references/prose-craft.md](references/prose-craft.md) (in autonomous runs, via the heavy-tier **Prose & Hook Doctor** pass `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the single winning script before `audio.py`), verify zero AI-prose warnings with `studio.cmd src/check.py <ID> --strict-prose`, and read every cue aloud:
+Before locking narration, run a tight spoken-prose pass using [references/prose-craft.md](references/prose-craft.md) (in autonomous runs, via the heavy-tier **Prose & Hook Doctor** pass `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the Screenplay-Judge-approved Top 3 scripts before storyboards and Brain Rotter), verify the winning episode has zero AI-prose warnings with `studio.cmd src/check.py <ID> --strict-prose`, and read every cue aloud:
 
 - **Rule 8 formatting:** Straight quotes only, zero em or en dashes, no decorative ellipses (`...`), active verbs, and concrete mechanisms.
 - **Physical evidence over emotion labels and autonomic cliches:** Replace named feelings ("felt terrified") and stock body reactions ("heart pounded") with visible prop or avatar actions that read muted on a phone screen.

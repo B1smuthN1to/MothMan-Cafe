@@ -405,7 +405,7 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         'Register each text draft with:',
         f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --voice-plan "..."`',
         '',
-        f'Then run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug {run["slug"]}`) to approve ONLY the **Top 3 screenplays** (`approve-scripts`). Build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those approved Top 3.',
+        f'Then run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug {run["slug"]}`) to approve ONLY the **Top 3 screenplays** (`approve-scripts`), run the heavy-tier **Prose & Hook Doctor** (`studio.cmd src/test_pipeline.py prompt-prose-doctor --slug {run["slug"]}`) on those Top 3 **before** storyboarding, and build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3 for the Brain Rotter.',
         '',
         'Creative & token rules: keep each variant materially different (not paraphrases), take creative liberty on fresh monsters/casts/settings instead of recycling the same Monster Vault creature when it does not fit, and stop before full audio/rendering.',
     ])
@@ -437,6 +437,7 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '',
         'Give tight line-edit notes on the **Top 3** winners, then approve them with:',
         f'`studio.cmd src/test_pipeline.py approve-scripts --slug {run["slug"]} --variants A,C,H --note "<why these 3 won + tight line edits>"`',
+        f'Next, run the heavy-tier **Prose & Hook Doctor** (`studio.cmd src/test_pipeline.py prompt-prose-doctor --slug {run["slug"]}`) on those approved Top 3 **before** building their 3 storyboards and sending them to the TikTok Brain Rotter.',
     ])
     return '\n'.join(lines)
 
@@ -509,50 +510,57 @@ def build_post_render_judge_prompt(
 
 
 def build_prose_doctor_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
-    """Build the heavy-tier winner-only Prose & Hook Doctor punch-up prompt (before TTS audio)."""
+    """Build the heavy-tier Prose & Hook Doctor punch-up prompt for the approved Top 3 scripts (before storyboards & Brain Rotter)."""
     run = load_run(slug, pipeline_dir=pipeline_dir)
-    winner_id = str(run.get('winner_id') or run.get('leader_id') or '').strip().upper()
-    target = next((v for v in run.get('variants') or [] if v.get('id') == winner_id), None)
-    header_target = (
-        f"Variant {target['id']} ({target['lens']})"
-        if target else
-        '(winner pending: score and promote a Brain Rotter 81+ variant first)'
-    )
+    shortlist = [str(v).strip().upper() for v in (run.get('script_shortlist') or []) if str(v).strip()]
+    if shortlist:
+        targets = [v for v in run.get('variants') or [] if v.get('id') in shortlist]
+        target_label = f"Top {len(targets)} approved scripts ({', '.join(v['id'] for v in targets)})"
+    else:
+        fallback_id = str(run.get('winner_id') or run.get('leader_id') or '').strip().upper()
+        match = next((v for v in run.get('variants') or [] if v.get('id') == fallback_id), None)
+        if match:
+            targets = [match]
+            target_label = f"Variant {match['id']} ({match['lens']})"
+        else:
+            targets = []
+            target_label = '(Top 3 pending: run Screenplay Judge approve-scripts first)'
+
     lines = [
-        f"# Prose & Hook Doctor - Winner-Only Spoken Punch-Up ({run['slug']} | niche: {run['niche']})",
-        f"**Tier:** Heavy-tier winner-only pass (Opus `high` on ~180 words). Target: **{header_target}**.",
-        'Run right after Brain Rotter approves `81+` and **before** `studio.cmd src/audio.py` generates TTS.',
+        f"# Prose & Hook Doctor - Top 3 Spoken Punch-Up ({run['slug']} | niche: {run['niche']})",
+        f"**Tier:** Heavy-tier pass (Opus `high` on the Screenplay-Judge-approved Top 3 scripts, ~540 words total). Target: **{target_label}**.",
+        'Run right after `approve-scripts` and **before** building the 3 storyboards and sending them to the TikTok Brain Rotter.',
         '',
         '## Read First',
         '- `.agents/skills/media-researcher/references/prose-craft.md`',
         '- `studio/Roblox Studio/research/scroll-judge-playbook.md` (`POSTMORTEM` + `REAL HITS`)',
     ]
-    if target:
-        lines.extend([
-            '',
-            '## Winning Variant Snapshot',
-            f"- Hook: {target.get('hook') or '(missing)'}",
-            f"- Voice plan: {target.get('voice_plan') or '(default)'}",
-            f"- Summary: {target.get('script_summary') or '(missing)'}",
-        ])
+    if targets:
+        lines.extend(['', '## Shortlisted Scripts to Punch Up'])
+        for t in targets:
+            lines.append(
+                f"- **Variant {t['id']} ({t['lens']}):** hook={t.get('hook') or '(missing)'} | "
+                f"voice={t.get('voice_plan') or '(default)'} | summary={t.get('script_summary') or '(missing)'}"
+            )
     else:
         lines.extend([
             '',
-            'No winning or leading variant is recorded yet. Score and promote an `81+` winner via `test_pipeline.py` before running this punch-up.',
+            'No shortlisted Top 3 scripts are recorded yet. Run the Screenplay Judge and `approve-scripts` via `test_pipeline.py` first.',
         ])
     lines.extend([
         '',
-        '## 5-Point Spoken-Word Punch-Up Checklist',
+        '## 5-Point Spoken-Word Punch-Up Checklist (apply to each shortlisted script)',
         '1. **Opening 10 words:** Cut throat-clearing; hook immediately in plain spoken voice.',
         '2. **Kill AI tells:** Remove filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), `"wasn\'t X, it was Y"` crutches, and summary morals.',
         '3. **Human voice & subtext:** Give the narrator a distinct attitude and plant 1 grounded or darkly ironic human detail in the first 15s.',
         '4. **Spoken breath & cadence:** Contrast short 3-5 word punches against longer tension beats; break up any monotone runs.',
         '5. **Cold gut-punch ending:** End on an image, twist, or Part 2 cliffhanger (never a lesson or moral).',
         '',
-        '## Verify Before TTS',
-        'Save the punched-up script into the episode module, then run:',
-        '`studio.cmd src/check.py <ID> --strict-prose`',
-        'Require zero Rule 8 errors and zero prose warnings before running `studio.cmd src/audio.py <ID>`.',
+        '## Save & Hand Off to Storyboards + Brain Rotter',
+        'Update each punched-up script before building the 3 storyboards:',
+        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <ID> --hook "..." --summary "..."`',
+        f'Then build the 3 lightweight storyboards and run `studio.cmd src/test_pipeline.py prompt-judge --slug {run["slug"]}` for the TikTok Brain Rotter (`81+`).',
+        'Once the winning script is registered as an episode, verify with `studio.cmd src/check.py <ID> --strict-prose` (zero Rule 8 errors and zero prose warnings) before `studio.cmd src/audio.py <ID>`.',
     ])
     return '\n'.join(lines)
 
