@@ -293,6 +293,10 @@ class SocialUploadTests(unittest.TestCase):
             tt_probe = social_accounts.test_account(tt['id'], endpoints={'api': base_url})
             self.assertEqual(tt_probe['account']['account_id'], 'tt_open_99')
             self.assertEqual(tt_probe['account']['handle'], '@mothman_tt')
+            found = social_accounts.find_connected_account('tiktok', '@mothman_tt')
+            self.assertIsNotNone(found)
+            self.assertEqual(found[0]['id'], tt['id'])
+            self.assertEqual(found[1]['access_token'], 'tt-tok')
             self.assertIn('SELF_ONLY', tt_probe['account']['extra']['creator_info']['privacy_level_options'])
 
     def test_end_to_end_mocked_uploads_and_ticket_binding(self):

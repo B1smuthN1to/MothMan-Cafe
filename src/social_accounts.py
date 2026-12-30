@@ -906,12 +906,12 @@ def find_connected_account(platform: str, handle: str = '') -> tuple[dict, dict]
     if not matches:
         return None
 
-    def _score(acc: SocialAccount) -> int:
+    def _score(acc: _Account) -> int:
         if not target:
             return 1
         candidates = (
             str(acc.handle or '').lstrip('@').lower(),
-            str(acc.label or '').lstrip('@').lower(),
+            str(acc.name or '').lstrip('@').lower(),
             str(acc.account_id or '').lstrip('@').lower(),
         )
         return 3 if target in candidates else 1
