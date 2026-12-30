@@ -231,6 +231,67 @@ class ChannelSyncTests(unittest.TestCase):
             self.assertEqual(ov['active_days'], 1)
             self.assertEqual(ov['like_rate_pct'], 10.0)
 
+    def test_official_tiktok_and_instagram_api_pullers(self):
+        fake_lookup = lambda plat, _h: ({'id': f'{plat}-1', 'account_id': 'ig_123', 'extra': {'ig_user_id': 'ig_123'}}, {'access_token': 'tok'})
+
+        def tt_req(method, url, platform, **_kw):
+            self.assertEqual(method, 'POST')
+            self.assertIn('video/list', url)
+            self.assertEqual(platform, 'tiktok')
+            payload = {
+                'data': {
+                    'videos': [{
+                        'id': 'v999',
+                        'title': 'Dock Signal',
+                        'create_time': 1766880000,
+                        'duration': 67,
+                        'view_count': 42000,
+                        'like_count': 3100,
+                        'comment_count': 88,
+                        'share_count': 240,
+                    }]
+                }
+            }
+            return 200, {}, json.dumps(payload).encode('utf-8')
+
+        tt_posts, tt_status, tt_msg = channel_sync._pull_tiktok_api('@demo', requester=tt_req, account_lookup=fake_lookup)
+        self.assertEqual(tt_status, 'ok')
+        self.assertIn('Display API', tt_msg)
+        self.assertEqual(len(tt_posts), 1)
+        self.assertEqual(tt_posts[0]['views'], 42000)
+        self.assertEqual(tt_posts[0]['duration'], 67.0)
+        self.assertEqual(tt_posts[0]['title'], 'Dock Signal')
+
+        def ig_req(method, url, platform, **_kw):
+            self.assertEqual(method, 'GET')
+            self.assertEqual(platform, 'instagram')
+            if '/insights' in url:
+                return 200, {}, json.dumps({
+                    'data': [
+                        {'name': 'views', 'values': [{'value': 15800}]},
+                        {'name': 'shares', 'values': [{'value': 120}]},
+                    ]
+                }).encode('utf-8')
+            return 200, {}, json.dumps({
+                'data': [{
+                    'id': 'ig_m1',
+                    'caption': 'Bridge Tape 01\n#horror',
+                    'timestamp': '2026-12-29T12:00:00+0000',
+                    'like_count': 950,
+                    'comments_count': 44,
+                    'media_type': 'REELS',
+                }]
+            }).encode('utf-8')
+
+        ig_posts, ig_status, ig_msg = channel_sync._pull_instagram_api('demo', requester=ig_req, account_lookup=fake_lookup)
+        self.assertEqual(ig_status, 'ok')
+        self.assertIn('Graph API', ig_msg)
+        self.assertEqual(len(ig_posts), 1)
+        self.assertEqual(ig_posts[0]['views'], 15800)
+        self.assertEqual(ig_posts[0]['shares'], 120)
+        self.assertEqual(ig_posts[0]['title'], 'Bridge Tape 01')
+        self.assertEqual(ig_posts[0]['date'], '2026-12-29')
+
 
 class DailyLoopTests(unittest.TestCase):
     def test_prepare_brief_experiment_and_streak_modes(self):

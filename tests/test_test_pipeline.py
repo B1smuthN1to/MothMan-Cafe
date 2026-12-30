@@ -97,6 +97,23 @@ class TestPipelineTests(unittest.TestCase):
             self.assertTrue(winner_file.is_file())
             self.assertEqual(json.loads(winner_file.read_text(encoding='utf-8'))['variant']['id'], 'C')
 
+            self.assertIn('scroll-judge-playbook.md', v_prompt)
+            self.assertIn('scroll-judge-playbook.md', j_prompt)
+            post_prompt = test_pipeline.build_post_render_judge_prompt('pier-test', pipeline_dir=pdir)
+            self.assertIn('editor-note', post_prompt)
+            self.assertIn('scroll-judge-playbook.md', post_prompt)
+
+            with_note = test_pipeline.add_editor_note(
+                'pier-test',
+                '0.0-2.1s',
+                'Opening holds empty dock too long.',
+                'Start directly on the sonar ping close-up and flash the silhouette at 0.4s.',
+                pipeline_dir=pdir,
+            )
+            self.assertEqual(len(with_note['editor_notes']), 1)
+            self.assertEqual(with_note['editor_notes'][0]['timestamp'], '0.0-2.1s')
+            self.assertFalse(with_note['editor_notes'][0]['resolved'])
+
     def test_review_studio_pipeline_dispatch(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

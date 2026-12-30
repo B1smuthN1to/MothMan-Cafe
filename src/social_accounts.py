@@ -40,6 +40,7 @@ PLATFORM_HOSTS = {
         'allowed_hosts': ('graph.facebook.com', 'rupload.facebook.com'),
         'default_scopes': (
             'instagram_basic',
+            'instagram_manage_insights',
             'instagram_content_publish',
             'pages_show_list',
         ),
@@ -52,6 +53,7 @@ PLATFORM_HOSTS = {
         'allowed_hosts': ('open.tiktokapis.com',),
         'default_scopes': (
             'user.info.basic',
+            'video.list',
             'video.upload',
             'video.publish',
         ),
@@ -870,3 +872,42 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
         acc.state, acc.error, acc.version = 'verified', '', _token()
         _persist(acc.id, acc)
         return {'account': acc.summary(), 'probe': probe}
+
+
+def find_connected_account(platform: str, handle: str = '') -> tuple[dict, dict] | None:
+    """Return (account_summary, secrets) for a connected OAuth account on platform, refreshing TikTok if needed."""
+    plat = platform.strip().lower()
+    if plat not in ('tiktok', 'instagram', 'youtube'):
+        return None
+    target = handle.strip().lstrip('@').lower()
+    with _lock:
+        matches = [acc for acc in _all().values() if acc.platform == plat]
+    if not matches:
+        return None
+
+    def _score(acc: SocialAccount) -> int:
+        if not target:
+            return 1
+        candidates = (
+            str(acc.handle or '').lstrip('@').lower(),
+            str(acc.label or '').lstrip('@').lower(),
+            str(acc.account_id or '').lstrip('@').lower(),
+        )
+        return 3 if target in candidates else 1
+
+    matches.sort(key=_score, reverse=True)
+    for acc in matches:
+        sec = resolve_secrets(acc.id)
+        if not sec.get('access_token') and not sec.get('refresh_token'):
+            continue
+        if plat == 'tiktok' and sec.get('refresh_token') and (
+            not sec.get('access_token') or _is_token_expiring(acc.expires_at)
+        ):
+            try:
+                refresh_token(acc.id)
+                sec = resolve_secrets(acc.id)
+            except ValueError:
+                pass
+        if sec.get('access_token'):
+            return acc.summary(), sec
+    return None

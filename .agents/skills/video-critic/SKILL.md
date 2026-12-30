@@ -19,6 +19,7 @@ For a selected excerpt, inspect only the supplied range, frame, marks and audio.
 
 2. **Inspect every generated sheet and flagged key still:**
    - Open every `sheet_*.jpg`, `frame1_0.0s.png`, `hook_1.0s.png`, and any auto-flagged `worst_*.png` / `ending_*.png` printed by `video_review.py`.
+   - When running inside the automated pipeline, pair this technical check with Phase 2 of `.agents/skills/tiktok-scroll-judge/SKILL.md` and log retention/scroll-stop fixes via `studio.cmd src/test_pipeline.py editor-note --slug <slug> --time "..." --issue "..." --fix "..."` so the Video Editor polishes pacing and hooks alongside visual defects.
    - Never assume an unseen shot looks right. If a second looks suspicious on the thumbnail grid, re-run `--inspect-times <sec>` and inspect the full-resolution PNG before writing feedback.
 
 3. **Check the video across all 6 defect dimensions** (see [references/defect-rubric.md](references/defect-rubric.md)):

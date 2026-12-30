@@ -8,7 +8,7 @@ Run this procedure before writing dialogue, synthesizing audio, or coding 3D sce
 
 ## 0. Read Pre-Production Channel Growth Brief first
 
-Before researching pitches or drafting narration, check the `channel-growth` Stage A brief (hooks, niche angle, target style `roblox`/`lowpoly`/`analog`, and the 3 music/sound recommendations). Feed the selected hook shape and music/sound mood directly into each pitch card's `hook`, `beats`, and `notes` (`music direction`) below.
+Before researching pitches or drafting narration, check the `channel-growth` Stage A brief (hooks, niche angle, target style `roblox`/`lowpoly`/`analog`, and the 3 music/sound recommendations) and `studio/Roblox Studio/research/scroll-judge-playbook.md` (if present, so past `SWIPE` mistakes are never repeated and proven `WIN` patterns carry forward). Feed the selected hook shape and music/sound mood directly into each pitch card's `hook`, `beats`, and `notes` (`music direction`) below.
 
 ## 1. Cache-first research (avoid duplicate notes)
 

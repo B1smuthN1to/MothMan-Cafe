@@ -133,6 +133,7 @@ def create_run(
         'leader_score': None,
         'ready_to_promote': False,
         'winner_id': '',
+        'editor_notes': [],
         'variants': [
             {
                 'id': vid,
@@ -281,6 +282,37 @@ def promote_winner(
     return {'run': run, 'winner': winner}
 
 
+def add_editor_note(
+    slug: str,
+    timestamp: str,
+    issue: str,
+    fix: str,
+    *,
+    reviewer: str = 'TikTok Brain Rotter',
+    resolved: bool = False,
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> dict:
+    """Attach a timestamped post-render Brain Rotter edit note for the Video Editor agent."""
+    clean_issue = _clean_text(issue, 300)
+    clean_fix = _clean_text(fix, 300)
+    if not clean_issue or not clean_fix:
+        raise ValueError('Both issue and fix are required for an editor note.')
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    notes = list(run.get('editor_notes') or [])
+    notes.append({
+        'timestamp': _clean_text(timestamp, 40) or '0.0s',
+        'issue': clean_issue,
+        'fix': clean_fix,
+        'reviewer': _clean_text(reviewer, 60) or 'TikTok Brain Rotter',
+        'resolved': bool(resolved),
+        'created_at': _now_iso(),
+    })
+    run['editor_notes'] = notes
+    run['updated_at'] = _now_iso()
+    write_json(_run_path(run['slug'], pipeline_dir), run)
+    return run
+
+
 def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
     run = load_run(slug, pipeline_dir=pipeline_dir)
     n = len(run['variants'])
@@ -288,6 +320,8 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
     lines = [
         f"# {n}-Variant Script & Storyboard Builder ({run['slug']} | niche: {run['niche']})",
         f"Concept: {run['concept'] or '(fill from daily brief)'}",
+        '',
+        'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) so you repeat proven `WIN` patterns and avoid past `SWIPE` mistakes.',
         '',
         'Draft distinct script hooks/outlines and lightweight Frame-1 + storyboard previews (NO TTS audio or full MP4 renders yet) for each variant:',
     ]
@@ -331,8 +365,34 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         'Record every variant using:',
         f'`studio.cmd src/test_pipeline.py score --slug {run["slug"]} --variant <{vid_list}> --scroll-stop N --hook-punch N --pacing-resets N --phone-clarity N --payoff-rewatch N --verdict "<brutal 1-line take>"`',
         '',
-        f'Approve and promote a winner ONLY if its score is strictly above 80 (`>= {VIRAL_PASS_SCORE}/100`). If none score above 80, revise the top 2 variants before burning TTS audio or full render time.',
+        f'Approve and promote a winner ONLY if its score is strictly above 80 (`>= {VIRAL_PASS_SCORE}/100`). If none score above 80, send surgical fix notes back to the Script Writer on the top 2 variants and re-score until one clears `81+`.',
+        'After scoring, append 1-2 concrete `WIN` / `SWIPE` lessons (no generic advice) to `studio/Roblox Studio/research/scroll-judge-playbook.md` so the Script Writer improves on future runs.',
     ])
+    return '\n'.join(lines)
+
+
+def build_post_render_judge_prompt(
+    slug: str,
+    video_path: str = '',
+    *,
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> str:
+    """Build the post-render Brain Rotter prompt that sends timestamped notes back to the Video Editor."""
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    target = video_path or f'review/{run["slug"]}/TikTok.mp4'
+    lines = [
+        f"# Post-Render TikTok Brain Rotter -> Video Editor Notes ({run['slug']} | niche: {run['niche']})",
+        'Follow Phase 2 of `.agents/skills/tiktok-scroll-judge/SKILL.md` alongside `.agents/skills/video-critic/SKILL.md`.',
+        f'Inspect the actual rendered cut `{target}` (especially `0.0s`, `1.0s`, `3.0s`, `video_review.py` contact sheets, burned-in captions, pacing, and audio climax timing).',
+        '',
+        '## Check',
+        '- Would an impatient viewer scroll right past the opening 0-3s without a second glance?',
+        '- Are there slow pauses, flat camera holds, muddy dark frames, late reveals, or mismatched captions?',
+        '- Send concrete, timestamped edit notes back to the Video Editor agent (max 2 polish passes):',
+        f'  `studio.cmd src/test_pipeline.py editor-note --slug {run["slug"]} --time "0.0-2.5s" --issue "..." --fix "..."`',
+        '- Append 1-2 durable `WIN` / `SWIPE` lessons comparing this rendered cut to `studio/Roblox Studio/research/scroll-judge-playbook.md`.',
+        '- After the Video Editor applies the fixes and re-checks with `daily_loop.py gate`, stop strictly at `review/<slug>/`. Never auto-approve or auto-publish.',
+    ]
     return '\n'.join(lines)
 
 
@@ -383,6 +443,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_pj = sub.add_parser('prompt-judge', help='Print the TikTok Brain Rotter judge prompt')
     p_pj.add_argument('--slug', required=True)
+
+    p_en = sub.add_parser('editor-note', help='Record a timestamped post-render Brain Rotter edit note for the Video Editor')
+    p_en.add_argument('--slug', required=True)
+    p_en.add_argument('--time', required=True)
+    p_en.add_argument('--issue', required=True)
+    p_en.add_argument('--fix', required=True)
+    p_en.add_argument('--reviewer', default='TikTok Brain Rotter')
+    p_en.add_argument('--resolved', action='store_true')
+
+    p_ppj = sub.add_parser('prompt-post-judge', help='Print the post-render Brain Rotter -> Video Editor prompt')
+    p_ppj.add_argument('--slug', required=True)
+    p_ppj.add_argument('--video', default='')
     return parser
 
 
@@ -446,6 +518,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if cmd == 'prompt-judge':
         print(build_brain_rotter_prompt(args.slug, pipeline_dir=args.dir))
+        return 0
+    if cmd == 'editor-note':
+        run = add_editor_note(
+            args.slug,
+            args.time,
+            args.issue,
+            args.fix,
+            reviewer=args.reviewer,
+            resolved=args.resolved,
+            pipeline_dir=args.dir,
+        )
+        print(f"Added editor note #{len(run['editor_notes'])} on '{run['slug']}' ({args.time}).")
+        return 0
+    if cmd == 'prompt-post-judge':
+        print(build_post_render_judge_prompt(args.slug, args.video, pipeline_dir=args.dir))
         return 0
     return 1
 

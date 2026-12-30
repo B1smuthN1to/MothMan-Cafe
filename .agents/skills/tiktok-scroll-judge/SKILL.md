@@ -24,10 +24,21 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 4. **`phone_clarity` (0-20):** Readable on a tiny vertical screen? Bright enough contrast, clear faces/creatures, no text/UI overlap, no primitive stick-figure slop.
 5. **`payoff_rewatch` (0-20):** Does the ending pay off an early planted clue and trigger comments, shares, or a rewatch loop? Dark irony or a sharp deadpan twist that makes viewers comment counts as strong payoff.
 
-## Verdicts and Gate
+## Phase 1: Pre-Render Self-Iteration (Script Writer <-> Brain Rotter)
 
-- **`81-100` (`VIRAL_CANDIDATE`, strictly `> 80`):** Strong scroll-stop and payoff. Eligible to approve and promote to full production.
-- **`60-80` (`REVISE`):** Not strong enough to render yet. Blocked from promotion; revise the top 2 variants until one clears `> 80` (`81+`).
-- **`0-59` (`SWIPE_PAST`):** Dead on arrival. Block promotion and rebuild.
+1. Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) alongside recent channel stats so you know which hook patterns actually win vs. get swiped past on this channel.
+2. Score all 8 variants (A-H) side-by-side using the 100-point rubric above (`studio.cmd src/test_pipeline.py score ...`).
+3. **Verdicts and Gate:**
+   - **`81-100` (`VIRAL_CANDIDATE`, strictly `> 80`):** Strong scroll-stop and payoff. Eligible to approve and promote to full production.
+   - **`60-80` (`REVISE`):** Not strong enough to render yet. Blocked from promotion; send concrete surgical fix notes back to the Script Writer on the top 2 variants (exact weak opening line, dead middle beat, or flat ending) and re-score until one clears `> 80` (`81+`).
+   - **`0-59` (`SWIPE_PAST`):** Dead on arrival. Block promotion and rebuild.
+4. After each round, append 1-2 durable, concrete `WIN` / `SWIPE` lessons (no generic platitudes) to `studio/Roblox Studio/research/scroll-judge-playbook.md` so both the Script Writer and Judge sharpen over time.
 
-Record every variant score with `studio.cmd src/test_pipeline.py score ...`. Only promote a variant scoring strictly above 80 (`>= 81/100`), and never approve or publish a final video cut. Promoting a winner only authorizes full production into `review/<slug>/`.
+## Phase 2: Post-Render Review -> Video Editor Notes
+
+Once the `81+` winner is rendered to `review/<slug>/TikTok.mp4`, **do not walk away**. Act as the retention editor:
+1. Run `studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4` alongside `studio.cmd src/video_review.py`.
+2. Inspect the actual rendered `0.0s`, `1.0s`, `3.0s` frames, timeline contact sheets, burned-in captions, pacing, and climax audio timing. Ask bluntly: *would a doomscroller swipe right past the first 2 seconds without a second glance?*
+3. Log every concrete timestamped edit note back to the Video Editor agent:
+   `studio.cmd src/test_pipeline.py editor-note --slug <slug> --time "0.0-2.5s" --issue "<what loses attention>" --fix "<exact cut/camera/caption/audio change>"`
+4. Let the Video Editor apply those fixes (max **2 polish passes**) and re-verify before stopping strictly at `review/<slug>/`. Never approve or publish a final video cut.
