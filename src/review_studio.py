@@ -398,6 +398,46 @@ def dispatch(
         )
         return _state()
 
+    if action == 'channel_log_post':
+        plat = str(body.get('platform', '')).strip().lower()
+        if plat not in channel_sync.VALID_PLATFORMS:
+            raise ValueError(f'Unsupported platform: {plat}')
+        fmt = _clean_text(body.get('series_format', 'default'), 60) or 'default'
+        bulk = str(body.get('bulk_text', '') or '').strip()
+        logged = 0
+        if bulk:
+            for line in bulk.splitlines():
+                raw = line.strip()
+                if not raw:
+                    continue
+                parts = [p.strip() for p in raw.split(',')]
+                if len(parts) < 2 or not parts[0]:
+                    continue
+                title = parts[0]
+                views = channel_sync._parse_compact_count(parts[1])
+                dur = float(parts[2]) if len(parts) >= 3 and parts[2] else 0.0
+                dt = parts[3] if len(parts) >= 4 else ''
+                channel_metrics.log_post(
+                    platform=plat, title=title, views=views, series_format=fmt,
+                    duration=dur, post_date=dt, profile_path=profile_path,
+                )
+                logged += 1
+        else:
+            title = _clean_text(body.get('title', ''), 160)
+            if not title:
+                raise ValueError('Provide a post title or paste one or more "Title, views" lines.')
+            channel_metrics.log_post(
+                platform=plat,
+                title=title,
+                views=channel_sync._parse_compact_count(body.get('views', 0)),
+                series_format=fmt,
+                duration=float(body.get('duration') or 0.0),
+                post_date=str(body.get('date') or '').strip(),
+                profile_path=profile_path,
+            )
+            logged = 1
+        return {'logged': logged, 'state': _state()}
+
     if action == 'channel_pull':
         plat = str(body.get('platform', 'all')).strip().lower() or 'all'
         pull = channel_sync.pull_all(

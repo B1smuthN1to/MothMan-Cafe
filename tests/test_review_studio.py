@@ -290,6 +290,14 @@ class ReviewStudioTests(unittest.TestCase):
                 self.assertFalse(paused['schedule']['enabled'])
                 self.assertTrue(mock_run.called)
 
+            logged = review_studio.dispatch('channel_log_post', {
+                'platform': 'tiktok',
+                'series_format': 'analog-kaiju',
+                'bulk_text': 'Bridge Part 1, 14.5K, 68\nBridge Part 2, 2200, 64\n',
+            }, **kw)
+            self.assertEqual(logged['logged'], 2)
+            self.assertEqual(logged['state']['metrics']['platforms']['tiktok']['total_posts'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

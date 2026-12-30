@@ -118,6 +118,16 @@
                 <button class="btn primary" type="submit">Save Channel</button>
               </form>
             </details>
+            ${channels.some(c => c.last_status === 'gated') ? '<div class="studio-mono">TikTok &amp; Instagram require login for automated web pulls (no bypass attempted). Paste exported counts below.</div>' : ''}
+            <details class="st-drawer">
+              <summary>Quick log / paste stats (TikTok / Instagram)</summary>
+              <form class="studio-form" id="st-log-form">
+                <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
+                <label>Format lane<input name="series_format" value="analog-kaiju"></label>
+                <label style="grid-column:1/-1">One post per line: <code>Title, views, seconds</code><textarea name="bulk_text" rows="3" placeholder="My Short Title, 12400, 68&#10;Part 2, 42.5K, 65" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:7px 9px;font-family:var(--mono);font-size:.8rem"></textarea></label>
+                <button class="btn ok" type="submit">Log Stats</button>
+              </form>
+            </details>
           </div>
 
           <div class="studio-card" style="gap:10px">
@@ -445,6 +455,15 @@
       e.preventDefault();
       try { state = await call('channel_add', Object.fromEntries(new FormData(e.target))); toast('Channel saved privately'); paint(container); }
       catch (ex) { err(ex); }
+    });
+    on('#st-log-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try {
+        const res = await call('channel_log_post', Object.fromEntries(new FormData(e.target)));
+        state = res.state;
+        toast(`Logged ${res.logged || 0} post(s)`);
+        paint(container);
+      } catch (ex) { err(ex); }
     });
     container.querySelectorAll('[data-rm-ch]').forEach(b => b.onclick = async () => {
       try { state = await call('channel_remove', { platform: b.dataset.rmCh, url: b.dataset.rmUrl }); toast('Channel removed'); paint(container); }

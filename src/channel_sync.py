@@ -236,11 +236,15 @@ def _parse_compact_count(raw: str | int | float | None) -> int:
     if isinstance(raw, (int, float)):
         return max(0, int(raw))
     text = str(raw or '').replace(',', '').strip().upper()
-    m = re.search(r'(\d+(?:\.\d+)?)\s*([KMB])?\b', text)
+    m = re.search(r'(\d+(?:\.\d+)?)\s*(THOUSAND|MILLION|BILLION|[KMB])?\b', text)
     if not m:
         return 0
     num = float(m.group(1))
-    mult = {'K': 1_000, 'M': 1_000_000, 'B': 1_000_000_000}.get(m.group(2) or '', 1)
+    mult = {
+        'K': 1_000, 'THOUSAND': 1_000,
+        'M': 1_000_000, 'MILLION': 1_000_000,
+        'B': 1_000_000_000, 'BILLION': 1_000_000_000,
+    }.get(m.group(2) or '', 1)
     return int(round(num * mult))
 
 
@@ -387,6 +391,32 @@ def parse_youtube_initial_data(html: str) -> list[dict]:
                 vid = str(rr.get('videoId', ''))
                 title = str((rr.get('headline') or {}).get('simpleText', '')).strip()
                 view_raw = str((rr.get('viewCountText') or {}).get('simpleText', ''))
+                if title and vid and vid not in seen:
+                    seen.add(vid)
+                    posts.append({
+                        'title': title,
+                        'views': _parse_compact_count(view_raw),
+                        'date': '',
+                        'url': f'https://www.youtube.com/shorts/{vid}',
+                        'video_id': vid,
+                        'duration': 0.0,
+                        'kind': 'short',
+                    })
+            if 'shortsLockupViewModel' in node and isinstance(node['shortsLockupViewModel'], dict):
+                sv = node['shortsLockupViewModel']
+                vid = str(
+                    (((sv.get('onTap') or {}).get('innertubeCommand') or {}).get('reelWatchEndpoint') or {}).get('videoId')
+                    or str(sv.get('entityId') or '').removeprefix('shorts-shelf-item-')
+                ).strip()
+                meta = sv.get('overlayMetadata') or {}
+                title = str((meta.get('primaryText') or {}).get('content') or '').strip()
+                view_raw = str((meta.get('secondaryText') or {}).get('content') or '').strip()
+                acc = str(sv.get('accessibilityText') or '').strip()
+                if not title and acc:
+                    title = re.sub(r',\s*[\d.,]+\s*(?:thousand|million|billion|[KMB])?\s*views?.*$', '', acc, flags=re.I).strip()
+                if not view_raw and acc:
+                    m_acc = re.search(r'([\d.,]+\s*(?:thousand|million|billion|[KMB])?)\s*views?', acc, flags=re.I)
+                    view_raw = m_acc.group(1) if m_acc else ''
                 if title and vid and vid not in seen:
                     seen.add(vid)
                     posts.append({
@@ -579,17 +609,34 @@ def _pull_channel(channel: dict, fetch, channels_data: dict) -> tuple[list[dict]
             cid = parse_youtube_channel_id(html)
             if cid:
                 channel['channel_id'] = cid
+        rss_note = ''
         if cid:
             rss_url = f'https://www.youtube.com/feeds/videos.xml?channel_id={cid}'
-            posts = parse_youtube_rss(fetch(rss_url))
-            if posts:
-                return posts, 'ok', f'Fetched {len(posts)} post(s) via YouTube RSS.'
-        if not html:
-            html = fetch(url)
-        posts = parse_youtube_initial_data(html)
-        if posts:
-            return posts, 'ok', f'Fetched {len(posts)} post(s) via YouTube initial data.'
-        return [], 'no_data', f'No public YouTube videos parsed from {url}.'
+            try:
+                posts = parse_youtube_rss(fetch(rss_url))
+                if posts:
+                    return posts, 'ok', f'Fetched {len(posts)} post(s) via YouTube RSS.'
+            except Exception as exc:
+                rss_note = f' (RSS unavailable: {type(exc).__name__})'
+        # Fallback to public /shorts and /videos ytInitialData when RSS returns 503 or empty.
+        combined: list[dict] = []
+        seen_ids: set[str] = set()
+        base = url.rstrip('/')
+        for tab_url in (f'{base}/shorts', f'{base}/videos', url):
+            try:
+                page_html = html if (tab_url == url and html) else fetch(tab_url)
+            except Exception:
+                continue
+            for item in parse_youtube_initial_data(page_html):
+                vid = item.get('video_id') or item.get('title')
+                if vid not in seen_ids:
+                    seen_ids.add(vid)
+                    combined.append(item)
+            if combined and tab_url.endswith('/videos'):
+                break
+        if combined:
+            return combined, 'ok', f'Fetched {len(combined)} post(s) via YouTube public page{rss_note}.'
+        return [], 'no_data', f'No public YouTube videos parsed from {url}{rss_note}.'
 
     if plat == 'tiktok':
         html = fetch(url)

@@ -97,6 +97,45 @@ class ChannelSyncTests(unittest.TestCase):
             self.assertEqual(len(channel_sync.load_channels(ch_path)['channels']), 1)
 
         self.assertEqual(channel_sync.parse_youtube_channel_id(YT_HTML), 'UC1234567890123456789012')
+        self.assertEqual(channel_sync._parse_compact_count('1.2 thousand views'), 1200)
+        self.assertEqual(channel_sync._parse_compact_count('3.4 million views'), 3_400_000)
+
+        lockup_html = '<html><script>var ytInitialData = ' + json.dumps({
+            'contents': {
+                'shortsLockupViewModel': {
+                    'entityId': 'shorts-shelf-item-SH01',
+                    'accessibilityText': 'Night Train Warning, 2.5 thousand views - play Short',
+                    'onTap': {'innertubeCommand': {'reelWatchEndpoint': {'videoId': 'SH01'}}},
+                }
+            }
+        }) + ';</script></html>'
+        sh_posts = channel_sync.parse_youtube_initial_data(lockup_html)
+        self.assertEqual(len(sh_posts), 1)
+        self.assertEqual(sh_posts[0]['video_id'], 'SH01')
+        self.assertEqual(sh_posts[0]['title'], 'Night Train Warning')
+        self.assertEqual(sh_posts[0]['views'], 2500)
+
+        # RSS 503 falls back cleanly to /shorts ytInitialData
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ch_path = root / 'channels.json'
+            channel_sync.upsert_channel('youtube', 'https://www.youtube.com/channel/UC1234567890123456789012', 'analog', channels_path=ch_path)
+
+            def rss_503_fetch(u: str) -> str:
+                if 'feeds/videos.xml' in u:
+                    raise RuntimeError('503 Server Error')
+                if u.endswith('/shorts'):
+                    return lockup_html
+                return '<html></html>'
+
+            res = channel_sync.pull_all(
+                channels_path=ch_path,
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                fetcher=rss_503_fetch,
+            )
+            self.assertEqual(res['updated'], 1)
+            self.assertEqual(res['channels'][0]['status'], 'ok')
         rss_posts = channel_sync.parse_youtube_rss(YT_RSS)
         self.assertEqual(len(rss_posts), 1)
         self.assertEqual(rss_posts[0]['views'], 14200)
