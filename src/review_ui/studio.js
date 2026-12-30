@@ -8,6 +8,7 @@
   let promptMeta = '';
   let scheduleInfo = null;
   let loading = false;
+  let pollTimer = null;
 
   const call = (action, body = {}) => api('/api/studio/' + action, body);
   const activeNiche = () => (nicheFilter === 'all' ? 'horror' : nicheFilter);
@@ -44,10 +45,11 @@
   }
 
   function viewOverview(ctx) {
-    const { channels, radarChannels, radarIdeas, metrics, dailyOverview, brief, lastSync, sched } = ctx;
+    const { channels, radarChannels, radarIdeas, metrics, dailyOverview, brief, lastSync, sched, omp } = ctx;
     const plats = Object.entries(metrics.platforms || {});
     const streaks = plats.filter(([, info]) => info.streak_signal);
     const schedOn = Boolean(sched.enabled);
+    const ompRunning = Boolean(omp && omp.running);
     const overviewCards = Object.entries(dailyOverview || {}).map(([p, ov]) => `<div class="studio-card">
       <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())} ${esc(ov.days || 0)}D OVERVIEW</span><span class="st-pill st-done">${esc(ov.active_days || 0)} active days</span></div>
       <div class="studio-kpi">${esc(Number(ov.total_views || 0).toLocaleString())}</div>
@@ -73,19 +75,28 @@
         <div class="auto-hero-top">
           <div>
             <h2>
-              <span>Automated Pipeline</span>
-              <span class="st-pill ${schedOn ? 'st-done' : ''}">${schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Daily OFF'}</span>
+              <span>Automated Pipeline (Claude in OMP)</span>
+              <span class="st-pill ${ompRunning ? 'st-running' : (schedOn ? 'st-done' : '')}">${ompRunning ? `Running · PID ${esc(omp.pid || '?')}` : (schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Idle (manual start)')}</span>
             </h2>
             <div class="studio-mono" style="margin-top:4px">
               Last sync: ${esc(fmtStamp(lastSync?.timestamp))} · Last run: ${esc(fmtStamp(sched.last_run_at))} · Stops strictly at review/&lt;slug&gt;/
             </div>
           </div>
           <div class="studio-bar-group">
-            <button class="btn primary" id="st-run-now" type="button">Run Automation Now</button>
-            <button class="btn ${schedOn ? 'ghost-bad' : 'ok'}" id="st-sched-toggle" type="button">${schedOn ? 'Pause Daily Loop' : 'Activate Daily Loop'}</button>
+            ${ompRunning
+              ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop Claude (OMP)</button>`
+              : `<button class="btn primary" id="st-omp-start" type="button">Start Claude (OMP)</button>`}
+            <button class="btn ghost" id="st-run-now" type="button">Prepare Brief Only</button>
             <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
           </div>
         </div>
+        ${(ompRunning || (omp && omp.log_tail)) ? `<div class="studio-card" style="gap:6px">
+          <div class="studio-card-head">
+            <span class="studio-mono"><strong>Live Claude (OMP) Log</strong>${omp.exit_code != null && !ompRunning ? ` · exited (${esc(omp.exit_code)})` : ''}</span>
+            <button class="btn ghost" id="st-omp-refresh" type="button" style="padding:2px 8px;font-size:.74rem">Refresh Log</button>
+          </div>
+          <textarea class="studio-prompt" id="st-omp-log" readonly style="min-height:130px">${esc(omp.log_tail || 'Starting OMP...')}</textarea>
+        </div>` : ''}
         <div class="pipeline-flow" aria-label="Automated flow">
           <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
           <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
@@ -160,12 +171,12 @@
           </div>
         </div>
         <details class="st-drawer">
-          <summary>Schedule settings (${esc(sched.time || '08:00')})</summary>
+          <summary>Optional daily schedule (${schedOn ? 'ON · ' : 'OFF · '}${esc(sched.time || '08:00')})</summary>
           <div class="studio-form">
             <label>Daily time (24h HH:MM)<input id="st-sched-time" value="${esc(sched.time || '08:00')}"></label>
-            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="optional command"></label>
+            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="omp --model opus --prewalk @work/daily-loop/agent-prompt.md"></label>
             <button class="btn ghost" id="st-sched-preview" type="button">Preview</button>
-            <button class="btn ok" id="st-sched-apply" type="button">Save &amp; Register Task</button>
+            <button class="btn ${schedOn ? 'ghost-bad' : 'ok'}" id="st-sched-toggle" type="button">${schedOn ? 'Pause Daily Loop' : 'Activate Daily Loop'}</button>
           </div>
           ${sched.slash_schedule_prompt ? `<div class="studio-mono" style="margin-top:8px"><strong>/schedule:</strong> ${esc(sched.slash_schedule_prompt)}</div>` : ''}
         </details>
@@ -382,6 +393,7 @@
       knownHarnesses: state.known_harnesses || ['Antigravity', 'Claude', 'OMP', 'Freehand'],
       lastSync: (state.sync_history || [])[0],
       sched: scheduleInfo || state.schedule || {},
+      omp: state.omp || { running: false, log_tail: '' },
     };
     const runningCount = ctx.harnesses.filter(h => h.status === 'running').length;
     const tabs = [
@@ -423,6 +435,40 @@
     const on = (sel, evt, fn) => { const n = q(sel); if (n) n[evt] = fn; };
 
     on('#st-niche', 'onchange', e => { nicheFilter = e.target.value; paint(container); });
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (state?.omp?.running && container.isConnected && S.tab === 'studio') {
+      pollTimer = setTimeout(async () => {
+        if (!container.isConnected || S.tab !== 'studio') return;
+        try {
+          const res = await call('omp_log', {});
+          if (state) state.omp = res.omp;
+          paint(container);
+        } catch {}
+      }, 3000);
+    }
+    on('#st-omp-start', 'onclick', async () => {
+      try {
+        const res = await call('omp_start', { model: 'opus', prewalk: true });
+        state = res.state;
+        toast(`Started Claude (OMP) PID ${res.omp?.pid || '?'}`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-omp-stop', 'onclick', async () => {
+      try {
+        const res = await call('omp_stop', {});
+        state = res.state;
+        toast('Stopped Claude (OMP)');
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-omp-refresh', 'onclick', async () => {
+      try {
+        const res = await call('omp_log', {});
+        if (state) state.omp = res.omp;
+        paint(container);
+      } catch (e) { err(e); }
+    });
     on('#st-run-now', 'onclick', async () => {
       try {
         const res = await call('loop_run_now', { skip_pull: false });
@@ -604,7 +650,7 @@
 
   window.StudioHub = {
     render(container) {
-      if (state) paint(container);
+      paint(container);
       refresh(container);
     },
   };

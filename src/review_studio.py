@@ -5,8 +5,12 @@ import argparse
 import base64
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import threading
 from uuid import uuid4
 
 import channel_metrics
@@ -20,6 +24,12 @@ RADAR_FILE = ROOT / 'work' / 'viral-radar.json'
 ACTIVITY_FILE = ROOT / 'work' / 'harness-activity.json'
 ROUTING_FILE = ROOT / 'work' / 'agent-routing.json'
 HANDOFF_FILE = ROOT / 'work' / 'script-handoff.json'
+OMP_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'omp-run.log'
+
+_OMP_LOCK = threading.Lock()
+_OMP_PROC = None
+_OMP_LOG_FH = None
+_OMP_LAST_EXIT: int | None = None
 
 KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand')
 VALID_STATUSES = ('idle', 'running', 'waiting', 'blocked', 'done')
@@ -29,31 +39,155 @@ DEFAULT_NICHES = ('horror', 'comedy')
 
 DEFAULT_ROUTING = {
     'research_radar': {
-        'harness': 'Antigravity',
+        'harness': 'OMP',
         'tier': 'lightweight',
         'goal': 'Pull daily stats, scan viral niche channels/ideas, pick 1 experiment.',
     },
     'script': {
-        'harness': 'Antigravity',
+        'harness': 'OMP',
         'tier': 'balanced',
         'goal': 'Draft 61s+ script, run check.py + cold read, zero bloat.',
     },
     'model_rig': {
-        'harness': 'Claude',
+        'harness': 'OMP',
         'tier': 'balanced',
         'goal': 'Reuse Monster Vault or build/validate rigged model; 1 clean still.',
     },
     'animation_qa': {
-        'harness': 'Claude',
+        'harness': 'OMP',
         'tier': 'balanced',
         'goal': 'Block motion, 2-5s previews, motion_qa.py, max 2 targeted retakes.',
     },
     'render_critic': {
-        'harness': 'Claude',
+        'harness': 'OMP',
         'tier': 'lightweight',
         'goal': 'Fast VHS EEVEE budget, daily_loop.py gate, video_review.py, stop at review/.',
     },
 }
+
+
+def _tail_text(path: Path, max_bytes: int = 8000) -> str:
+    if not path.is_file():
+        return ''
+    try:
+        raw = path.read_bytes()
+        if len(raw) > max_bytes:
+            raw = raw[-max_bytes:]
+        return raw.decode('utf-8', errors='replace')
+    except OSError:
+        return ''
+
+
+def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
+    with _OMP_LOCK:
+        running = False
+        pid = None
+        exit_code = _OMP_LAST_EXIT
+        if _OMP_PROC is not None:
+            rc = _OMP_PROC.poll()
+            if rc is None:
+                running = True
+                pid = getattr(_OMP_PROC, 'pid', None)
+                exit_code = None
+            else:
+                exit_code = rc
+                _OMP_LAST_EXIT = rc
+                _OMP_PROC = None
+                if _OMP_LOG_FH is not None:
+                    try:
+                        _OMP_LOG_FH.close()
+                    except OSError:
+                        pass
+                    _OMP_LOG_FH = None
+        return {
+            'running': running,
+            'pid': pid,
+            'exit_code': exit_code,
+            'log_file': str(log_path),
+            'log_tail': _tail_text(log_path),
+        }
+
+
+def start_omp(
+    prompt_file: Path,
+    *,
+    model: str = 'opus',
+    prewalk: bool = True,
+    log_path: Path = OMP_LOG_FILE,
+    activity_path: Path = ACTIVITY_FILE,
+    popen=subprocess.Popen,
+) -> dict:
+    """Launch Claude inside OMP on prompt_file in the background with manual Stop control."""
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
+    status = _omp_status(log_path)
+    if status['running']:
+        raise ValueError(f"OMP is already running (PID {status['pid']}). Stop it before starting another run.")
+    omp_bin = shutil.which('omp')
+    if not omp_bin:
+        raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
+    clean_model = _clean_text(model, 60) or 'opus'
+    cmd = [omp_bin, '--model', clean_model]
+    if prewalk:
+        cmd.append('--prewalk')
+    cmd.append(f'@{prompt_file}')
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_fh = log_path.open('w', encoding='utf-8', errors='replace')
+    try:
+        proc = popen(
+            cmd,
+            cwd=str(ROOT),
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+        )
+    except Exception:
+        log_fh.close()
+        raise
+    with _OMP_LOCK:
+        _OMP_PROC = proc
+        _OMP_LOG_FH = log_fh
+        _OMP_LAST_EXIT = None
+    _update_harness(
+        activity_path,
+        harness='OMP',
+        stage='autonomous_loop',
+        status='running',
+        tier='balanced',
+        note=f'Running {clean_model} (PID {getattr(proc, "pid", "?")})',
+    )
+    return _omp_status(log_path)
+
+
+def stop_omp(*, log_path: Path = OMP_LOG_FILE, activity_path: Path = ACTIVITY_FILE) -> dict:
+    """Stop the active OMP background process cleanly."""
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
+    with _OMP_LOCK:
+        proc = _OMP_PROC
+        fh = _OMP_LOG_FH
+        _OMP_PROC = None
+        _OMP_LOG_FH = None
+    if proc is not None and proc.poll() is None:
+        pid = getattr(proc, 'pid', None)
+        if os.name == 'nt' and isinstance(pid, int):
+            subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], check=False, capture_output=True)
+        else:
+            proc.terminate()
+        with _OMP_LOCK:
+            _OMP_LAST_EXIT = proc.poll()
+    if fh is not None:
+        try:
+            fh.close()
+        except OSError:
+            pass
+    _update_harness(
+        activity_path,
+        harness='OMP',
+        stage='idle',
+        status='idle',
+        note='Stopped by creator',
+    )
+    return _omp_status(log_path)
 
 _STAGE_ORDER = ('research_radar', 'script', 'model_rig', 'animation_qa', 'render_critic')
 _STAGE_LABELS = {
@@ -252,6 +386,7 @@ def build_state(
             apply=False,
             loop_dir=loop_dir,
         ),
+        'omp': _omp_status(loop_dir / 'omp-run.log'),
         'handoff': handoff,
     }
 
@@ -474,6 +609,35 @@ def dispatch(
             fetcher=fetcher,
         )
         return {'brief': brief, 'state': _state()}
+
+    if action == 'omp_start':
+        brief = daily_loop.prepare_daily_brief(
+            channels_path=channels_path,
+            profile_path=profile_path,
+            history_path=history_path,
+            loop_dir=loop_dir,
+            skip_pull=bool(body.get('skip_pull', False)),
+            fetcher=fetcher,
+        )
+        prompt_path = Path(brief['files']['agent_prompt'])
+        model = _clean_text(body.get('model', 'opus'), 60) or 'opus'
+        prewalk = bool(body.get('prewalk', True))
+        omp_info = start_omp(
+            prompt_path,
+            model=model,
+            prewalk=prewalk,
+            log_path=loop_dir / 'omp-run.log',
+            activity_path=activity_path,
+            popen=body.get('_popen', subprocess.Popen),
+        )
+        return {'omp': omp_info, 'brief': brief, 'state': _state()}
+
+    if action == 'omp_stop':
+        omp_info = stop_omp(log_path=loop_dir / 'omp-run.log', activity_path=activity_path)
+        return {'omp': omp_info, 'state': _state()}
+
+    if action == 'omp_log':
+        return {'omp': _omp_status(loop_dir / 'omp-run.log')}
 
     if action == 'loop_run_now':
         brief = daily_loop.prepare_daily_brief(

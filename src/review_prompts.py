@@ -80,10 +80,14 @@ def _check_rule8(value, label):
         raise ValueError(f'{label}: use straight quotes and no em or en dashes (Rule 8).')
 
 
-def _turn_gate(stage, has_locks):
+def _turn_gate(stage, has_locks, *, auto=False):
     lock_note = 'obey all hard creator locks above' if has_locks else 'preserve all creator locks'
     story_note = (', enforce Rule 8 straight punctuation with concrete visible actions and zero filler'
                   if stage in ('brainstorm', 'pitch', 'script') else '')
+    if auto:
+        return (f'Turn gate: {lock_note}, cite only attached sources or mark research pending{story_note}, '
+                'iterate through 3-variant judging and QA fixes (max 2 passes per stage), and stop strictly at '
+                'review/<slug>/ without approving or publishing.')
     return (f'Turn gate: {lock_note}, cite only attached sources or mark research pending{story_note}, '
             'and stop at the human decision gate without approving, rendering or publishing.')
 
@@ -106,7 +110,7 @@ def compile_prompt(stage, values, *, template='', skill=None, settings=None, con
     sections.extend((contract, 'Pinned data:\n' + values['context'] if values.get('context') else '',
                      'Attachment manifest (in order; attach these references only):\n' + values['attachments']
                      if values.get('attachments') else '',
-                     _turn_gate(stage, bool(locks))))
+                     _turn_gate(stage, bool(locks), auto=(gates == AUTO_GATES))))
     return '\n\n'.join(x for x in sections if x)
 
 

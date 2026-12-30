@@ -225,6 +225,7 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('without pausing to ask the creator', rich[key])
             self.assertIn('implement them yourself', rich[key])
             self.assertNotIn('Stop separately for script, storyboard, motion', rich[key])
+            self.assertNotIn('without approving, rendering or publishing', rich[key])
             self.assertEqual(rich['seed'], 'Found footage from the trestle.')
 
     def test_skills_one_click_toggle(self):
@@ -309,6 +310,66 @@ class ReviewStudioTests(unittest.TestCase):
             }, **kw)
             self.assertEqual(imp['imported']['kind'], 'overview')
             self.assertEqual(imp['state']['daily_overview']['tiktok']['total_views'], 5000)
+
+    def test_omp_start_log_stop_lifecycle(self):
+        class FakeProc:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.pid = 42424
+                self._rc = None
+                if kwargs.get('stdout'):
+                    kwargs['stdout'].write('OMP fake started\n')
+                    kwargs['stdout'].flush()
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+        captured = []
+
+        def fake_popen(cmd, **kwargs):
+            p = FakeProc(cmd, **kwargs)
+            captured.append(p)
+            return p
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            with mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'):
+                res = review_studio.dispatch('omp_start', {'skip_pull': True, 'model': 'opus', 'prewalk': True, '_popen': fake_popen}, **kw)
+                self.assertTrue(res['omp']['running'])
+                self.assertEqual(res['omp']['pid'], 42424)
+                self.assertIn('--model', captured[0].cmd)
+                self.assertIn('opus', captured[0].cmd)
+                self.assertIn('--prewalk', captured[0].cmd)
+                self.assertIn('OMP fake started', res['omp']['log_tail'])
+                omp_h = next(h for h in res['state']['harnesses'] if h['harness'] == 'OMP')
+                self.assertEqual(omp_h['status'], 'running')
+
+                with self.assertRaisesRegex(ValueError, 'already running'):
+                    review_studio.dispatch('omp_start', {'skip_pull': True, '_popen': fake_popen}, **kw)
+
+                with mock.patch('review_studio.subprocess.run') as mock_kill:
+                    stopped = review_studio.dispatch('omp_stop', {}, **kw)
+                    self.assertFalse(stopped['omp']['running'])
+                    if mock_kill.called:
+                        self.assertIn('42424', mock_kill.call_args[0][0])
+                    omp_h2 = next(h for h in stopped['state']['harnesses'] if h['harness'] == 'OMP')
+                    self.assertEqual(omp_h2['status'], 'idle')
+            review_studio._OMP_PROC = None
+            review_studio._OMP_LOG_FH = None
 
 
 if __name__ == '__main__':

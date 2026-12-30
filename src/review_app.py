@@ -2122,9 +2122,7 @@ def _post_workspace(area, action, body, *, redirect_base=''):
     if area == 'workspace':
         return _WORKSPACE.dispatch(action, body)
     if area == 'studio':
-        with _STATE_LOCK:
-            _maybe_reload_catalog()
-            return review_studio.dispatch(action, body)
+        return review_studio.dispatch(action, body)
     if area == 'providers':
         return review_providers.dispatch(action, body)
     if area == 'social':
