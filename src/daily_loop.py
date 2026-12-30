@@ -22,6 +22,28 @@ SCHEDULE_FILE = DEFAULT_LOOP_DIR / 'schedule.json'
 MAX_AUTO_RETAKES = 2
 
 
+def experiment_profile(level: int | float | None = 50) -> dict:
+    """Map a 0-100 experimentation slider into a concrete 8-variant exploration profile."""
+    try:
+        raw = int(round(float(50 if level is None else level)))
+    except (TypeError, ValueError):
+        raw = 50
+    val = max(0, min(100, raw))
+    if val <= 25:
+        band = 'Safe / Proven'
+        guidance = 'Keep 7-8 variants inside the proven lane and style; vary only hook wording or twist timing.'
+    elif val <= 60:
+        band = 'Balanced'
+        guidance = 'Keep 5-6 variants in the proven lane and use 2-3 to test fresh hooks, deadpan/dark-comedy contrast, or alternate voices.'
+    elif val <= 85:
+        band = 'Bold'
+        guidance = 'Push 4-5 variants into new hooks, deadpan/dark-comedy blends, bolder pacing, or distinct voices/casts; keep 3-4 proven control variants.'
+    else:
+        band = 'Wild Lab'
+        guidance = 'Maximize novelty across all 8 variants (sub-genre flips, unexpected POV/format switches, bold dark-comedy or surreal hooks, distinct vocal/sound identities) to hunt for a breakout >=3x median format.'
+    return {'level': val, 'band': band, 'guidance': guidance}
+
+
 def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
     path = loop_dir / 'schedule.json'
     defaults = {
@@ -33,6 +55,7 @@ def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
         'auto_next_on_approve': False,
         'omp_model': 'claude-opus-5-6',
         'omp_thinking': 'medium',
+        'experiment_level': 50,
     }
     if not path.is_file():
         return defaults
@@ -115,6 +138,7 @@ def prepare_daily_brief(
     fetcher=None,
     today: str | None = None,
     previous_approved: str = '',
+    experiment_level: int | None = None,
 ) -> dict:
     """Pull daily stats (unless skipped) and emit private brief + autonomous agent prompt files."""
     day = today or date.today().isoformat()
@@ -162,6 +186,8 @@ def prepare_daily_brief(
             ),
         }
 
+    sched_cfg = load_schedule(loop_dir)
+    exp = experiment_profile(sched_cfg.get('experiment_level', 50) if experiment_level is None else experiment_level)
     vault = _approved_monsters(monsters_path)
     in_review = _scan_review_slugs(rev_root)
     completed = _scan_existing_slugs(ROOT / 'ready-to-publish', ROOT / 'published-videos') if review_root is None else []
@@ -171,6 +197,7 @@ def prepare_daily_brief(
         'sync': sync_summary,
         'total_logged_posts': report.get('total_logged', 0),
         'directive': directive,
+        'experiment': exp,
         'streaks': streaks,
         'switches': switches,
         'top_performers': top,
@@ -199,11 +226,13 @@ def prepare_daily_brief(
 
 
 def _render_brief_md(brief: dict) -> str:
+    exp = brief.get('experiment') or experiment_profile(50)
     lines = [
         f"# Daily Production Loop Brief ({brief['date']})",
         '',
         f"- Mode: `{brief['directive']['mode']}`",
         f"- Directive: {brief['directive']['summary']}",
+        f"- Experimentation: **{exp['level']}% ({exp['band']})** - {exp['guidance']}",
         f"- Logged posts in channel profile: {brief['total_logged_posts']}",
         f"- Max auto-retakes per gate: {brief['max_auto_retakes']}",
         '- Stop boundary: `review/<slug>/` only (never auto-approve or auto-publish).',
@@ -259,6 +288,7 @@ def _render_brief_md(brief: dict) -> str:
 
 
 def _render_agent_prompt(brief: dict, md_path: Path) -> str:
+    exp = brief.get('experiment') or experiment_profile(50)
     prev = brief.get('previous_approved', '').strip()
     chain_note = (
         f"Previous video `{prev}` was just approved by the creator; pick a fresh concept that does not duplicate any slug in `review/`, `ready-to-publish/`, or `published-videos/`.\n\n"
@@ -271,6 +301,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
         '2. **Cache-first research:** Read `studio/Roblox Studio/research/viral-benchmarks.md` (reuse if `<= 14` days old for this niche) and `work/viral-radar.json` first. Only run fresh web search if the niche is missing or `viral-benchmarks.md` is stale (`> 14` days); append compact hook, pacing, and TikTok song/sound entries (`title + artist/creator` + exact TikTok search phrase) there instead of creating duplicate `<slug>-research.md` files.\n'
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
+        f"   - **Experimentation level: `{exp['level']}% ({exp['band']})`.** {exp['guidance']}\n"
         '4. **8-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight storyboards/Frame-1 hooks (A through H), varying tone (include at least one deadpan/dark-comedy horror angle) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs instead of reusing the same voice every time). Judge all 8 side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`). If none clear 80, revise the top 2 until one scores `81+`.\n'
         '5. Validate the winning 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with the winning variant\'s best-fit voice (`studio.cmd src/audio.py ID`, using `--audition` if comparing candidates).\n'
         '6. **Model Gate:** Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks). Verify rig and inspect a clean model frame before animating.\n'
@@ -453,6 +484,7 @@ def schedule_command(
         'auto_next_on_approve': bool(saved.get('auto_next_on_approve', False)),
         'omp_model': saved.get('omp_model', 'claude-opus-5-6'),
         'omp_thinking': saved.get('omp_thinking', 'medium'),
+        'experiment_level': experiment_profile(saved.get('experiment_level', 50))['level'],
         'schtasks_command': subprocess.list2cmdline(cmd),
         'applied': applied,
         'slash_schedule_prompt': (

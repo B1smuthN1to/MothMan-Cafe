@@ -249,6 +249,7 @@ def set_auto_chain(
     *,
     model: str | None = None,
     thinking: str | None = None,
+    experiment_level: int | None = None,
     loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
 ) -> dict:
     """Persist whether approving a video automatically launches the next OMP run."""
@@ -261,8 +262,23 @@ def set_auto_chain(
         if clean_thinking not in VALID_OMP_THINKING:
             raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
         sched['omp_thinking'] = clean_thinking
+    if experiment_level is not None:
+        sched['experiment_level'] = daily_loop.experiment_profile(experiment_level)['level']
     daily_loop.save_schedule(sched, loop_dir)
     return sched
+
+
+def set_experiment_level(
+    level: int | float,
+    *,
+    loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
+) -> dict:
+    """Persist the 0-100 experimentation slider value in schedule.json."""
+    sched = daily_loop.load_schedule(loop_dir)
+    profile = daily_loop.experiment_profile(level)
+    sched['experiment_level'] = profile['level']
+    daily_loop.save_schedule(sched, loop_dir)
+    return {'schedule': sched, 'experiment': profile}
 
 
 def maybe_auto_start_next(
@@ -735,6 +751,8 @@ def dispatch(
         return {'brief': brief, 'state': _state()}
 
     if action == 'omp_start':
+        if body.get('experiment_level') is not None:
+            set_experiment_level(body.get('experiment_level'), loop_dir=loop_dir)
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
             profile_path=profile_path,
@@ -775,6 +793,10 @@ def dispatch(
             loop_dir=loop_dir,
         )
         return {'schedule': sched, 'state': _state()}
+
+    if action == 'experiment_level':
+        res = set_experiment_level(body.get('level', 50), loop_dir=loop_dir)
+        return {**res, 'state': _state()}
 
     if action == 'omp_log':
         return {'omp': _omp_status(loop_dir / 'omp-run.log')}

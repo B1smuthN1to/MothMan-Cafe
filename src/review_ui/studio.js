@@ -39,6 +39,15 @@
   let ompModel = 'claude-opus-5-6';
   let ompThinking = 'medium';
   let ompCustomMode = false;
+  let ompExperiment = 50;
+
+  const expInfo = raw => {
+    const val = Math.max(0, Math.min(100, Math.round(Number(raw ?? 50))));
+    if (val <= 25) return { level: val, band: 'Safe / Proven', hint: '7-8 proven lane, tweak hook or twist' };
+    if (val <= 60) return { level: val, band: 'Balanced', hint: '5-6 proven + 2-3 fresh hooks, dark comedy, or voices' };
+    if (val <= 85) return { level: val, band: 'Bold', hint: '4-5 bold twists, comedy-horror, or alternate casts' };
+    return { level: val, band: 'Wild Lab', hint: 'All 8 hunt for a breakout >=3x format' };
+  };
 
   const call = (action, body = {}) => api('/api/studio/' + action, body);
   const activeNiche = () => (nicheFilter === 'all' ? 'horror' : nicheFilter);
@@ -64,6 +73,7 @@
         scheduleInfo = state.schedule;
         if (state.schedule.omp_model) ompModel = state.schedule.omp_model;
         if (state.schedule.omp_thinking) ompThinking = state.schedule.omp_thinking;
+        if (state.schedule.experiment_level != null) ompExperiment = Number(state.schedule.experiment_level);
       }
       paint(container);
     } catch (e) { err(e); }
@@ -157,6 +167,20 @@
           </div>
           <textarea class="studio-prompt" id="st-omp-log" readonly style="min-height:130px">${esc(omp.log_tail || 'Starting OMP...')}</textarea>
         </div>` : ''}
+        ${(() => {
+          const exp = expInfo(ompExperiment);
+          return `<div class="studio-card" style="gap:6px;padding:10px 12px">
+            <div class="studio-card-head">
+              <span class="studio-mono"><strong id="st-exp-label">Experimentation: ${exp.level}% (${esc(exp.band)})</strong></span>
+              <span class="studio-mono" id="st-exp-hint">${esc(exp.hint)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="studio-mono">Safe 0%</span>
+              <input id="st-exp-slider" type="range" min="0" max="100" step="5" value="${exp.level}" aria-label="Experimentation level" style="flex:1;accent-color:var(--accent,#ffe047)">
+              <span class="studio-mono">Wild 100%</span>
+            </div>
+          </div>`;
+        })()}
         <div class="pipeline-flow" aria-label="Automated flow">
           <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
           <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
@@ -521,11 +545,29 @@
     });
     on('#st-omp-model-custom', 'oninput', e => { ompModel = e.target.value.trim(); });
     on('#st-omp-thinking', 'onchange', e => { ompThinking = e.target.value; });
+    on('#st-exp-slider', 'oninput', e => {
+      const info = expInfo(e.target.value);
+      ompExperiment = info.level;
+      const lbl = q('#st-exp-label');
+      const hint = q('#st-exp-hint');
+      if (lbl) lbl.textContent = `Experimentation: ${info.level}% (${info.band})`;
+      if (hint) hint.textContent = info.hint;
+    });
+    on('#st-exp-slider', 'onchange', async e => {
+      const info = expInfo(e.target.value);
+      ompExperiment = info.level;
+      try {
+        const res = await call('experiment_level', { level: info.level });
+        state = res.state;
+        scheduleInfo = state.schedule;
+        toast(`Experimentation set to ${info.level}% (${info.band})`);
+      } catch (ex) { err(ex); }
+    });
     on('#st-omp-start', 'onclick', async () => {
       const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
       ompModel = selectedModel;
       try {
-        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, prewalk: true, new_console: true, auto_next_on_approve: true });
+        const res = await call('omp_start', { model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, prewalk: true, new_console: true, auto_next_on_approve: true });
         state = res.state;
         toast(`Opened OMP terminal (${selectedModel} · ${ompThinking}, PID ${res.omp?.pid || '?'})`);
         paint(container);

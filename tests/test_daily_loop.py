@@ -270,6 +270,28 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('<= 14', prompt_text)
             self.assertIn('--voice-plan', prompt_text)
             self.assertIn('deadpan/dark-comedy', prompt_text)
+            self.assertIn('Experimentation level: `50% (Balanced)`', prompt_text)
+
+            self.assertEqual(daily_loop.experiment_profile(-10)['level'], 0)
+            self.assertEqual(daily_loop.experiment_profile(15)['band'], 'Safe / Proven')
+            self.assertEqual(daily_loop.experiment_profile(75)['band'], 'Bold')
+            self.assertEqual(daily_loop.experiment_profile(120)['band'], 'Wild Lab')
+            self.assertEqual(daily_loop.experiment_profile(120)['level'], 100)
+
+            b_wild = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2026-12-31',
+                experiment_level=95,
+            )
+            self.assertEqual(b_wild['experiment']['band'], 'Wild Lab')
+            self.assertIn('95% (Wild Lab)', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
+            self.assertIn('95% (Wild Lab)', Path(b_wild['files']['markdown']).read_text(encoding='utf-8'))
 
             for idx, v in enumerate((1000, 1100, 900, 6200)):
                 channel_metrics.log_post(
