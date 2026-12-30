@@ -1,0 +1,47 @@
+---
+name: daily-autonomous-loop
+description: Run an opt-in daily viral-experiment production loop that pulls private channel metrics, enforces model and animation QA gates, and delivers a finished cut to review/ without auto-publishing.
+---
+# Daily Autonomous Viral-Experiment Loop
+
+Use this skill only when the creator invokes the automated daily loop or runs a scheduled production cycle. Standard interactive sessions keep all manual approval gates in `AGENTS.md`.
+
+## Privacy and safety rules
+
+- Store every user's channels only in the local private `work/channels.json` via `studio.cmd src/channel_sync.py setup` or the **Channels & Agents** tab in `Open-Review-App.cmd`. Never commit handles, channel URLs, cookies, or performance logs to Git.
+- Report live harness status with `studio.cmd src/review_studio.py heartbeat --harness <name> --stage <stage> --status <running|waiting|blocked|done> --episode <ID>` at stage boundaries so the Review App shows what each harness is doing.
+- Never bypass CAPTCHAs, login walls, or anti-bot challenges. If TikTok or Instagram gates a public pull, report the warning and continue using cached metrics plus `channel_sync.py import`.
+- Stop strictly at `review/<slug>/` with `manifest.json` and `loop-qa.json`. Never call `publish.py approve` or publish automatically.
+- **Fix your own critique:** Never list concrete flaws you spotted and ask the creator whether to fix them. Implement fixes yourself within the 2-pass budget and re-verify before stopping at `review/<slug>/`.
+- Unused skills (such as `roblox-studio-engine` or `roblox-rigging`) can be toggled off in one click from the Review App **Skills** rail without editing bundled Markdown files.
+
+## Loop procedure
+
+1. **Pull stats and build today's brief**
+   - Run `studio.cmd src/daily_loop.py prepare`.
+   - If `work/channels.json` is empty on a new machine, prompt the user to run `studio.cmd src/channel_sync.py setup`.
+   - Read the generated `work/daily-loop/brief-YYYY-MM-DD.md` and `STATUS.md`.
+2. **Pick one viral-experiment concept**
+   - Check the brief's `directive.mode` (`streak_plus_viral_experiment` or `viral_experiment`), top performers, and active `review/` folders so you do not duplicate an existing cut.
+   - Research recent viral short-form videos on TikTok, Instagram Reels, and YouTube Shorts. Extract structure, pacing, hook shape, and sound mood (never copy plot or characters).
+   - Pick one original `61s+` concept that tests a clear hook or visual twist.
+3. **Script, validate, and mix audio**
+   - Register the episode in private `src/productions/catalog.py` and `src/productions/scores.py`.
+   - Run `studio.cmd src/check.py ID` to verify `61s+` duration, caption lengths, hook brevity, and `10-15s` beat resets.
+   - Run `studio.cmd src/audio.py ID` and `studio.cmd src/check.py ID --audio`.
+4. **3-Variant Storyboard Test & Brain Rotter Gate (before full render)**
+   - Run `studio.cmd src/test_pipeline.py init --slug <slug>` to create 3 distinct variant hooks/storyboards (A/B/C).
+   - Score each variant's actual `frame1-hook.png` and `storyboard.jpg` with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`). Promote only the winning variant (`>=75/100`) before spending full render time.
+5. **Hard Model Gate (before animating)**
+   - Reuse approved assets from `studio.cmd src/monsters.py list` or vetted rigged `.glb`/Blender models. Never build hero creatures from primitive sticks.
+   - Verify rig capability (`Rig.inspect` or Blender armature/shape-key check) and inspect one clean model frame before blocking animation.
+5. **Hard Animation Gate (before full render)**
+   - Block poses using `animation-craft`, `creature-animation`, and `animation-library`.
+   - Render short `2-5s` motion previews for key actions, climbs, and reactions.
+   - Run `studio.cmd src/motion_qa.py` on telemetry and preview frames, and visually inspect the contact strip.
+   - If defects appear (foot sliding, floating contacts, pose snaps, rigid sliding, clipping, frozen stretches), run at most **2 targeted retakes** on only the affected beats. If defects remain after 2 retakes, record them in `loop-qa.json` and flag the cut for human review instead of hiding them.
+6. **Render and Final Cut Gate**
+   - For VHS/analog native Blender EEVEE renders, use the shared fast VHS budget (`540x960` or `960x540`, `taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size='4'`, `volumetric_samples=96`, `use_persistent_data=True`, PNG `compression=1`). Reuse approved `motion-tests/` frames.
+   - Run `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4` (add `--monster <slug>` when using a Monster Vault asset).
+   - Visually inspect the `src/video_review.py` contact sheets and key stills against burned-in captions. If defects appear, run at most **2 targeted retakes**.
+   - Record `manifest.json` (`publish.py`), update the episode note in `studio/Roblox Studio/episodes/`, and stop for owner review in `review/<slug>/`.

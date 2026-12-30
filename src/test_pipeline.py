@@ -1,0 +1,435 @@
+"""Pre-production 3-variant test pipeline with TikTok Brain Rotter storyboard scoring."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+
+from review_store import read_json, write_json
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PIPELINE_DIR = ROOT / 'work' / 'test-pipeline'
+VIRAL_PASS_SCORE = 75
+SWIPE_CUTOFF = 60
+RUBRIC_KEYS = ('scroll_stop', 'hook_punch', 'pacing_resets', 'phone_clarity', 'payoff_rewatch')
+DEFAULT_LENSES = {
+    'A': 'Shock / Visual Threat Frame-1',
+    'B': 'Rule / Curiosity Gap Hook',
+    'C': 'POV Immersion / Twist Payoff',
+    'D': 'Contrarian / Reverse Reveal',
+    'E': 'Audio-First Cold Open',
+}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _validate_slug(slug: str) -> str:
+    clean = str(slug or '').strip().lower()
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,79}', clean):
+        raise ValueError(f'Invalid slug {slug!r}: use lowercase letters, digits, and hyphens (1-80 chars).')
+    return clean
+
+
+def _validate_variant_id(variant_id: str) -> str:
+    clean = str(variant_id or '').strip().upper()
+    if not re.fullmatch(r'[A-E]', clean):
+        raise ValueError(f'Invalid variant ID {variant_id!r}: expected one of A, B, C, D, E.')
+    return clean
+
+
+def _clean_niche(raw: str | None) -> str:
+    val = re.sub(r'[^a-z0-9_-]+', '-', str(raw or 'horror').strip().lower()).strip('-')
+    return val or 'horror'
+
+
+def _clean_text(raw: str | None, limit: int = 360) -> str:
+    return ' '.join(str(raw or '').split())[:limit]
+
+
+def _run_path(slug: str, pipeline_dir: Path) -> Path:
+    return pipeline_dir / _validate_slug(slug) / 'run.json'
+
+
+def _verdict(score: int) -> str:
+    if score >= 78:
+        return 'VIRAL_CANDIDATE'
+    if score >= SWIPE_CUTOFF:
+        return 'REVISE'
+    return 'SWIPE_PAST'
+
+
+def _recompute_ranking(run: dict) -> dict:
+    scored = [v for v in run.get('variants') or [] if isinstance(v.get('review'), dict)]
+    scored.sort(key=lambda v: (int(v['review'].get('total_score', 0)), v['id']), reverse=True)
+    if scored:
+        leader = scored[0]
+        score = int(leader['review']['total_score'])
+        run['leader_id'] = leader['id']
+        run['leader_score'] = score
+        run['ready_to_promote'] = score >= VIRAL_PASS_SCORE
+    else:
+        run['leader_id'] = ''
+        run['leader_score'] = None
+        run['ready_to_promote'] = False
+    return run
+
+
+def load_run(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> dict:
+    path = _run_path(slug, pipeline_dir)
+    data = read_json(path, None)
+    if not isinstance(data, dict):
+        raise FileNotFoundError(f'Test pipeline run not found: {slug}')
+    return data
+
+
+def list_runs(*, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> list[dict]:
+    if not pipeline_dir.is_dir():
+        return []
+    runs = []
+    for child in pipeline_dir.iterdir():
+        if not child.is_dir():
+            continue
+        data = read_json(child / 'run.json', None)
+        if isinstance(data, dict):
+            runs.append(data)
+    runs.sort(key=lambda r: str(r.get('updated_at') or r.get('created_at') or ''), reverse=True)
+    return runs
+
+
+def create_run(
+    slug: str,
+    *,
+    niche: str = 'horror',
+    concept: str = '',
+    count: int = 3,
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> dict:
+    """Create a private multi-variant test run (default 3 distinct storyboard variants A/B/C)."""
+    clean_slug = _validate_slug(slug)
+    n = int(count)
+    if not 2 <= n <= 5:
+        raise ValueError('Variant count must be between 2 and 5.')
+    ids = list(DEFAULT_LENSES.keys())[:n]
+    now = _now_iso()
+    run = {
+        'slug': clean_slug,
+        'niche': _clean_niche(niche),
+        'concept': _clean_text(concept, 400),
+        'status': 'drafting',
+        'pass_score': VIRAL_PASS_SCORE,
+        'created_at': now,
+        'updated_at': now,
+        'leader_id': '',
+        'leader_score': None,
+        'ready_to_promote': False,
+        'winner_id': '',
+        'variants': [
+            {
+                'id': vid,
+                'lens': DEFAULT_LENSES[vid],
+                'hook': '',
+                'script_summary': '',
+                'storyboard_path': '',
+                'frame1_path': '',
+                'pacing_notes': '',
+                'review': None,
+                'updated_at': now,
+            }
+            for vid in ids
+        ],
+    }
+    write_json(_run_path(clean_slug, pipeline_dir), run)
+    return run
+
+
+def _find_variant(run: dict, variant_id: str) -> dict:
+    vid = _validate_variant_id(variant_id)
+    match = next((v for v in run.get('variants') or [] if v.get('id') == vid), None)
+    if not match:
+        raise KeyError(f"Variant {vid!r} not found in run {run['slug']!r}.")
+    return match
+
+
+def update_variant(
+    slug: str,
+    variant_id: str,
+    *,
+    hook: str | None = None,
+    script_summary: str | None = None,
+    storyboard_path: str | None = None,
+    frame1_path: str | None = None,
+    pacing_notes: str | None = None,
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> dict:
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    var = _find_variant(run, variant_id)
+    if hook is not None:
+        var['hook'] = _clean_text(hook, 260)
+    if script_summary is not None:
+        var['script_summary'] = _clean_text(script_summary, 500)
+    if storyboard_path is not None:
+        var['storyboard_path'] = _clean_text(storyboard_path, 300)
+    if frame1_path is not None:
+        var['frame1_path'] = _clean_text(frame1_path, 300)
+    if pacing_notes is not None:
+        var['pacing_notes'] = _clean_text(pacing_notes, 300)
+    now = _now_iso()
+    var['updated_at'] = now
+    run['updated_at'] = now
+    if run.get('status') == 'drafting' and all(v.get('storyboard_path') or v.get('hook') for v in run['variants']):
+        run['status'] = 'awaiting_judge'
+    write_json(_run_path(run['slug'], pipeline_dir), run)
+    return run
+
+
+def score_variant(
+    slug: str,
+    variant_id: str,
+    *,
+    scroll_stop: int,
+    hook_punch: int,
+    pacing_resets: int,
+    phone_clarity: int,
+    payoff_rewatch: int,
+    verdict_note: str = '',
+    reviewer: str = 'TikTok Brain Rotter',
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> dict:
+    """Record a 5-axis (0-20 each, 0-100 total) Brain Rotter storyboard review."""
+    scores = {
+        'scroll_stop': int(scroll_stop),
+        'hook_punch': int(hook_punch),
+        'pacing_resets': int(pacing_resets),
+        'phone_clarity': int(phone_clarity),
+        'payoff_rewatch': int(payoff_rewatch),
+    }
+    for key, val in scores.items():
+        if not 0 <= val <= 20:
+            raise ValueError(f'{key} must be between 0 and 20, got {val}.')
+    total = sum(scores.values())
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    var = _find_variant(run, variant_id)
+    now = _now_iso()
+    var['review'] = {
+        'reviewer': _clean_text(reviewer, 60) or 'TikTok Brain Rotter',
+        'scores': scores,
+        'total_score': total,
+        'verdict': _verdict(total),
+        'note': _clean_text(verdict_note, 400),
+        'reviewed_at': now,
+    }
+    var['updated_at'] = now
+    run['updated_at'] = now
+    _recompute_ranking(run)
+    if run.get('status') != 'promoted':
+        run['status'] = 'judged' if all(isinstance(v.get('review'), dict) for v in run['variants']) else 'awaiting_judge'
+    write_json(_run_path(run['slug'], pipeline_dir), run)
+    return run
+
+
+def promote_winner(
+    slug: str,
+    variant_id: str = '',
+    *,
+    force: bool = False,
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> dict:
+    """Promote the winning variant into winner.json to authorize full production to review/."""
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    _recompute_ranking(run)
+    target_id = variant_id.strip().upper() if variant_id else str(run.get('leader_id') or '')
+    if not target_id:
+        raise ValueError('No variant has been scored yet. Run the TikTok Brain Rotter judge first.')
+    var = _find_variant(run, target_id)
+    review = var.get('review')
+    if not isinstance(review, dict):
+        raise ValueError(f'Variant {target_id} has not been scored yet.')
+    if int(review['total_score']) < SWIPE_CUTOFF and not force:
+        raise ValueError(
+            f"Variant {target_id} scored {review['total_score']}/100 ({review['verdict']}). "
+            'Revise or rebuild instead of rendering a SWIPE_PAST storyboard (pass force=True to override).'
+        )
+    now = _now_iso()
+    run['winner_id'] = target_id
+    run['status'] = 'promoted'
+    run['updated_at'] = now
+    winner = {
+        'slug': run['slug'],
+        'niche': run['niche'],
+        'concept': run['concept'],
+        'promoted_at': now,
+        'forced': bool(force and int(review['total_score']) < SWIPE_CUTOFF),
+        'variant': var,
+        'next_step': 'Full production to review/<slug>/ only (never auto-approve or auto-publish).',
+    }
+    write_json(_run_path(run['slug'], pipeline_dir), run)
+    write_json(pipeline_dir / run['slug'] / 'winner.json', winner)
+    return {'run': run, 'winner': winner}
+
+
+def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    lines = [
+        f"# 3-Variant Storyboard Builder ({run['slug']} | niche: {run['niche']})",
+        f"Concept: {run['concept'] or '(fill from daily brief)'}",
+        '',
+        'Build ONLY lightweight Frame-1 + storyboard previews (NO full MP4 renders yet) for each variant:',
+    ]
+    for v in run['variants']:
+        lines.append(f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, and twist payoff.")
+    lines.extend([
+        '',
+        'After saving each variant preview image (`frame1-hook.png` + `storyboard.jpg`), register it with:',
+        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <A|B|C> --hook "..." --summary "..." --frame1 "<path>" --storyboard "<path>"`',
+        '',
+        'Token-efficiency rules: reuse approved Monster Vault rigs/sets, keep each variant materially different (not paraphrases), and stop before full rendering.',
+    ])
+    return '\n'.join(lines)
+
+
+def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    lines = [
+        f"# TikTok Brain Rotter Storyboard Judge ({run['slug']} | niche: {run['niche']})",
+        'Follow `.agents/skills/tiktok-scroll-judge/SKILL.md`.',
+        'Act like an impatient doomscrolling viewer with a 0.8-second attention span. Swipe immediately at slow intros, dark/muddy frames, or generic setups.',
+        'Inspect the actual `frame1-hook.png` and `storyboard.jpg` images for EVERY variant before scoring. Mark missing images unavailable and penalize them.',
+        '',
+        '## Variants to Compare Side-by-Side',
+    ]
+    for v in run['variants']:
+        lines.append(
+            f"- **Variant {v['id']} ({v['lens']}):** hook={v['hook'] or '(missing)'} | "
+            f"frame1=`{v['frame1_path'] or 'unavailable'}` | storyboard=`{v['storyboard_path'] or 'unavailable'}`"
+        )
+    lines.extend([
+        '',
+        '## Score each variant (0-20 per axis, total 0-100)',
+        'Axes: `scroll_stop`, `hook_punch`, `pacing_resets`, `phone_clarity`, `payoff_rewatch`.',
+        'Bands: `78+ VIRAL_CANDIDATE` | `60-77 REVISE` | `<60 SWIPE_PAST`.',
+        'Record every variant using:',
+        f'`studio.cmd src/test_pipeline.py score --slug {run["slug"]} --variant <A|B|C> --scroll-stop N --hook-punch N --pacing-resets N --phone-clarity N --payoff-rewatch N --verdict "<brutal 1-line take>"`',
+        '',
+        f'If the top score is >= {VIRAL_PASS_SCORE}, recommend promoting that winner to full production (`review/<slug>/`). If none hit {VIRAL_PASS_SCORE}, kill or revise them before burning render time.',
+    ])
+    return '\n'.join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dir', type=Path, default=DEFAULT_PIPELINE_DIR, help='Override work/test-pipeline dir')
+    sub = parser.add_subparsers(dest='command')
+
+    p_init = sub.add_parser('init', help='Create a new 3-variant test pipeline run')
+    p_init.add_argument('--slug', required=True)
+    p_init.add_argument('--niche', default='horror')
+    p_init.add_argument('--concept', default='')
+    p_init.add_argument('--count', type=int, default=3)
+
+    sub.add_parser('list', help='List all test pipeline runs')
+
+    p_show = sub.add_parser('show', help='Show details for one run')
+    p_show.add_argument('--slug', required=True)
+
+    p_upd = sub.add_parser('update', help='Attach hook and storyboard paths to a variant')
+    p_upd.add_argument('--slug', required=True)
+    p_upd.add_argument('--variant', required=True)
+    p_upd.add_argument('--hook', default=None)
+    p_upd.add_argument('--summary', default=None)
+    p_upd.add_argument('--storyboard', default=None)
+    p_upd.add_argument('--frame1', default=None)
+    p_upd.add_argument('--notes', default=None)
+
+    p_sc = sub.add_parser('score', help='Record a TikTok Brain Rotter scorecard for a variant')
+    p_sc.add_argument('--slug', required=True)
+    p_sc.add_argument('--variant', required=True)
+    p_sc.add_argument('--scroll-stop', required=True, type=int)
+    p_sc.add_argument('--hook-punch', required=True, type=int)
+    p_sc.add_argument('--pacing-resets', required=True, type=int)
+    p_sc.add_argument('--phone-clarity', required=True, type=int)
+    p_sc.add_argument('--payoff-rewatch', required=True, type=int)
+    p_sc.add_argument('--verdict', default='')
+    p_sc.add_argument('--reviewer', default='TikTok Brain Rotter')
+
+    p_pro = sub.add_parser('promote', help='Promote the winning variant to full production')
+    p_pro.add_argument('--slug', required=True)
+    p_pro.add_argument('--variant', default='')
+    p_pro.add_argument('--force', action='store_true')
+
+    p_pv = sub.add_parser('prompt-variants', help='Print the 3-variant storyboard builder prompt')
+    p_pv.add_argument('--slug', required=True)
+
+    p_pj = sub.add_parser('prompt-judge', help='Print the TikTok Brain Rotter judge prompt')
+    p_pj.add_argument('--slug', required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cmd = args.command or 'list'
+    if cmd == 'init':
+        run = create_run(args.slug, niche=args.niche, concept=args.concept, count=args.count, pipeline_dir=args.dir)
+        print(f"Created run '{run['slug']}' with {len(run['variants'])} variants ({', '.join(v['id'] for v in run['variants'])}).")
+        return 0
+    if cmd == 'list':
+        runs = list_runs(pipeline_dir=args.dir)
+        if not runs:
+            print('No test pipeline runs yet. Start one with: studio.cmd src/test_pipeline.py init --slug my-idea')
+            return 0
+        for r in runs:
+            leader = f"{r['leader_id']} ({r['leader_score']}/100)" if r.get('leader_id') else 'unscored'
+            print(f"  {r['slug']:24} niche={r['niche']:10} status={r['status']:15} leader={leader}")
+        return 0
+    if cmd == 'show':
+        print(json.dumps(load_run(args.slug, pipeline_dir=args.dir), indent=2))
+        return 0
+    if cmd == 'update':
+        update_variant(
+            args.slug,
+            args.variant,
+            hook=args.hook,
+            script_summary=args.summary,
+            storyboard_path=args.storyboard,
+            frame1_path=args.frame1,
+            pacing_notes=args.notes,
+            pipeline_dir=args.dir,
+        )
+        print(f"Updated variant {args.variant.upper()} on '{args.slug}'.")
+        return 0
+    if cmd == 'score':
+        run = score_variant(
+            args.slug,
+            args.variant,
+            scroll_stop=args.scroll_stop,
+            hook_punch=args.hook_punch,
+            pacing_resets=args.pacing_resets,
+            phone_clarity=args.phone_clarity,
+            payoff_rewatch=args.payoff_rewatch,
+            verdict_note=args.verdict,
+            reviewer=args.reviewer,
+            pipeline_dir=args.dir,
+        )
+        var = _find_variant(run, args.variant)
+        rev = var['review']
+        print(f"Scored {run['slug']} [{var['id']}]: {rev['total_score']}/100 -> {rev['verdict']} (leader: {run['leader_id']} {run['leader_score']}/100)")
+        return 0
+    if cmd == 'promote':
+        res = promote_winner(args.slug, args.variant, force=args.force, pipeline_dir=args.dir)
+        print(f"Promoted {res['run']['slug']} winner: Variant {res['run']['winner_id']} -> winner.json")
+        return 0
+    if cmd == 'prompt-variants':
+        print(build_variants_prompt(args.slug, pipeline_dir=args.dir))
+        return 0
+    if cmd == 'prompt-judge':
+        print(build_brain_rotter_prompt(args.slug, pipeline_dir=args.dir))
+        return 0
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

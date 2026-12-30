@@ -1,0 +1,515 @@
+"""Daily viral-experiment production loop orchestrator with hard model and animation QA gates."""
+from __future__ import annotations
+
+import argparse
+from datetime import date, datetime, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import channel_metrics
+import channel_sync
+import check
+import monsters
+import motion_qa
+import stories
+import video_review
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_LOOP_DIR = ROOT / 'work' / 'daily-loop'
+SCHEDULE_FILE = DEFAULT_LOOP_DIR / 'schedule.json'
+MAX_AUTO_RETAKES = 2
+
+
+def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
+    path = loop_dir / 'schedule.json'
+    defaults = {'enabled': False, 'time': '08:00', 'agent_cmd': '', 'last_run_at': '', 'last_run_status': ''}
+    if not path.is_file():
+        return defaults
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(raw, dict):
+            return defaults
+        return {**defaults, **raw}
+    except (OSError, json.JSONDecodeError):
+        return defaults
+
+
+def save_schedule(data: dict, loop_dir: Path = DEFAULT_LOOP_DIR) -> Path:
+    path = loop_dir / 'schedule.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+    return path
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _top_performers(report: dict, limit: int = 5) -> list[dict]:
+    items = []
+    for plat, info in (report.get('platforms') or {}).items():
+        for post in info.get('recent') or []:
+            items.append({
+                'platform': plat,
+                'title': post.get('title', ''),
+                'views': int(post.get('views', 0)),
+                'ratio': float(post.get('ratio', 0.0)),
+                'tier': post.get('tier', 'NORMAL'),
+                'series_format': post.get('series_format', ''),
+                'date': post.get('date', ''),
+            })
+    items.sort(key=lambda p: (p['ratio'], p['views']), reverse=True)
+    return items[:limit]
+
+
+def _scan_review_slugs(review_root: Path) -> list[str]:
+    if not review_root.is_dir():
+        return []
+    return sorted(p.name for p in review_root.iterdir() if p.is_dir())
+
+
+def _approved_monsters(catalog_path: Path) -> list[dict]:
+    data = monsters.load_catalog(catalog_path)
+    out = []
+    for m in data.get('monsters') or []:
+        if m.get('status') == 'approved':
+            out.append({
+                'slug': m.get('slug', ''),
+                'name': m.get('name', ''),
+                'rig': m.get('rig', ''),
+                'engine': m.get('engine', ''),
+            })
+    return out
+
+
+def prepare_daily_brief(
+    *,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+    profile_path: Path = channel_metrics.DEFAULT_PROFILE,
+    history_path: Path = channel_sync.DEFAULT_HISTORY,
+    monsters_path: Path = monsters.DEFAULT_CATALOG,
+    review_root: Path | None = None,
+    loop_dir: Path = DEFAULT_LOOP_DIR,
+    skip_pull: bool = False,
+    fetcher=None,
+    today: str | None = None,
+) -> dict:
+    """Pull daily stats (unless skipped) and emit private brief + autonomous agent prompt files."""
+    day = today or date.today().isoformat()
+    rev_root = review_root if review_root is not None else (ROOT / 'review')
+    if skip_pull:
+        sync_summary = {'skipped': True, 'needs_setup': False, 'updated': 0, 'warnings': [], 'channels': []}
+    else:
+        sync_summary = channel_sync.pull_all(
+            channels_path=channels_path,
+            profile_path=profile_path,
+            history_path=history_path,
+            fetcher=fetcher,
+        )
+
+    profile_data = channel_metrics.load_profile(profile_path)
+    report = channel_metrics.generate_report(profile_data)
+    top = _top_performers(report, limit=5)
+    streaks = [
+        {'platform': plat, 'signal': info['streak_signal']}
+        for plat, info in (report.get('platforms') or {}).items()
+        if info.get('streak_signal')
+    ]
+    switches = [
+        {'platform': plat, 'signals': info['switch_signals']}
+        for plat, info in (report.get('platforms') or {}).items()
+        if info.get('switch_signals')
+    ]
+
+    if streaks:
+        directive = {
+            'mode': 'streak_plus_viral_experiment',
+            'summary': (
+                'An active >=3x median hit streak is running. Pitch an original experiment that keeps the '
+                'winning format mechanics while testing a fresh hook or visual twist inspired by recent '
+                'viral TikTok, Instagram Reels, and YouTube Shorts videos.'
+            ),
+        }
+    else:
+        directive = {
+            'mode': 'viral_experiment',
+            'summary': (
+                'No active >=3x median streak detected. Choose today\'s topic as a focused experiment '
+                'grounded in recent viral videos on TikTok, Instagram Reels, and YouTube Shorts, '
+                'informed by the top performers logged below.'
+            ),
+        }
+
+    vault = _approved_monsters(monsters_path)
+    in_review = _scan_review_slugs(rev_root)
+    brief = {
+        'date': day,
+        'generated_at': _now_iso(),
+        'sync': sync_summary,
+        'total_logged_posts': report.get('total_logged', 0),
+        'directive': directive,
+        'streaks': streaks,
+        'switches': switches,
+        'top_performers': top,
+        'approved_monsters': vault,
+        'existing_review_slugs': in_review,
+        'max_auto_retakes': MAX_AUTO_RETAKES,
+        'stop_boundary': 'review_only_never_publish',
+    }
+
+    loop_dir.mkdir(parents=True, exist_ok=True)
+    json_path = loop_dir / f'brief-{day}.json'
+    md_path = loop_dir / f'brief-{day}.md'
+    prompt_path = loop_dir / 'agent-prompt.md'
+
+    json_path.write_text(json.dumps(brief, indent=2) + '\n', encoding='utf-8')
+    md_path.write_text(_render_brief_md(brief), encoding='utf-8')
+    prompt_path.write_text(_render_agent_prompt(brief, md_path), encoding='utf-8')
+    brief['files'] = {
+        'json': str(json_path),
+        'markdown': str(md_path),
+        'agent_prompt': str(prompt_path),
+    }
+    return brief
+
+
+def _render_brief_md(brief: dict) -> str:
+    lines = [
+        f"# Daily Production Loop Brief ({brief['date']})",
+        '',
+        f"- Mode: `{brief['directive']['mode']}`",
+        f"- Directive: {brief['directive']['summary']}",
+        f"- Logged posts in channel profile: {brief['total_logged_posts']}",
+        f"- Max auto-retakes per gate: {brief['max_auto_retakes']}",
+        '- Stop boundary: `review/<slug>/` only (never auto-approve or auto-publish).',
+        '',
+        '## Daily Sync',
+    ]
+    sync = brief['sync']
+    if sync.get('skipped'):
+        lines.append('- Pull skipped (`--skip-pull`).')
+    elif sync.get('needs_setup'):
+        lines.append('- Needs private channel setup: run `studio.cmd src/channel_sync.py setup`.')
+    else:
+        lines.append(f"- Updated: {sync.get('updated', 0)} post(s), skipped: {sync.get('skipped', 0)}.")
+        for w in sync.get('warnings') or []:
+            lines.append(f"- Warning: {w}")
+
+    lines.extend(['', '## Active Streaks'])
+    if brief['streaks']:
+        for s in brief['streaks']:
+            lines.append(f"- [{s['platform']}] {s['signal']}")
+    else:
+        lines.append('- None.')
+
+    lines.extend(['', '## Top Performers'])
+    if brief['top_performers']:
+        for p in brief['top_performers']:
+            lines.append(
+                f"- [{p['platform']}] `{p['tier']}` {p['ratio']:.2f}x ({p['views']} views) "
+                f"| `{p['series_format']}` | {p['title']}"
+            )
+    else:
+        lines.append('- No posts logged yet. Base today\'s experiment on recent viral TikTok/Reels/Shorts research.')
+
+    lines.extend(['', '## Approved Reusable Monsters'])
+    if brief['approved_monsters']:
+        for m in brief['approved_monsters']:
+            lines.append(f"- `{m['slug']}` ({m['name']}, rig={m['rig']}, engine={m['engine']})")
+    else:
+        lines.append('- None approved in Monster Vault yet. Source/validate a rigged model before animating.')
+
+    lines.extend(['', '## Already In `review/` (avoid duplicates)'])
+    if brief['existing_review_slugs']:
+        lines.extend(f'- `{s}`' for s in brief['existing_review_slugs'])
+    else:
+        lines.append('- None.')
+    return '\n'.join(lines) + '\n'
+
+
+def _render_agent_prompt(brief: dict, md_path: Path) -> str:
+    return (
+        f"# Daily Autonomous Production Prompt ({brief['date']})\n\n"
+        'Follow `AGENTS.md` and `.agents/skills/daily-autonomous-loop/SKILL.md` end-to-end.\n\n'
+        f"1. Read `{md_path.as_posix()}` and `STATUS.md`.\n"
+        '2. Research recent viral videos on TikTok, Instagram Reels, and YouTube Shorts.\n'
+        f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
+        '4. Draft and validate an original 61s+ script with `studio.cmd src/check.py ID`, then synthesize audio with `studio.cmd src/audio.py ID`.\n'
+        '5. **3-Variant Pre-Render Test Pipeline:** Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 3 distinct variant storyboards/Frame-1 hooks (A/B/C), judge them with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), and promote only the winner (`>=75/100`) before full rendering.\n'
+        '6. **Model Gate:** Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks). Verify rig and inspect a clean model frame before animating.\n'
+        f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
+        '8. **Render & Video Gate:** Render with the fast VHS/EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`). Run:\n'
+        '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4`\n'
+        f"   Inspect `video_review.py` contact sheets and auto-retake up to {brief['max_auto_retakes']} times if defects appear.\n"
+        '9. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
+    )
+
+
+def run_quality_gate(
+    *,
+    episode_id: str,
+    monster_slug: str = '',
+    frames_dir: Path | None = None,
+    telemetry_path: Path | None = None,
+    video_path: Path | None = None,
+    require_video: bool = False,
+    monsters_path: Path = monsters.DEFAULT_CATALOG,
+    out_path: Path | None = None,
+) -> dict:
+    """Run deterministic script, model/rig, motion, and final-cut QA gates for an episode."""
+    ep = stories.get_episode(episode_id)
+    checks: dict[str, dict] = {}
+    blockers: list[str] = []
+
+    # 1. Script & pacing gate
+    try:
+        labels, word_count = check.check_script(ep)
+        pacing = check.check_pacing(ep)
+        checks['script'] = {
+            'ok': True,
+            'word_count': word_count,
+            'caption_count': len(labels),
+            'pacing': pacing,
+        }
+    except Exception as exc:
+        checks['script'] = {'ok': False, 'error': str(exc)}
+        blockers.append(f'script: {exc}')
+
+    # 2. Model & rig gate
+    model_errors: list[str] = []
+    scene_path = ROOT / ep.scene_module
+    scene_ok = scene_path.is_file()
+    if not scene_ok:
+        model_errors.append(f'Missing scene module: {ep.scene_module}')
+    monster_info = None
+    if monster_slug:
+        vault = monsters.load_catalog(monsters_path).get('monsters') or []
+        match = next((m for m in vault if m.get('slug') == monster_slug), None)
+        if not match:
+            model_errors.append(f'Monster slug {monster_slug!r} not found in Monster Vault.')
+        elif match.get('status') != 'approved':
+            model_errors.append(f"Monster {monster_slug!r} status is {match.get('status')!r}, expected 'approved'.")
+        else:
+            monster_info = {'slug': match['slug'], 'rig': match.get('rig', ''), 'engine': match.get('engine', '')}
+    checks['model'] = {
+        'ok': len(model_errors) == 0,
+        'scene_module': ep.scene_module,
+        'scene_exists': scene_ok,
+        'monster': monster_info,
+        'errors': model_errors,
+    }
+    blockers.extend(f'model: {e}' for e in model_errors)
+
+    # 3. Animation / motion QA gate
+    motion_res: dict = {'ok': True, 'skipped': True}
+    if telemetry_path is not None or frames_dir is not None:
+        motion_res = {'ok': True, 'skipped': False}
+        if telemetry_path is not None:
+            data = json.loads(telemetry_path.read_text(encoding='utf-8'))
+            t_rep = motion_qa.analyze_telemetry(data)
+            motion_res['telemetry'] = t_rep
+            if not t_rep['ok']:
+                motion_res['ok'] = False
+                blockers.append(f"motion_telemetry: {t_rep['error_count']} error(s)")
+        if frames_dir is not None:
+            f_rep = motion_qa.analyze_frames(frames_dir)
+            motion_res['frames'] = f_rep
+            if not f_rep['ok']:
+                motion_res['ok'] = False
+                blockers.append(f"motion_frames: {f_rep.get('error_count', 1)} error(s)")
+    checks['motion'] = motion_res
+
+    # 4. Final cut video gate
+    target_video = video_path
+    if target_video is None:
+        candidate = stories.review_dir(ep.id) / 'TikTok.mp4'
+        if candidate.is_file():
+            target_video = candidate
+
+    if target_video is None or not target_video.is_file():
+        if require_video:
+            checks['video'] = {'ok': False, 'error': 'Final cut video not found.'}
+            blockers.append('video: missing final cut MP4')
+        else:
+            checks['video'] = {'ok': True, 'skipped': True}
+    else:
+        v_rep = video_review.review_video(target_video)
+        v_errors = []
+        media = v_rep['media']
+        aud = v_rep['audio']
+        vis = v_rep['visual_summary']
+        if media['duration_sec'] <= 0:
+            v_errors.append('Zero video duration')
+        if not media['audio_stream']:
+            v_errors.append('Missing audio stream')
+        if 'silent' in (aud.get('flags') or []):
+            v_errors.append('Silent audio track')
+        if len(vis.get('too_dark_timestamps') or []) > max(2, int(vis.get('samples', 1) * 0.2)):
+            v_errors.append(f"Excessive dark frames: {vis['too_dark_timestamps'][:5]}")
+        if vis.get('frozen_runs'):
+            long_frozen = [r for r in vis['frozen_runs'] if (r[1] - r[0]) > 3.0]
+            if long_frozen:
+                v_errors.append(f'Long frozen stretches (>3s): {long_frozen}')
+        checks['video'] = {
+            'ok': len(v_errors) == 0,
+            'path': str(target_video),
+            'media': media,
+            'audio_flags': aud.get('flags') or [],
+            'errors': v_errors,
+            'report_dir': v_rep['out_dir'],
+        }
+        blockers.extend(f'video: {e}' for e in v_errors)
+
+    ok = len(blockers) == 0
+    result = {
+        'checked_at': _now_iso(),
+        'episode_id': ep.id,
+        'slug': ep.slug,
+        'ok': ok,
+        'checks': checks,
+        'blockers': blockers,
+        'retake_recommended': not ok,
+        'max_auto_retakes': MAX_AUTO_RETAKES,
+    }
+    save_to = out_path if out_path is not None else (stories.review_dir(ep.id) / 'loop-qa.json')
+    save_to.parent.mkdir(parents=True, exist_ok=True)
+    save_to.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
+    result['saved_to'] = str(save_to)
+    return result
+
+
+def schedule_command(
+    time_hhmm: str = '08:00',
+    agent_cmd: str = '',
+    *,
+    apply: bool = False,
+    disable: bool = False,
+    loop_dir: Path = DEFAULT_LOOP_DIR,
+) -> dict:
+    """Build, register, or pause a daily Windows Task Scheduler job and persist state locally."""
+    task_name = 'MothManCafe-DailyLoop'
+    saved = load_schedule(loop_dir)
+    time_val = (time_hhmm or saved.get('time') or '08:00').strip()
+    cmd_val = agent_cmd if agent_cmd is not None else saved.get('agent_cmd', '')
+    studio_cmd = str((ROOT / 'studio.cmd').resolve())
+    action = f'cmd /c ""{studio_cmd}" src/daily_loop.py prepare"'
+    if cmd_val.strip():
+        action = f'cmd /c ""{studio_cmd}" src/daily_loop.py prepare && {cmd_val.strip()}"'
+    cmd = ['schtasks', '/Create', '/F', '/SC', 'DAILY', '/TN', task_name, '/TR', action, '/ST', time_val]
+    applied = False
+    if disable:
+        subprocess.run(['schtasks', '/Delete', '/TN', task_name, '/F'], check=False, capture_output=True)
+        saved.update({'enabled': False, 'time': time_val, 'agent_cmd': cmd_val.strip()})
+        save_schedule(saved, loop_dir)
+    elif apply:
+        subprocess.run(cmd, check=True)
+        applied = True
+        saved.update({'enabled': True, 'time': time_val, 'agent_cmd': cmd_val.strip()})
+        save_schedule(saved, loop_dir)
+    return {
+        'task_name': task_name,
+        'enabled': bool(saved.get('enabled', False)),
+        'time': time_val,
+        'agent_cmd': cmd_val.strip(),
+        'last_run_at': saved.get('last_run_at', ''),
+        'last_run_status': saved.get('last_run_status', ''),
+        'schtasks_command': subprocess.list2cmdline(cmd),
+        'applied': applied,
+        'slash_schedule_prompt': (
+            f'Every day at {time_val}, run `studio.cmd src/daily_loop.py prepare`, read '
+            '`work/daily-loop/agent-prompt.md`, and execute `.agents/skills/daily-autonomous-loop/SKILL.md` '
+            'stopping at `review/<slug>/`.'
+        ),
+    }
+
+
+def _print_status(loop_dir: Path, channels_path: Path, history_path: Path) -> None:
+    channels = channel_sync.load_channels(channels_path).get('channels') or []
+    print(f'Configured private channels: {len(channels)} ({channels_path})')
+    if history_path.exists():
+        lines = [ln for ln in history_path.read_text(encoding='utf-8').splitlines() if ln.strip()]
+        if lines:
+            last = json.loads(lines[-1])
+            print(f"Last sync: {last.get('timestamp')} | updated={last.get('updated', 0)} | warnings={len(last.get('warnings') or [])}")
+    else:
+        print('Last sync: never')
+    briefs = sorted(loop_dir.glob('brief-*.json')) if loop_dir.is_dir() else []
+    if briefs:
+        latest = json.loads(briefs[-1].read_text(encoding='utf-8'))
+        print(f"Latest brief: {briefs[-1].name} | mode={latest['directive']['mode']} | top={len(latest.get('top_performers') or [])}")
+    else:
+        print('Latest brief: none')
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command')
+
+    p_prep = sub.add_parser('prepare', help='Pull daily stats and generate today\'s private loop brief + agent prompt')
+    p_prep.add_argument('--skip-pull', action='store_true', help='Reuse existing channel-profile.json without network fetch')
+    p_prep.add_argument('--json', action='store_true', dest='as_json')
+
+    p_gate = sub.add_parser('gate', help='Run deterministic script, model/rig, motion, and video QA gates')
+    p_gate.add_argument('--episode', required=True, help='Episode ID in src/productions/catalog.py')
+    p_gate.add_argument('--monster', default='', help='Optional Monster Vault slug to enforce approved status')
+    p_gate.add_argument('--frames-dir', type=Path, default=None, help='Preview frames folder for motion_qa')
+    p_gate.add_argument('--telemetry', type=Path, default=None, help='Motion telemetry JSON for motion_qa')
+    p_gate.add_argument('--video', type=Path, default=None, help='Rendered MP4 to inspect')
+    p_gate.add_argument('--require-video', action='store_true', help='Fail if no rendered MP4 is present')
+    p_gate.add_argument('--out', type=Path, default=None, help='Override output loop-qa.json path')
+
+    sub.add_parser('status', help='Show private channel sync and daily brief status')
+
+    p_sched = sub.add_parser('schedule', help='Show or register daily Windows Task Scheduler trigger')
+    p_sched.add_argument('--time', default='08:00', dest='time_hhmm', help='Daily start time HH:MM (24h)')
+    p_sched.add_argument('--agent-cmd', default='', help='Optional headless agent CLI command to chain after prepare')
+    p_sched.add_argument('--apply', action='store_true', help='Actually create the Windows Task Scheduler job')
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cmd = args.command or 'status'
+
+    if cmd == 'prepare':
+        brief = prepare_daily_brief(skip_pull=args.skip_pull)
+        if args.as_json:
+            print(json.dumps(brief, indent=2))
+        else:
+            print(f"Prepared daily brief ({brief['date']}): {brief['files']['markdown']}")
+            print(f"Agent prompt: {brief['files']['agent_prompt']}")
+            print(f"Mode: {brief['directive']['mode']}")
+            for w in brief['sync'].get('warnings') or []:
+                print(f'Warning: {w}')
+        return 0
+    if cmd == 'gate':
+        res = run_quality_gate(
+            episode_id=args.episode,
+            monster_slug=args.monster,
+            frames_dir=args.frames_dir,
+            telemetry_path=args.telemetry,
+            video_path=args.video,
+            require_video=args.require_video,
+            out_path=args.out,
+        )
+        print(f"GATE [{res['episode_id']}]: {'PASS' if res['ok'] else 'FAIL'} -> {res['saved_to']}")
+        for b in res['blockers']:
+            print(f'  BLOCKER: {b}')
+        return 0 if res['ok'] else 1
+    if cmd == 'status':
+        _print_status(DEFAULT_LOOP_DIR, channel_sync.DEFAULT_CHANNELS, channel_sync.DEFAULT_HISTORY)
+        return 0
+    if cmd == 'schedule':
+        info = schedule_command(args.time_hhmm, args.agent_cmd, apply=args.apply)
+        print(f"Task: {info['task_name']} at {info['time']} ({'registered' if info['applied'] else 'preview only'})")
+        print(f"Windows command:\n  {info['schtasks_command']}")
+        print(f"\nAntigravity /schedule prompt:\n  {info['slash_schedule_prompt']}")
+        return 0
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

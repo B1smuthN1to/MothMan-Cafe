@@ -1,0 +1,315 @@
+"""Isolated tests for the Review App Channels & Agents control center and audio-check caching."""
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+from unittest import mock
+
+import review_app
+import review_prompts
+import review_skills
+import review_studio
+import stories
+
+
+class ReviewStudioTests(unittest.TestCase):
+    def test_channels_radar_harnesses_routing_and_prompts(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+            )
+
+            st = review_studio.dispatch('channel_add', {
+                'platform': 'youtube',
+                'url': '@HorrorDemo',
+                'niche': 'horror',
+                'series_format': 'analog-kaiju',
+            }, **kw)
+            self.assertEqual(len(st['channels']), 1)
+            self.assertEqual(st['channels'][0]['niche'], 'horror')
+
+            st = review_studio.dispatch('channel_add', {
+                'platform': 'tiktok',
+                'url': '@ComedyDemo',
+                'niche': 'comedy',
+                'series_format': 'skit',
+            }, **kw)
+            self.assertIn('horror', st['niches'])
+            self.assertIn('comedy', st['niches'])
+
+            st = review_studio.dispatch('radar_add_channel', {
+                'platform': 'tiktok',
+                'handle': '@RefHorror',
+                'url': 'https://www.tiktok.com/@RefHorror',
+                'niche': 'horror',
+                'why_viral': 'Fast 1.2s muted hook',
+            }, **kw)
+            rc_id = st['radar']['channels'][0]['id']
+            self.assertEqual(st['radar']['channels'][0]['niche'], 'horror')
+
+            st = review_studio.dispatch('radar_add_idea', {
+                'platform': 'youtube',
+                'niche': 'comedy',
+                'title': 'Office Printer Union',
+                'hook_pattern': 'Printer jams on payday',
+                'views_note': '1.4M in 2d',
+            }, **kw)
+            idea_id = st['radar']['ideas'][0]['id']
+            self.assertEqual(st['radar']['ideas'][0]['status'], 'watch')
+
+            st = review_studio.dispatch('radar_update_idea', {'id': idea_id, 'status': 'queued'}, **kw)
+            self.assertEqual(st['radar']['ideas'][0]['status'], 'queued')
+
+            prompt = review_studio.dispatch('stage_prompt', {
+                'stage': 'script',
+                'niche': 'comedy',
+                'episode_id': 'printer-1',
+                'idea_id': idea_id,
+            }, **kw)
+            self.assertIn('Office Printer Union', prompt['text'])
+            self.assertIn('heartbeat', prompt['text'])
+            self.assertIn('comedy', prompt['text'])
+
+            radar_prompt = review_studio.dispatch('stage_prompt', {'stage': 'radar_research', 'niche': 'comedy'}, **kw)
+            self.assertIn('comedy', radar_prompt['text'])
+
+            st = review_studio.dispatch('harness_update', {
+                'harness': 'Freehand',
+                'stage': 'model_rig',
+                'status': 'running',
+                'episode': 'ep-01',
+                'tier': 'balanced',
+                'note': 'Testing rig',
+            }, **kw)
+            freehand = next(h for h in st['harnesses'] if h['harness'] == 'Freehand')
+            self.assertEqual(freehand['status'], 'running')
+            self.assertEqual(freehand['episode'], 'ep-01')
+
+            st = review_studio.dispatch('harness_clear', {'harness': 'Freehand'}, **kw)
+            freehand = next(h for h in st['harnesses'] if h['harness'] == 'Freehand')
+            self.assertEqual(freehand['status'], 'idle')
+
+            routing = {s: {'harness': 'Claude', 'tier': 'lightweight', 'goal': 'Keep lean'} for s in st['stage_order']}
+            routing['script']['harness'] = 'Antigravity'
+            st = review_studio.dispatch('routing_save', {'routing': routing, 'sync_handoff': True}, **kw)
+            self.assertEqual(st['routing']['script']['harness'], 'Antigravity')
+            self.assertEqual(st['handoff'], {'producer': 'Claude', 'writer': 'Antigravity'})
+
+            st = review_studio.dispatch('radar_remove_idea', {'id': idea_id}, **kw)
+            st = review_studio.dispatch('radar_remove_channel', {'id': rc_id}, **kw)
+            st = review_studio.dispatch('channel_remove', {'platform': 'tiktok', 'url': '@ComedyDemo'}, **kw)
+            self.assertEqual(len(st['radar']['ideas']), 0)
+            self.assertEqual(len(st['radar']['channels']), 0)
+            self.assertEqual(len(st['channels']), 1)
+
+    def test_episode_payload_caches_audio_check(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            aud = root / 'audio'
+            aud.mkdir()
+            for name in ('captions.json', 'narration.wav', 'clean.wav', 'mix.wav'):
+                (aud / name).write_bytes(b'x')
+            ep = stories.Episode(
+                id='cache-test-ep',
+                title='Cache-Test',
+                part=None,
+                duration=65,
+                script=[(0, 'Signal started at midnight.')],
+                scene_module='scene.py',
+                sound_key='cache-test-ep',
+                style='analog',
+                require_town_hook=False,
+            )
+            review_app._AUDIO_CHECK_CACHE.pop(ep.id, None)
+            with (
+                mock.patch.object(stories, 'audio_dir', return_value=aud),
+                mock.patch.object(stories, 'review_dir', return_value=root / 'rev'),
+                mock.patch.object(stories, 'publish_dir', return_value=root / 'pub'),
+                mock.patch.object(stories, 'published_dir', return_value=root / 'done'),
+                mock.patch.object(review_app, '_read_vault_frontmatter', return_value={}),
+                mock.patch.object(review_app.check, 'check_script', return_value=(['SIGNAL'], 4)),
+                mock.patch.object(review_app.check, 'check_audio', return_value=(0.0, 0.0)) as mock_audio,
+            ):
+                p1 = review_app._episode_payload(ep)
+                p2 = review_app._episode_payload(ep)
+                self.assertTrue(p1['audio_ok'])
+                self.assertTrue(p2['audio_ok'])
+                self.assertEqual(mock_audio.call_count, 1)
+                (aud / 'mix.wav').write_bytes(b'changed-payload')
+                review_app._episode_payload(ep)
+                self.assertEqual(mock_audio.call_count, 2)
+            review_app._AUDIO_CHECK_CACHE.pop(ep.id, None)
+
+    def test_http_serves_studio_ui_and_state_endpoint(self):
+        server = review_app.serve(port=0, open_browser=False)
+        self.assertIsNotNone(server)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            conn.request('GET', '/ui/studio.js')
+            resp = conn.getresponse()
+            js = resp.read().decode('utf-8')
+            self.assertEqual(resp.status, 200)
+            self.assertIn('StudioHub', js)
+            conn.close()
+
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            conn.request('POST', '/api/studio/state', body=b'{}', headers={
+                'Content-Type': 'application/json',
+                'X-Review-Token': review_app._LOCAL_TOKEN,
+            })
+            resp = conn.getresponse()
+            data = json.loads(resp.read().decode('utf-8'))
+            self.assertEqual(resp.status, 200)
+            self.assertIn('harnesses', data)
+            self.assertIn('routing', data)
+            self.assertIn('radar', data)
+            conn.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_creator_prompts_voice_and_pipeline_options(self):
+        base = review_prompts.creator_prompts({
+            'starter': 'In this town,', 'premise': 'the fog never lifts', 'format': 'standalone',
+            'voice': 'classic', 'opening_policy': 'default', 'style': 'roblox',
+            'genres': ['Horror anthology'], 'sourceMode': 'original',
+        }, None, [])
+        self.assertIn('voice=classic', base['research'])
+        self.assertIn('Stop separately for script, storyboard, motion', base['research'])
+        self.assertNotIn('voice_direction', base['research'])
+
+        card = {
+            'id': 'bridge-v2', 'title': 'Bridge Test', 'genre': 'Analog horror',
+            'hook': 'Stay off the trestle.', 'one_sentence_rule': 'Seven lamps blink back.',
+            'beats': '1. Radio\n2. Blackout\n3. Footstep\n4. Reveal', 'twist': 'The lamps move.',
+            'notes': 'Found footage VHS.', 'opening_policy': 'free', 'opening_prefix': '',
+        }
+        rich = review_prompts.creator_prompts({
+            'starter': 'None (cold open)', 'premise': 'Found footage from the trestle.',
+            'format': 'standalone', 'voice': 'auto', 'voice_source': 'elevenlabs',
+            'cast_mode': 'diegetic_only', 'voice_fx': 'radio',
+            'voice_direction': 'clipped bridge dispatch', 'audio_mix': 'no_score',
+            'renderer_mode': 'eevee_vhs', 'aspect': 'both', 'pipeline_mode': 'auto_review_3x',
+            'monster_mode': 'new_rigged', 'target_harness': 'Claude',
+            'opening_policy': 'free', 'style': 'analog',
+            'genres': ['Kaiju / Found footage'], 'sourceMode': 'original',
+            'draftPitch': card,
+        }, None, [], selected=card)
+        for key in ('research', 'final'):
+            self.assertIn('voice=auto', rich[key])
+            self.assertIn('voice_source=elevenlabs', rich[key])
+            self.assertIn('voice_fx=radio', rich[key])
+            self.assertIn('clipped bridge dispatch', rich[key])
+            self.assertIn('No continuous narrator', rich[key])
+            self.assertIn('no_score', rich[key])
+            self.assertIn('eevee_vhs', rich[key])
+            self.assertIn('3 distinct scripts and 3 storyboards', rich[key])
+            self.assertIn('test_pipeline.py', rich[key])
+            self.assertIn('daily_loop.py gate', rich[key])
+            self.assertIn('heartbeat --harness "Claude"', rich[key])
+            self.assertIn('without pausing to ask the creator', rich[key])
+            self.assertIn('implement them yourself', rich[key])
+            self.assertNotIn('Stop separately for script, storyboard, motion', rich[key])
+            self.assertEqual(rich['seed'], 'Found footage from the trestle.')
+
+    def test_skills_one_click_toggle(self):
+        with TemporaryDirectory() as tmp:
+            presets_file = Path(tmp) / 'presets.json'
+            with mock.patch.object(review_skills, 'PRESETS', presets_file):
+                listed = review_skills.dispatch('list', {})
+                target = next(s for s in listed['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertTrue(target['enabled'])
+
+                off = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
+                updated = next(s for s in off['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertFalse(updated['enabled'])
+                with self.assertRaises(ValueError):
+                    review_skills.get('roblox-studio-engine')
+
+                with self.assertRaises(ValueError):
+                    review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
+
+                on = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': off['revision']})
+                restored = next(s for s in on['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertTrue(restored['enabled'])
+                self.assertTrue(review_skills.get('roblox-studio-engine')['enabled'])
+
+    def test_loop_run_now_and_schedule_state(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            review_studio.dispatch('channel_add', {
+                'platform': 'youtube',
+                'url': 'https://www.youtube.com/channel/UC1234567890123456789012',
+                'niche': 'horror',
+                'series_format': 'analog-kaiju',
+            }, **kw)
+            rss = '''<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <entry><yt:videoId>v1</yt:videoId><title>Pier Signal</title><link rel="alternate" href="https://www.youtube.com/shorts/v1"/><published>2026-12-29T08:00:00+00:00</published><media:group><media:community><media:statistics views="9900"/></media:community></media:group></entry>
+</feed>'''
+            res = review_studio.dispatch('loop_run_now', {'skip_pull': False}, fetcher=lambda _u: rss, **kw)
+            self.assertIn('Daily Autonomous Production Prompt', res['prompt'])
+            ch = res['state']['channels'][0]
+            self.assertEqual(ch['last_status'], 'ok')
+            self.assertEqual(ch['last_count'], 1)
+            self.assertTrue(res['state']['schedule']['last_run_at'])
+            self.assertEqual(res['state']['schedule']['last_run_status'], 'ready')
+
+            sched = review_studio.dispatch('loop_schedule', {'time': '09:30', 'apply': False, 'disable': False}, **kw)
+            self.assertEqual(sched['schedule']['time'], '09:30')
+            self.assertFalse(sched['schedule']['enabled'])
+
+            with mock.patch('daily_loop.subprocess.run') as mock_run:
+                paused = review_studio.dispatch('loop_schedule', {'time': '09:30', 'disable': True}, **kw)
+                self.assertFalse(paused['schedule']['enabled'])
+                self.assertTrue(mock_run.called)
+
+            logged = review_studio.dispatch('channel_log_post', {
+                'platform': 'tiktok',
+                'series_format': 'analog-kaiju',
+                'bulk_text': 'Bridge Part 1, 14.5K, 68\nBridge Part 2, 2200, 64\n',
+            }, **kw)
+            self.assertEqual(logged['logged'], 2)
+            self.assertEqual(logged['state']['metrics']['platforms']['tiktok']['total_posts'], 2)
+
+            import base64, io, zipfile
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as zf:
+                zf.writestr('Overview.csv', '"Date","Video Views","Profile Views","Likes","Comments","Shares"\n"December 2","5000","200","400","10","25"\n')
+            imp = review_studio.dispatch('channel_import_file', {
+                'platform': 'tiktok',
+                'filename': 'Overview_test.zip',
+                'data_b64': base64.b64encode(buf.getvalue()).decode('ascii'),
+            }, **kw)
+            self.assertEqual(imp['imported']['kind'], 'overview')
+            self.assertEqual(imp['state']['daily_overview']['tiktok']['total_views'], 5000)
+
+
+if __name__ == '__main__':
+    unittest.main()

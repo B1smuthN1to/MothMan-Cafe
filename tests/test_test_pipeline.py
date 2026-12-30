@@ -1,0 +1,140 @@
+"""Isolated unit tests for the 3-variant test pipeline and TikTok Brain Rotter judge."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import review_studio
+import test_pipeline
+
+
+class TestPipelineTests(unittest.TestCase):
+    def test_create_update_score_rank_and_promote(self):
+        with TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / 'test-pipeline'
+            run = test_pipeline.create_run('pier-test', niche='horror', concept='Foghorn answers back', pipeline_dir=pdir)
+            self.assertEqual([v['id'] for v in run['variants']], ['A', 'B', 'C'])
+            self.assertEqual(run['status'], 'drafting')
+
+            for vid, hook in (
+                ('A', 'A shadow rose beside the dock lights.'),
+                ('B', 'Never answer the horn after midnight.'),
+                ('C', 'My sonar picked up footsteps under the pier.'),
+            ):
+                test_pipeline.update_variant(
+                    'pier-test', vid,
+                    hook=hook,
+                    storyboard_path=f'work/test-pipeline/pier-test/{vid}-board.jpg',
+                    frame1_path=f'work/test-pipeline/pier-test/{vid}-f1.png',
+                    pipeline_dir=pdir,
+                )
+
+            loaded = test_pipeline.load_run('pier-test', pipeline_dir=pdir)
+            self.assertEqual(loaded['status'], 'awaiting_judge')
+
+            # Variant A: SWIPE_PAST (45/100)
+            test_pipeline.score_variant(
+                'pier-test', 'A',
+                scroll_stop=9, hook_punch=9, pacing_resets=9, phone_clarity=9, payoff_rewatch=9,
+                verdict_note='Too dark on Frame 1.',
+                pipeline_dir=pdir,
+            )
+            with self.assertRaises(ValueError):
+                test_pipeline.promote_winner('pier-test', 'A', pipeline_dir=pdir)
+
+            # Variant B: REVISE (68/100)
+            test_pipeline.score_variant(
+                'pier-test', 'B',
+                scroll_stop=14, hook_punch=14, pacing_resets=13, phone_clarity=14, payoff_rewatch=13,
+                verdict_note='Hook works but mid-section drags.',
+                pipeline_dir=pdir,
+            )
+            # Variant C: VIRAL_CANDIDATE (87/100)
+            judged = test_pipeline.score_variant(
+                'pier-test', 'C',
+                scroll_stop=18, hook_punch=18, pacing_resets=17, phone_clarity=17, payoff_rewatch=17,
+                verdict_note='Instant stop and rewatch loop.',
+                pipeline_dir=pdir,
+            )
+            self.assertEqual(judged['status'], 'judged')
+            self.assertEqual(judged['leader_id'], 'C')
+            self.assertEqual(judged['leader_score'], 87)
+            self.assertTrue(judged['ready_to_promote'])
+
+            # Invalid score range rejected
+            with self.assertRaises(ValueError):
+                test_pipeline.score_variant(
+                    'pier-test', 'C',
+                    scroll_stop=25, hook_punch=10, pacing_resets=10, phone_clarity=10, payoff_rewatch=10,
+                    pipeline_dir=pdir,
+                )
+
+            v_prompt = test_pipeline.build_variants_prompt('pier-test', pipeline_dir=pdir)
+            self.assertIn('Variant A', v_prompt)
+            self.assertIn('pier-test', v_prompt)
+            j_prompt = test_pipeline.build_brain_rotter_prompt('pier-test', pipeline_dir=pdir)
+            self.assertIn('tiktok-scroll-judge', j_prompt)
+            self.assertIn('C-board.jpg', j_prompt)
+
+            promoted = test_pipeline.promote_winner('pier-test', pipeline_dir=pdir)
+            self.assertEqual(promoted['run']['winner_id'], 'C')
+            self.assertEqual(promoted['run']['status'], 'promoted')
+            winner_file = pdir / 'pier-test' / 'winner.json'
+            self.assertTrue(winner_file.is_file())
+            self.assertEqual(json.loads(winner_file.read_text(encoding='utf-8'))['variant']['id'], 'C')
+
+    def test_review_studio_pipeline_dispatch(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            st = review_studio.dispatch('pipeline_create', {
+                'slug': 'office-ghost',
+                'niche': 'comedy',
+                'concept': 'Haunted printer refuses overtime',
+            }, **kw)
+            self.assertEqual(len(st['pipeline_runs']), 1)
+            self.assertIn('comedy', st['niches'])
+
+            st = review_studio.dispatch('pipeline_update', {
+                'slug': 'office-ghost',
+                'variant': 'B',
+                'hook': 'Our office printer unionized.',
+                'storyboard_path': 'board-b.jpg',
+            }, **kw)
+            st = review_studio.dispatch('pipeline_score', {
+                'slug': 'office-ghost',
+                'variant': 'B',
+                'scroll_stop': 17,
+                'hook_punch': 18,
+                'pacing_resets': 16,
+                'phone_clarity': 17,
+                'payoff_rewatch': 16,
+                'verdict_note': 'Funny Frame 1.',
+            }, **kw)
+            self.assertEqual(st['pipeline_runs'][0]['leader_id'], 'B')
+            self.assertEqual(st['pipeline_runs'][0]['leader_score'], 84)
+
+            jp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'judge'}, **kw)
+            self.assertIn('TikTok Brain Rotter', jp['text'])
+            vp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'variants'}, **kw)
+            self.assertIn('3-Variant Storyboard Builder', vp['text'])
+
+            res = review_studio.dispatch('pipeline_promote', {'slug': 'office-ghost'}, **kw)
+            self.assertEqual(res['winner']['variant']['id'], 'B')
+            self.assertEqual(res['state']['pipeline_runs'][0]['status'], 'promoted')
+
+
+if __name__ == '__main__':
+    unittest.main()

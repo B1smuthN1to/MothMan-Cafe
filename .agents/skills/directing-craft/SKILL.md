@@ -9,6 +9,8 @@ Distilled from frame-by-frame measurements of viral "In this town, ..." Roblox s
 
 ## 1. Retention and scroll-stop baseline (measured tendencies)
 
+For each scoped review, report what reads at 0 and 1 second muted, the visible change every 10-15 seconds and the space reserved for the actual caption groups. Keep the approved opening, dialogue and other creator locks. Label unseen frames or unheard tracks unavailable. Never infer a pass from metadata.
+
 - **Frame-1 (`0.0s`) Muted Hook Gate:** Viewers decide to keep watching in under 1 second with sound muted. Frame 1 (`review/<slug>/frame1-hook.png`) MUST show something immediately readable, tense, or unusual (character reacting, glowing eyes under a bed, ominous rule sign, dark hallway contrast), NEVER a static figure standing in an empty room. Inspect `frame1-hook.png` and the top hook strip on `storyboard.jpg` before rendering full MP4s.
 - **10-15s beat-reset rule:** Long flat stretches stall around 20K-50K views. Introduce a visible camera shift, lighting/prop turn, or story beat every `10-15s` (monitored by `src/check.py` pacing checks), and target a median shot length of `1.4-2.6s`. Never hold an identical dead frame longer than `3s` unless deliberate horror stillness is the scare.
 - **Places, not random backgrounds:** Keep 49-83% of cuts inside 2-4 core locations revisited from new angles rather than spawning a fresh location every sentence.
@@ -62,6 +64,7 @@ Never add unscripted plot events, dialogue, or characters. Put creativity into *
 - **Grade for small phones, not bright desktop monitors (3D Roblox / Blender lighting):** Keep night interiors readable (`mean luma >= 0.15`, key faces `>= 0.35`) with calibrated practical lamps and soft shadows. Never over-drive scene light until character skin washes out into flat gray, and watch compositor glare/color-filter thresholds so bright highlights do not cast a blue glow halo onto characters.
 - **Keep the most emotional frame unobstructed:** Never cover a character's face, chin, or climax reveal frame with emojis, stickers, badges, or caption bars.
 - **Proof-sheet gate, background render, and style persistence:** Before rendering full video, inspect the storyboard/proof sheet for empty frames, wall obstructions, hidden faces, washed-out skin, dark/black frames, floating actors, overlapping caption bars, and solid-block pose intersections. Run full Blender renders as resumable background processes so interrupted renders pick up from the last completed frame. When the creator gives a repeatable visual fix ("warmer light", "less glare"), save it once to `studio/Roblox Studio/Welcome.md` (`Creative direction`) so future 3D Roblox shorts inherit it.
+- **Consistent VHS / analog EEVEE render budget:** When native Blender EEVEE frames feed `src/vhs_pass.py`, match the fast VHS budget across episodes: `540x960` (portrait) or `960x540` (wide), `taa_render_samples = 5-8` (save `32-48` for high-res design stills), `use_motion_blur = False`, `volumetric_tile_size = '4'`, `volumetric_samples = 96`, `ray_tracing_options.resolution_scale = '2'` (or raytracing off), `use_persistent_data = True`, and PNG `compression = 1`. Reuse approved frames from `motion-tests/` instead of re-rendering them, and pipeline chunked VHS encoding while later frames render.
 
 ## 6. Performance direction and motion continuity
 

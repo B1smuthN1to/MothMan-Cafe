@@ -1,0 +1,611 @@
+/* Calm 4-view Studio Hub: Overview, Test Lab, Viral Radar, and Agents. */
+(() => {
+  'use strict';
+  let state = null;
+  let subtab = 'overview';
+  let nicheFilter = 'all';
+  let promptOut = '';
+  let promptMeta = '';
+  let scheduleInfo = null;
+  let loading = false;
+
+  const call = (action, body = {}) => api('/api/studio/' + action, body);
+  const activeNiche = () => (nicheFilter === 'all' ? 'horror' : nicheFilter);
+  const matchNiche = item => nicheFilter === 'all' || (item.niche || 'horror') === nicheFilter;
+  const err = e => toast(e.message || String(e), true);
+  const safeHref = raw => {
+    try { const u = new URL(raw); return u.protocol === 'https:' ? u.href : ''; }
+    catch { return ''; }
+  };
+  const copy = async (txt, msg = 'Copied prompt') => {
+    try { await navigator.clipboard.writeText(txt); toast(msg); }
+    catch { toast('Copy failed; select text in the box below.', true); }
+  };
+  const verdictCls = v => v === 'VIRAL_CANDIDATE' ? 'st-done' : (v === 'REVISE' ? 'st-waiting' : (v === 'SWIPE_PAST' ? 'st-blocked' : ''));
+  const fmtStamp = iso => iso ? String(iso).slice(0, 16).replace('T', ' ') + 'Z' : 'Never';
+
+  async function refresh(container) {
+    if (loading) return;
+    loading = true;
+    try {
+      state = await call('state');
+      if (state.schedule && !scheduleInfo) scheduleInfo = state.schedule;
+      paint(container);
+    } catch (e) { err(e); }
+    finally { loading = false; }
+  }
+
+  function renderPromptBox() {
+    if (!promptOut) return '';
+    return `<div class="studio-section">
+      <h3><span class="studio-mono">${esc(promptMeta)}</span><button class="btn ghost" id="st-copy-out" type="button">Copy Again</button></h3>
+      <textarea class="studio-prompt" id="st-prompt-box" readonly>${esc(promptOut)}</textarea>
+    </div>`;
+  }
+
+  function viewOverview(ctx) {
+    const { channels, radarChannels, radarIdeas, metrics, dailyOverview, brief, lastSync, sched } = ctx;
+    const plats = Object.entries(metrics.platforms || {});
+    const streaks = plats.filter(([, info]) => info.streak_signal);
+    const schedOn = Boolean(sched.enabled);
+    const overviewCards = Object.entries(dailyOverview || {}).map(([p, ov]) => `<div class="studio-card">
+      <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())} ${esc(ov.days || 0)}D OVERVIEW</span><span class="st-pill st-done">${esc(ov.active_days || 0)} active days</span></div>
+      <div class="studio-kpi">${esc(Number(ov.total_views || 0).toLocaleString())}</div>
+      <div class="studio-mono">views · ${esc(ov.like_rate_pct || 0)}% likes · ${esc(Number(ov.total_comments || 0).toLocaleString())} comments · ${esc(Number(ov.total_shares || 0).toLocaleString())} shares</div>
+    </div>`).join('');
+    const kpis = plats.length
+      ? plats.map(([p, info]) => `<div class="studio-card">
+          <div class="studio-card-head"><span class="studio-mono">${esc(p.toUpperCase())}</span>${info.streak_signal ? '<span class="st-pill st-done">Streak</span>' : '<span class="st-pill st-watch">Experiment</span>'}</div>
+          <div class="studio-kpi">${esc(Math.round(info.median_views || 0).toLocaleString())}</div>
+          <div class="studio-mono">median views · ${esc(info.total_posts)} posts · ${esc(info.hit_count_window || 0)} hits (3x+)</div>
+        </div>`).join('')
+      : `<div class="studio-empty">No channel stats pulled yet. Add your channel below and click <strong>Run Automation Now</strong>.</div>`;
+
+    const statusBadge = c => {
+      const st = c.last_status || 'pending';
+      const cls = st === 'ok' ? 'st-done' : (st === 'gated' || st === 'error' ? 'st-blocked' : 'st-watch');
+      const txt = st === 'ok' ? `pulled ${c.last_count || 0}` : st;
+      return `<span class="st-pill ${cls}" title="${esc(c.last_message || '')}">${esc(txt)}</span>`;
+    };
+
+    return `
+      <section class="auto-hero" aria-label="Automated daily pipeline">
+        <div class="auto-hero-top">
+          <div>
+            <h2>
+              <span>Automated Pipeline</span>
+              <span class="st-pill ${schedOn ? 'st-done' : ''}">${schedOn ? `Daily ON · ${esc(sched.time || '08:00')}` : 'Daily OFF'}</span>
+            </h2>
+            <div class="studio-mono" style="margin-top:4px">
+              Last sync: ${esc(fmtStamp(lastSync?.timestamp))} · Last run: ${esc(fmtStamp(sched.last_run_at))} · Stops strictly at review/&lt;slug&gt;/
+            </div>
+          </div>
+          <div class="studio-bar-group">
+            <button class="btn primary" id="st-run-now" type="button">Run Automation Now</button>
+            <button class="btn ${schedOn ? 'ghost-bad' : 'ok'}" id="st-sched-toggle" type="button">${schedOn ? 'Pause Daily Loop' : 'Activate Daily Loop'}</button>
+            <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
+          </div>
+        </div>
+        <div class="pipeline-flow" aria-label="Automated flow">
+          <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
+          <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
+          <div class="pf-step"><strong>3. 3x Scripts &amp; Boards</strong><span>Variants A / B / C</span></div>
+          <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score 0-100 (&gt;=75)</span></div>
+          <div class="pf-step"><strong>5. Model &amp; Motion QA</strong><span>Max 2 retakes</span></div>
+          <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>Human publish gate</span></div>
+        </div>
+      </section>
+
+      <div class="studio-section">
+        <h3><span>Where It Pulls From</span><span class="studio-mono">Private sources stored in work/ (git-ignored)</span></h3>
+        <div class="studio-grid-2">
+          <div class="studio-card" style="gap:10px">
+            <div class="studio-card-head"><strong>Your Channels (work/channels.json)</strong><span class="studio-mono">${esc(channels.length)} active</span></div>
+            <div class="studio-list">
+              ${channels.map(c => `<div class="studio-item">
+                <div class="studio-item-meta">
+                  <strong><span class="source-tag">${esc(c.platform)}</span> ${esc(c.handle)}</strong>
+                  <span class="studio-mono">${esc(c.niche || 'horror')} · ${esc(c.series_format || 'default')}</span>
+                </div>
+                <div class="studio-bar-group">
+                  ${statusBadge(c)}
+                  <button class="btn ghost-bad" data-rm-ch="${esc(c.platform)}" data-rm-url="${esc(c.url)}">Remove</button>
+                </div>
+              </div>`).join('') || '<div class="studio-empty">No channels configured yet. Add YouTube, TikTok, or Instagram below.</div>'}
+            </div>
+            <details class="st-drawer" ${channels.length ? '' : 'open'}>
+              <summary>Add a private channel</summary>
+              <form class="studio-form" id="st-ch-form">
+                <label>Platform<select name="platform"><option value="youtube">YouTube</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option></select></label>
+                <label>Handle or URL<input name="url" placeholder="@yourchannel or https://..." required></label>
+                <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
+                <label>Format lane<input name="series_format" value="analog-kaiju" placeholder="analog-kaiju, town-rule"></label>
+                <button class="btn primary" type="submit">Save Channel</button>
+              </form>
+            </details>
+            ${channels.some(c => c.last_status === 'gated') ? '<div class="studio-mono">TikTok &amp; Instagram require login for automated web pulls (no bypass attempted). Paste exported counts below.</div>' : ''}
+            <details class="st-drawer">
+              <summary>Quick log / upload export (TikTok / Instagram)</summary>
+              <form class="studio-form" id="st-upload-form">
+                <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
+                <label>Format lane<input name="series_format" value="analog-kaiju"></label>
+                <label style="grid-column:1/-1">Upload Studio CSV / ZIP export<input type="file" name="file" accept=".csv,.zip,.json" required></label>
+                <button class="btn primary" type="submit">Upload Export</button>
+              </form>
+              <form class="studio-form" id="st-log-form" style="border-top:1px solid var(--line);margin-top:10px">
+                <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option></select></label>
+                <label>Format lane<input name="series_format" value="analog-kaiju"></label>
+                <label style="grid-column:1/-1">Or paste one post per line: <code>Title, views, seconds</code><textarea name="bulk_text" rows="3" placeholder="My Short Title, 12400, 68&#10;Part 2, 42.5K, 65" style="background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:var(--r-sm);padding:7px 9px;font-family:var(--mono);font-size:.8rem"></textarea></label>
+                <button class="btn ok" type="submit">Log Stats</button>
+              </form>
+            </details>
+          </div>
+
+          <div class="studio-card" style="gap:10px">
+            <div class="studio-card-head"><strong>Viral Inspiration Sources (work/viral-radar.json)</strong><button class="btn ghost" type="button" data-st-tab="radar">Open Radar</button></div>
+            <div class="studio-list">
+              ${radarChannels.slice(0, 4).map(rc => `<div class="studio-item">
+                <div class="studio-item-meta">
+                  <strong><span class="source-tag">${esc(rc.platform)}</span> ${esc(rc.handle)}</strong>
+                  <span class="studio-mono">${esc(rc.niche)}${rc.why_viral ? ' · ' + esc(rc.why_viral) : ''}</span>
+                </div>
+              </div>`).join('') || '<div class="studio-empty">No viral competitor channels tracked yet. Click <strong>Open Radar</strong> to add sources to pull ideas from.</div>'}
+              ${radarIdeas.slice(0, 3).map(idea => `<div class="studio-item">
+                <div class="studio-item-meta">
+                  <strong>${esc(idea.title)}</strong>
+                  <span class="studio-mono">idea · ${esc(idea.platform)} · ${esc(idea.views_note || idea.status)}</span>
+                </div>
+              </div>`).join('')}
+            </div>
+          </div>
+        </div>
+        <details class="st-drawer">
+          <summary>Schedule settings (${esc(sched.time || '08:00')})</summary>
+          <div class="studio-form">
+            <label>Daily time (24h HH:MM)<input id="st-sched-time" value="${esc(sched.time || '08:00')}"></label>
+            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="optional command"></label>
+            <button class="btn ghost" id="st-sched-preview" type="button">Preview</button>
+            <button class="btn ok" id="st-sched-apply" type="button">Save &amp; Register Task</button>
+          </div>
+          ${sched.slash_schedule_prompt ? `<div class="studio-mono" style="margin-top:8px"><strong>/schedule:</strong> ${esc(sched.slash_schedule_prompt)}</div>` : ''}
+        </details>
+      </div>
+
+      ${streaks.map(([p, info]) => `<div class="studio-item"><span><strong>${esc(p.toUpperCase())} HIT STREAK:</strong> ${esc(info.streak_signal)}</span></div>`).join('')}
+      <div class="studio-grid">${overviewCards}${kpis}</div>
+      ${brief ? `<div class="studio-section">
+        <h3><span>Latest Brief · ${esc(brief.date)}</span><span class="st-pill st-running">${esc(brief.directive?.mode || '')}</span></h3>
+        <div class="muted" style="font-size:.9rem">${esc(brief.directive?.summary || '')}</div>
+      </div>` : ''}`;
+  }
+
+  function viewTestLab(ctx) {
+    const { pipelineRuns } = ctx;
+    return `
+      <div class="studio-section">
+        <h3><span>3-Variant Storyboard Gate</span><span class="studio-mono">Score A/B/C with TikTok Brain Rotter before full render</span></h3>
+        <div class="studio-list">
+          ${pipelineRuns.map(run => `<div class="studio-card" style="gap:10px">
+            <div class="studio-card-head">
+              <div class="studio-bar-group">
+                <strong>${esc(run.slug)}</strong>
+                <span class="st-pill ${run.status === 'promoted' ? 'st-done' : (run.ready_to_promote ? 'st-running' : 'st-watch')}">${esc(run.status)}</span>
+                <span class="studio-mono">${esc(run.niche)}${run.leader_id ? ` · Leader ${esc(run.leader_id)} (${esc(run.leader_score)}/100)` : ''}</span>
+              </div>
+              <div class="studio-bar-group">
+                <button class="btn ghost" type="button" data-pipe-prompt="variants" data-pipe-slug="${esc(run.slug)}">Build Prompt</button>
+                <button class="btn primary" type="button" data-pipe-prompt="judge" data-pipe-slug="${esc(run.slug)}">Brain Rotter Prompt</button>
+                <button class="btn ok" type="button" data-pipe-promote="${esc(run.slug)}" ${run.leader_id && run.status !== 'promoted' ? '' : 'disabled'}>Promote Winner</button>
+              </div>
+            </div>
+            ${run.concept ? `<div class="muted" style="font-size:.84rem">${esc(run.concept)}</div>` : ''}
+            <div class="studio-grid">
+              ${(run.variants || []).map(v => {
+                const rev = v.review;
+                return `<div class="studio-item" style="flex-direction:column;align-items:stretch;gap:5px">
+                  <div class="studio-card-head">
+                    <strong>Variant ${esc(v.id)}</strong>
+                    ${rev ? `<span class="st-pill ${verdictCls(rev.verdict)}">${esc(rev.total_score)}/100 · ${esc(rev.verdict)}</span>` : '<span class="st-pill">unscored</span>'}
+                  </div>
+                  <div class="studio-mono">${esc(v.lens || '')}</div>
+                  <div style="font-size:.83rem">${v.hook ? '"' + esc(v.hook) + '"' : '<span class="muted">Hook pending</span>'}</div>
+                  ${rev?.note ? `<div class="muted" style="font-size:.8rem">${esc(rev.note)}</div>` : ''}
+                </div>`;
+              }).join('')}
+            </div>
+          </div>`).join('') || '<div class="studio-empty">No 3-variant test runs yet. Start one below before spending render time.</div>'}
+        </div>
+        <details class="st-drawer" ${pipelineRuns.length ? '' : 'open'}>
+          <summary>Start a new 3-variant run</summary>
+          <form class="studio-form" id="st-pipe-form">
+            <label>Run slug<input name="slug" placeholder="pier-signal-test" required></label>
+            <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
+            <label style="grid-column:span 2">Concept<input name="concept" placeholder="Core premise to spin into A/B/C variants"></label>
+            <button class="btn primary" type="submit">Create Run</button>
+          </form>
+        </details>
+        <details class="st-drawer">
+          <summary>Manual quick-score a variant</summary>
+          <form class="studio-form" id="st-score-form">
+            <label>Slug<input name="slug" placeholder="run slug" required></label>
+            <label>Variant<select name="variant"><option>A</option><option>B</option><option>C</option></select></label>
+            <label>Scroll stop<input name="scroll_stop" type="number" min="0" max="20" value="15"></label>
+            <label>Hook punch<input name="hook_punch" type="number" min="0" max="20" value="15"></label>
+            <label>Pacing<input name="pacing_resets" type="number" min="0" max="20" value="15"></label>
+            <label>Clarity<input name="phone_clarity" type="number" min="0" max="20" value="15"></label>
+            <label>Payoff<input name="payoff_rewatch" type="number" min="0" max="20" value="15"></label>
+            <label style="grid-column:span 2">Judge note<input name="verdict_note" placeholder="Why you stayed or swiped"></label>
+            <button class="btn ok" type="submit">Save Score</button>
+          </form>
+        </details>
+      </div>`;
+  }
+
+  function viewRadar(ctx) {
+    const { radarChannels, radarIdeas } = ctx;
+    return `
+      <div class="studio-section">
+        <h3><span>Viral Niche Radar (${esc(nicheFilter === 'all' ? 'All niches' : nicheFilter)})</span><button class="btn primary" id="st-radar-prompt" type="button">Copy Research Prompt</button></h3>
+        <div class="studio-grid-2">
+          <div class="studio-card" style="gap:10px">
+            <strong>Reference Channels</strong>
+            <div class="studio-list">
+              ${radarChannels.map(rc => {
+                const href = safeHref(rc.url);
+                return `<div class="studio-item">
+                  <div class="studio-item-meta">
+                    <strong>[${esc(rc.platform)}] ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(rc.handle)}</a>` : esc(rc.handle)}</strong>
+                    <span class="studio-mono">${esc(rc.niche)}${rc.why_viral ? ' · ' + esc(rc.why_viral) : ''}</span>
+                  </div>
+                  <button class="btn ghost-bad" data-rm-rc="${esc(rc.id)}">Remove</button>
+                </div>`;
+              }).join('') || '<div class="studio-empty">No reference channels saved yet.</div>'}
+            </div>
+            <details class="st-drawer">
+              <summary>Track viral channel</summary>
+              <form class="studio-form" id="st-rc-form">
+                <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select></label>
+                <label>Handle<input name="handle" placeholder="@reference" required></label>
+                <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
+                <label>URL (optional)<input name="url" placeholder="https://..."></label>
+                <label style="grid-column:1/-1">Why it works<input name="why_viral" placeholder="Hook speed, lighting, pacing..."></label>
+                <button class="btn primary" type="submit">Add Channel</button>
+              </form>
+            </details>
+          </div>
+          <div class="studio-card" style="gap:10px">
+            <strong>Viral Ideas &amp; Hooks</strong>
+            <div class="studio-list">
+              ${radarIdeas.map(idea => `<div class="studio-item">
+                <div class="studio-item-meta">
+                  <strong>${esc(idea.title)} <span class="st-pill st-${esc(idea.status)}">${esc(idea.status)}</span></strong>
+                  <span class="studio-mono">[${esc(idea.platform)}] ${esc(idea.niche)}${idea.views_note ? ' · ' + esc(idea.views_note) : ''}${idea.hook_pattern ? ' · ' + esc(idea.hook_pattern) : ''}</span>
+                </div>
+                <div class="studio-bar-group">
+                  <select class="st-select" data-idea-status="${esc(idea.id)}" aria-label="Idea status">
+                    ${['watch', 'queued', 'tested'].map(s => `<option value="${s}" ${idea.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+                  </select>
+                  <button class="btn ghost" data-idea-prompt="${esc(idea.id)}" data-idea-niche="${esc(idea.niche)}">Prompt</button>
+                  <button class="btn ghost-bad" data-rm-ri="${esc(idea.id)}">Remove</button>
+                </div>
+              </div>`).join('') || '<div class="studio-empty">No viral ideas saved yet.</div>'}
+            </div>
+            <details class="st-drawer">
+              <summary>Add viral idea</summary>
+              <form class="studio-form" id="st-ri-form">
+                <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select></label>
+                <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
+                <label style="grid-column:1/-1">Idea title<input name="title" placeholder="Concise concept or twist" required></label>
+                <label>Hook pattern<input name="hook_pattern" placeholder="First 3s visual + line"></label>
+                <label>Views note<input name="views_note" placeholder="e.g. 2.1M in 4d"></label>
+                <button class="btn primary" type="submit">Add Idea</button>
+              </form>
+            </details>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function viewAgents(ctx) {
+    const { harnesses, routing, stageOrder, knownHarnesses } = ctx;
+    return `
+      <div class="studio-section">
+        <h3><span>Live Harnesses</span><span class="studio-mono">Updates via review_studio.py heartbeat</span></h3>
+        <div class="studio-grid">
+          ${harnesses.map(h => `<div class="studio-card">
+            <div class="studio-card-head"><strong>${esc(h.harness)}</strong><span class="st-pill st-${esc(h.status)}">${esc(h.status)}</span></div>
+            <div class="studio-mono">${esc(h.stage)}${h.episode ? ' · ' + esc(h.episode) : ''}${h.tier ? ' · ' + esc(h.tier) : ''}</div>
+            ${h.note ? `<div class="muted" style="font-size:.82rem">${esc(h.note)}</div>` : ''}
+            <div class="studio-card-head">
+              <span class="studio-mono">${h.updated_at ? esc(fmtStamp(h.updated_at)) : 'Idle'}</span>
+              ${h.status !== 'idle' ? `<button class="btn ghost" data-clear-h="${esc(h.harness)}" style="padding:2px 8px;font-size:.74rem">Reset</button>` : ''}
+            </div>
+          </div>`).join('')}
+        </div>
+        <details class="st-drawer">
+          <summary>Update harness status manually</summary>
+          <form class="studio-form" id="st-hb-form">
+            <label>Harness<input name="harness" list="st-harness-dl" value="Claude" required></label>
+            <label>Stage<input name="stage" value="model_rig"></label>
+            <label>Status<select name="status"><option value="running">running</option><option value="waiting">waiting</option><option value="blocked">blocked</option><option value="done">done</option><option value="idle">idle</option></select></label>
+            <label>Episode<input name="episode" placeholder="optional id"></label>
+            <label>Tier<select name="tier"><option value="lightweight">lightweight</option><option value="balanced">balanced</option><option value="heavy">heavy</option></select></label>
+            <label>Note<input name="note" placeholder="short note"></label>
+            <button class="btn ghost" type="submit">Update</button>
+          </form>
+        </details>
+      </div>
+      <div class="studio-section">
+        <h3>
+          <span>Stage Delegation</span>
+          <span class="studio-bar-group">
+            <input id="st-prompt-ep" class="st-select" placeholder="episode ID (optional)">
+            <button class="btn ok" id="st-save-routing" type="button">Save Routing</button>
+          </span>
+        </h3>
+        <div style="overflow:auto">
+          <table class="studio-table">
+            <thead><tr><th>Stage</th><th>Harness</th><th>Tier</th><th>Action</th></tr></thead>
+            <tbody>
+              ${stageOrder.map(st => {
+                const r = routing[st] || {};
+                return `<tr data-route-row="${esc(st)}">
+                  <td><strong>${esc(r.label || st)}</strong><div class="muted" style="font-size:.78rem">${esc(r.goal || '')}</div></td>
+                  <td><select data-route="harness">${knownHarnesses.map(h => `<option value="${esc(h)}" ${r.harness === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></td>
+                  <td><select data-route="tier">${['lightweight', 'balanced', 'heavy'].map(t => `<option value="${t}" ${r.tier === t ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+                  <td><button class="btn primary" type="button" data-gen-stage="${esc(st)}">Copy Prompt</button></td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function paint(container) {
+    if (!state) {
+      container.innerHTML = '<div class="studio-wrap"><div class="studio-section">Loading Studio Hub...</div></div>';
+      return;
+    }
+    const niches = state.niches || ['horror', 'comedy'];
+    const ctx = {
+      channels: (state.channels || []).filter(matchNiche),
+      radarChannels: ((state.radar && state.radar.channels) || []).filter(matchNiche),
+      radarIdeas: ((state.radar && state.radar.ideas) || []).filter(matchNiche),
+      pipelineRuns: (state.pipeline_runs || []).filter(matchNiche),
+      metrics: state.metrics || { total_logged: 0, platforms: {} },
+      dailyOverview: state.daily_overview || {},
+      brief: state.latest_brief,
+      harnesses: state.harnesses || [],
+      routing: state.routing || {},
+      stageOrder: state.stage_order || [],
+      knownHarnesses: state.known_harnesses || ['Antigravity', 'Claude', 'OMP', 'Freehand'],
+      lastSync: (state.sync_history || [])[0],
+      sched: scheduleInfo || state.schedule || {},
+    };
+    const runningCount = ctx.harnesses.filter(h => h.status === 'running').length;
+    const tabs = [
+      ['overview', 'Sources & Loop', ctx.channels.length],
+      ['testlab', 'Test Lab', ctx.pipelineRuns.length],
+      ['radar', 'Viral Radar', ctx.radarChannels.length + ctx.radarIdeas.length],
+      ['agents', 'Agents', runningCount],
+    ];
+    const body = subtab === 'testlab' ? viewTestLab(ctx)
+      : subtab === 'radar' ? viewRadar(ctx)
+      : subtab === 'agents' ? viewAgents(ctx)
+      : viewOverview(ctx);
+
+    container.innerHTML = `<div class="studio-wrap">
+      <div class="studio-hero">
+        <div class="st-tabs" role="tablist" aria-label="Studio Hub views">
+          ${tabs.map(([id, label, count]) => `<button type="button" role="tab" aria-selected="${subtab === id}" class="st-tab ${subtab === id ? 'active' : ''}" data-st-tab="${id}">${label}<span class="st-count">${count}</span></button>`).join('')}
+        </div>
+        <div class="studio-bar-group">
+          <select id="st-niche" aria-label="Filter by niche">
+            <option value="all" ${nicheFilter === 'all' ? 'selected' : ''}>All niches</option>
+            ${niches.map(n => `<option value="${esc(n)}" ${nicheFilter === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+          </select>
+          <button class="btn primary" id="st-pull">Pull Stats</button>
+          <button class="btn ok" id="st-prepare">Daily Brief</button>
+        </div>
+      </div>
+      ${body}
+      ${renderPromptBox()}
+      <datalist id="st-niches-dl">${niches.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <datalist id="st-harness-dl">${ctx.knownHarnesses.map(h => `<option value="${esc(h)}">`).join('')}</datalist>
+    </div>`;
+    bind(container);
+  }
+
+  function bind(container) {
+    container.querySelectorAll('[data-st-tab]').forEach(b => b.onclick = () => { subtab = b.dataset.stTab; paint(container); });
+    const q = sel => container.querySelector(sel);
+    const on = (sel, evt, fn) => { const n = q(sel); if (n) n[evt] = fn; };
+
+    on('#st-niche', 'onchange', e => { nicheFilter = e.target.value; paint(container); });
+    on('#st-run-now', 'onclick', async () => {
+      try {
+        const res = await call('loop_run_now', { skip_pull: false });
+        state = res.state;
+        promptOut = res.prompt || '';
+        promptMeta = `Autonomous run ready (${res.brief?.date || 'today'})`;
+        if (promptOut) await copy(promptOut, 'Automation brief ready & prompt copied');
+        else toast(`Prepared brief for ${res.brief?.date || 'today'}`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-sched-toggle', 'onclick', async () => {
+      const currentlyOn = Boolean((scheduleInfo || state?.schedule || {}).enabled);
+      const time = q('#st-sched-time')?.value.trim() || (scheduleInfo || state?.schedule || {}).time || '08:00';
+      const agent_cmd = q('#st-sched-cmd')?.value.trim() || (scheduleInfo || state?.schedule || {}).agent_cmd || '';
+      try {
+        const res = await call('loop_schedule', { time, agent_cmd, apply: !currentlyOn, disable: currentlyOn });
+        state = res.state;
+        scheduleInfo = res.schedule;
+        toast(currentlyOn ? 'Daily automation paused' : `Daily automation ON at ${res.schedule.time}`);
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
+    on('#st-pull', 'onclick', async () => {
+      try {
+        const res = await call('channel_pull', {});
+        state = res.state;
+        const p = res.pull || {};
+        toast(p.needs_setup ? p.warnings[0] : `Synced ${p.updated || 0} post(s)${p.warnings?.length ? ` (${p.warnings.length} warning)` : ''}`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-prepare', 'onclick', async () => {
+      try {
+        const res = await call('loop_prepare', { skip_pull: false });
+        state = res.state;
+        toast(`Prepared brief for ${res.brief?.date || 'today'}`);
+        paint(container);
+      } catch (e) { err(e); }
+    });
+    on('#st-ch-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try { state = await call('channel_add', Object.fromEntries(new FormData(e.target))); toast('Channel saved privately'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    on('#st-upload-form', 'onsubmit', async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const file = fd.get('file');
+      if (!file || !file.size) return toast('Choose a CSV, ZIP, or JSON export file.', true);
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        const res = await call('channel_import_file', {
+          platform: fd.get('platform'),
+          series_format: fd.get('series_format'),
+          filename: file.name,
+          data_b64: btoa(bin),
+        });
+        state = res.state;
+        const imp = res.imported || {};
+        toast(imp.kind === 'overview'
+          ? `Imported ${imp.days} days (${Number(imp.total_views || 0).toLocaleString()} views)`
+          : `Imported ${imp.count || 0} post(s)`);
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
+    on('#st-log-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try {
+        const res = await call('channel_log_post', Object.fromEntries(new FormData(e.target)));
+        state = res.state;
+        toast(`Logged ${res.logged || 0} post(s)`);
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-rm-ch]').forEach(b => b.onclick = async () => {
+      try { state = await call('channel_remove', { platform: b.dataset.rmCh, url: b.dataset.rmUrl }); toast('Channel removed'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    const runSched = async apply => {
+      const time = q('#st-sched-time')?.value.trim() || '08:00';
+      const agent_cmd = q('#st-sched-cmd')?.value.trim() || '';
+      try {
+        const res = await call('loop_schedule', { time, agent_cmd, apply, disable: false });
+        scheduleInfo = res.schedule;
+        if (res.state) state = res.state;
+        toast(apply ? 'Windows daily task registered' : 'Schedule preview updated');
+        paint(container);
+      } catch (ex) { err(ex); }
+    };
+    on('#st-sched-preview', 'onclick', () => runSched(false));
+    on('#st-sched-apply', 'onclick', () => runSched(true));
+
+    on('#st-pipe-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try { state = await call('pipeline_create', Object.fromEntries(new FormData(e.target))); toast('3-variant run created'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    on('#st-score-form', 'onsubmit', async e => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target));
+      for (const k of ['scroll_stop', 'hook_punch', 'pacing_resets', 'phone_clarity', 'payoff_rewatch']) body[k] = Number(body[k]);
+      try { state = await call('pipeline_score', body); toast('Brain Rotter score saved'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-pipe-prompt]').forEach(b => b.onclick = async () => {
+      try {
+        const res = await call('pipeline_prompt', { slug: b.dataset.pipeSlug, kind: b.dataset.pipePrompt });
+        promptOut = res.text; promptMeta = `${res.stage} -> ${res.harness} (${res.tier})`;
+        await copy(promptOut, `Copied ${b.dataset.pipePrompt} prompt`); paint(container);
+      } catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-pipe-promote]').forEach(b => b.onclick = async () => {
+      try {
+        const res = await call('pipeline_promote', { slug: b.dataset.pipePromote });
+        state = res.state; toast(`Promoted Variant ${res.winner?.variant?.id || ''}`); paint(container);
+      } catch (ex) { err(ex); }
+    });
+
+    on('#st-rc-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try { state = await call('radar_add_channel', Object.fromEntries(new FormData(e.target))); toast('Radar channel saved'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-rm-rc]').forEach(b => b.onclick = async () => {
+      try { state = await call('radar_remove_channel', { id: b.dataset.rmRc }); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    on('#st-ri-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try { state = await call('radar_add_idea', Object.fromEntries(new FormData(e.target))); toast('Viral idea added'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-idea-status]').forEach(sel => sel.onchange = async () => {
+      try { state = await call('radar_update_idea', { id: sel.dataset.ideaStatus, status: sel.value }); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-rm-ri]').forEach(b => b.onclick = async () => {
+      try { state = await call('radar_remove_idea', { id: b.dataset.rmRi }); paint(container); }
+      catch (ex) { err(ex); }
+    });
+
+    const gen = async (stage, extra = {}) => {
+      const episode_id = q('#st-prompt-ep')?.value.trim() || '';
+      try {
+        const res = await call('stage_prompt', { stage, niche: extra.niche || activeNiche(), episode_id, idea_id: extra.idea_id || '' });
+        promptOut = res.text; promptMeta = `${res.stage} -> ${res.harness} (${res.tier})`;
+        await copy(promptOut, `Copied ${res.stage} prompt for ${res.harness}`); paint(container);
+      } catch (ex) { err(ex); }
+    };
+    on('#st-radar-prompt', 'onclick', () => gen('radar_research'));
+    container.querySelectorAll('[data-idea-prompt]').forEach(b => b.onclick = () => gen('script', { idea_id: b.dataset.ideaPrompt, niche: b.dataset.ideaNiche }));
+    container.querySelectorAll('[data-gen-stage]').forEach(b => b.onclick = () => gen(b.dataset.genStage));
+    on('#st-copy-out', 'onclick', () => copy(promptOut));
+
+    on('#st-hb-form', 'onsubmit', async e => {
+      e.preventDefault();
+      try { state = await call('harness_update', Object.fromEntries(new FormData(e.target))); toast('Harness updated'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    container.querySelectorAll('[data-clear-h]').forEach(b => b.onclick = async () => {
+      try { state = await call('harness_clear', { harness: b.dataset.clearH }); paint(container); }
+      catch (ex) { err(ex); }
+    });
+    on('#st-save-routing', 'onclick', async () => {
+      const routing = {};
+      container.querySelectorAll('[data-route-row]').forEach(row => {
+        routing[row.dataset.routeRow] = {
+          harness: row.querySelector('[data-route=harness]').value,
+          tier: row.querySelector('[data-route=tier]').value,
+        };
+      });
+      try { state = await call('routing_save', { routing }); toast('Routing saved'); paint(container); }
+      catch (ex) { err(ex); }
+    });
+  }
+
+  window.StudioHub = {
+    render(container) {
+      if (state) paint(container);
+      refresh(container);
+    },
+  };
+})();

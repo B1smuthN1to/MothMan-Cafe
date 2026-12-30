@@ -1,0 +1,377 @@
+"""Isolated unit tests for private daily channel sync and autonomous loop orchestration."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest import mock
+
+import channel_metrics
+import channel_sync
+import daily_loop
+import monsters
+import stories
+
+YT_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015"
+      xmlns:media="http://search.yahoo.com/mrss/"
+      xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <yt:videoId>vid123</yt:videoId>
+    <title>Signal Under The Pier</title>
+    <link rel="alternate" href="https://www.youtube.com/shorts/vid123"/>
+    <published>2026-12-28T10:00:00+00:00</published>
+    <media:group>
+      <media:community>
+        <media:statistics views="14200"/>
+      </media:community>
+    </media:group>
+  </entry>
+</feed>
+"""
+
+YT_HTML = """<html><script>var ytInitialData = {"contents":{"videoRenderer":{"videoId":"abc999","title":{"simpleText":"Foghorn Shift"},"viewCountText":{"simpleText":"1.2K views"},"lengthText":{"simpleText":"1:12"}}}};</script>"externalId":"UC1234567890123456789012"</html>"""
+
+TT_HTML = """<html><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">{"__DEFAULT_SCOPE__":{"webapp.user-detail":{"itemList":[{"id":"777","desc":"Last Ferry Bell","createTime":1766880000,"stats":{"playCount":8500},"video":{"duration":68}}]}}}</script></html>"""
+
+IG_HTML = '<html><script>window._sharedData = ' + json.dumps({
+    'entry_data': {
+        'ProfilePage': [{
+            'graphql': {
+                'user': {
+                    'edge_owner_to_timeline_media': {
+                        'edges': [{
+                            'node': {
+                                'shortcode': 'IG001',
+                                'is_video': True,
+                                'video_view_count': 5400,
+                                'video_duration': 64,
+                                'taken_at_timestamp': 1766880000,
+                                'edge_media_to_caption': {'edges': [{'node': {'text': 'Storm Drain Tape\n#horror'}}]},
+                            }
+                        }]
+                    }
+                }
+            }
+        }]
+    }
+}) + ';</script></html>'
+
+
+class ChannelSyncTests(unittest.TestCase):
+    def test_normalize_handles_and_urls(self):
+        yt = channel_sync.normalize_channel('youtube', '@SampleChannel', 'analog-kaiju')
+        self.assertEqual(yt['url'], 'https://www.youtube.com/@SampleChannel')
+        self.assertEqual(yt['handle'], '@SampleChannel')
+
+        yt_cid = channel_sync.normalize_channel('youtube', 'https://www.youtube.com/channel/UC1234567890123456789012')
+        self.assertEqual(yt_cid['channel_id'], 'UC1234567890123456789012')
+
+        tt = channel_sync.normalize_channel('tiktok', 'demo_creator', 'town-rule')
+        self.assertEqual(tt['url'], 'https://www.tiktok.com/@demo_creator')
+
+        ig = channel_sync.normalize_channel('instagram', 'https://www.instagram.com/demo.reels/')
+        self.assertEqual(ig['handle'], 'demo.reels')
+
+        with self.assertRaises(ValueError):
+            channel_sync.normalize_channel('youtube', 'http://www.youtube.com/@insecure')
+        with self.assertRaises(ValueError):
+            channel_sync.normalize_channel('tiktok', 'https://example.com/@wrong')
+
+    def test_setup_list_remove_and_parsers(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ch_path = root / 'channels.json'
+            answers = iter(['horror', 'analog-kaiju', '@TestYT', '', '@TestTT', 'town-rule', ''])
+            printed = []
+            data = channel_sync.setup_channels_interactive(
+                channels_path=ch_path,
+                input_fn=lambda _p: next(answers),
+                print_fn=printed.append,
+            )
+            self.assertEqual(len(data['channels']), 2)
+            self.assertTrue(any('git-ignored' in line for line in printed))
+            removed = channel_sync.remove_channel('tiktok', '@TestTT', channels_path=ch_path)
+            self.assertEqual(removed, 1)
+            self.assertEqual(len(channel_sync.load_channels(ch_path)['channels']), 1)
+
+        self.assertEqual(channel_sync.parse_youtube_channel_id(YT_HTML), 'UC1234567890123456789012')
+        self.assertEqual(channel_sync._parse_compact_count('1.2 thousand views'), 1200)
+        self.assertEqual(channel_sync._parse_compact_count('3.4 million views'), 3_400_000)
+
+        lockup_html = '<html><script>var ytInitialData = ' + json.dumps({
+            'contents': {
+                'shortsLockupViewModel': {
+                    'entityId': 'shorts-shelf-item-SH01',
+                    'accessibilityText': 'Night Train Warning, 2.5 thousand views - play Short',
+                    'onTap': {'innertubeCommand': {'reelWatchEndpoint': {'videoId': 'SH01'}}},
+                }
+            }
+        }) + ';</script></html>'
+        sh_posts = channel_sync.parse_youtube_initial_data(lockup_html)
+        self.assertEqual(len(sh_posts), 1)
+        self.assertEqual(sh_posts[0]['video_id'], 'SH01')
+        self.assertEqual(sh_posts[0]['title'], 'Night Train Warning')
+        self.assertEqual(sh_posts[0]['views'], 2500)
+
+        # RSS 503 falls back cleanly to /shorts ytInitialData
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ch_path = root / 'channels.json'
+            channel_sync.upsert_channel('youtube', 'https://www.youtube.com/channel/UC1234567890123456789012', 'analog', channels_path=ch_path)
+
+            def rss_503_fetch(u: str) -> str:
+                if 'feeds/videos.xml' in u:
+                    raise RuntimeError('503 Server Error')
+                if u.endswith('/shorts'):
+                    return lockup_html
+                return '<html></html>'
+
+            res = channel_sync.pull_all(
+                channels_path=ch_path,
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                fetcher=rss_503_fetch,
+            )
+            self.assertEqual(res['updated'], 1)
+            self.assertEqual(res['channels'][0]['status'], 'ok')
+        rss_posts = channel_sync.parse_youtube_rss(YT_RSS)
+        self.assertEqual(len(rss_posts), 1)
+        self.assertEqual(rss_posts[0]['views'], 14200)
+        self.assertEqual(rss_posts[0]['title'], 'Signal Under The Pier')
+
+        init_posts = channel_sync.parse_youtube_initial_data(YT_HTML)
+        self.assertEqual(init_posts[0]['views'], 1200)
+        self.assertEqual(init_posts[0]['duration'], 72.0)
+
+        tt_posts, tt_status = channel_sync.parse_tiktok_profile_html(TT_HTML)
+        self.assertEqual(tt_status, 'ok')
+        self.assertEqual(tt_posts[0]['views'], 8500)
+        self.assertEqual(tt_posts[0]['duration'], 68.0)
+
+        ig_posts, ig_status = channel_sync.parse_instagram_profile_html(IG_HTML)
+        self.assertEqual(ig_status, 'ok')
+        self.assertEqual(ig_posts[0]['views'], 5400)
+        self.assertEqual(ig_posts[0]['title'], 'Storm Drain Tape')
+
+        gated_tt, g_status = channel_sync.parse_tiktok_profile_html('<html>Verify you are human captcha</html>')
+        self.assertEqual(gated_tt, [])
+        self.assertEqual(g_status, 'gated')
+
+        gated_ig, ig_g_status = channel_sync.parse_instagram_profile_html('<html>Please log in accounts/login</html>')
+        self.assertEqual(gated_ig, [])
+        self.assertEqual(ig_g_status, 'gated')
+
+    def test_pull_all_and_import_csv_json(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ch_path = root / 'channels.json'
+            prof_path = root / 'profile.json'
+            hist_path = root / 'history.jsonl'
+
+            empty = channel_sync.pull_all(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                fetcher=lambda _u: '',
+            )
+            self.assertTrue(empty['needs_setup'])
+
+            channel_sync.upsert_channel('youtube', '@TestYT', 'analog-kaiju', channels_path=ch_path)
+            channel_sync.upsert_channel('tiktok', '@TestTT', 'analog-kaiju', channels_path=ch_path)
+            channel_sync.upsert_channel('instagram', '@TestIG', 'analog-kaiju', channels_path=ch_path)
+
+            def fake_fetch(url: str) -> str:
+                if 'feeds/videos.xml' in url:
+                    return YT_RSS
+                if 'youtube.com' in url:
+                    return YT_HTML
+                if 'tiktok.com' in url:
+                    return '<html>captcha verify you are human</html>'
+                if 'instagram.com' in url:
+                    return '<html>accounts/login</html>'
+                raise AssertionError(url)
+
+            summary = channel_sync.pull_all(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                fetcher=fake_fetch,
+            )
+            self.assertFalse(summary['needs_setup'])
+            self.assertEqual(summary['updated'], 1)
+            self.assertEqual(len(summary['warnings']), 2)
+            self.assertTrue(hist_path.is_file())
+            self.assertEqual(len(channel_metrics.load_profile(prof_path)['posts']), 1)
+
+            csv_path = root / 'tt.csv'
+            csv_path.write_text('title,views,date,duration\nExported Reel,9100,2026-12-27,65\n', encoding='utf-8')
+            self.assertEqual(channel_sync.import_posts('tiktok', csv_path, 'analog-kaiju', profile_path=prof_path), 1)
+
+            json_path = root / 'ig.json'
+            json_path.write_text(json.dumps([{'title': 'Exported IG', 'views': 4400, 'duration': 62}]), encoding='utf-8')
+            self.assertEqual(channel_sync.import_posts('instagram', json_path, 'analog-kaiju', profile_path=prof_path), 1)
+            self.assertEqual(len(channel_metrics.load_profile(prof_path)['posts']), 3)
+
+            # TikTok Studio Content CSV with header aliases
+            tt_content = root / 'content.csv'
+            tt_content.write_text('"Video title","Total views","Date posted"\n"Night Train","18.5K","2026-12-28"\n', encoding='utf-8')
+            self.assertEqual(channel_sync.import_posts('tiktok', tt_content, 'analog-kaiju', profile_path=prof_path), 1)
+            self.assertEqual(len(channel_metrics.load_profile(prof_path)['posts']), 4)
+
+            # TikTok Studio Overview ZIP
+            import zipfile
+            zip_path = root / 'Overview_demo.zip'
+            with zipfile.ZipFile(zip_path, 'w') as zf:
+                zf.writestr('Overview.csv', '"Date","Video Views","Profile Views","Likes","Comments","Shares"\n"December 1","0","0","0","0","0"\n"December 2","1000","50","100","5","10"\n')
+            self.assertEqual(channel_sync.import_posts('tiktok', zip_path, 'analog-kaiju', profile_path=prof_path), 2)
+            ov = channel_metrics.load_profile(prof_path)['daily_overview']['tiktok']
+            self.assertEqual(ov['total_views'], 1000)
+            self.assertEqual(ov['active_days'], 1)
+            self.assertEqual(ov['like_rate_pct'], 10.0)
+
+
+class DailyLoopTests(unittest.TestCase):
+    def test_prepare_brief_experiment_and_streak_modes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ch_path = root / 'channels.json'
+            prof_path = root / 'profile.json'
+            hist_path = root / 'history.jsonl'
+            vault_path = root / 'monsters.json'
+            rev_dir = root / 'review'
+            loop_dir = root / 'loop'
+            (rev_dir / 'Existing-Cut').mkdir(parents=True)
+            vault_path.write_text(json.dumps({
+                'version': 1,
+                'monsters': [{'slug': 'sea-stalker', 'name': 'Sea Stalker', 'rig': 'skinned-bone', 'engine': 'blender', 'status': 'approved'}],
+            }), encoding='utf-8')
+
+            b1 = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2026-12-29',
+            )
+            self.assertEqual(b1['directive']['mode'], 'viral_experiment')
+            self.assertEqual(b1['existing_review_slugs'], ['Existing-Cut'])
+            self.assertEqual(len(b1['approved_monsters']), 1)
+            self.assertTrue(Path(b1['files']['markdown']).is_file())
+            self.assertTrue(Path(b1['files']['agent_prompt']).is_file())
+
+            for idx, v in enumerate((1000, 1100, 900, 6200)):
+                channel_metrics.log_post(
+                    platform='youtube',
+                    title=f'Ep {idx}',
+                    views=v,
+                    series_format='analog-kaiju',
+                    duration=68,
+                    post_date=f'2026-12-2{idx}',
+                    profile_path=prof_path,
+                )
+
+            b2 = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2026-12-30',
+            )
+            self.assertEqual(b2['directive']['mode'], 'streak_plus_viral_experiment')
+            self.assertEqual(len(b2['streaks']), 1)
+
+    def test_quality_gate_pass_and_fail(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scene_file = root / 'scene.py'
+            scene_file.write_text('# stub', encoding='utf-8')
+            vault_path = root / 'monsters.json'
+            vault_path.write_text(json.dumps({
+                'version': 1,
+                'monsters': [{'slug': 'kaiju-rig', 'name': 'Kaiju', 'rig': 'skinned-bone', 'engine': 'blender', 'status': 'approved'}],
+            }), encoding='utf-8')
+            good_tel = root / 'good_tel.json'
+            good_tel.write_text(json.dumps({
+                'rig_name': 'kaiju-rig',
+                'rig_height': 4.0,
+                'floor_y': 0.0,
+                'samples': [
+                    {'t': 0.0, 'root_pos': [0, 0, 0], 'root_rot': [0, 0, 0], 'joints': {'hip': 0}},
+                    {'t': 0.5, 'root_pos': [0, 0, 0.2], 'root_rot': [0, 5, 0], 'joints': {'hip': 10}},
+                ],
+            }), encoding='utf-8')
+            bad_tel = root / 'bad_tel.json'
+            bad_tel.write_text(json.dumps({
+                'rig_name': 'kaiju-rig',
+                'rig_height': 4.0,
+                'floor_y': 0.0,
+                'samples': [
+                    {'t': 0.0, 'root_pos': [0, 0, 0], 'root_rot': [0, 0, 0], 'joints': {'hip': 0}},
+                    {'t': 0.1, 'root_pos': [0, 0, 10.0], 'root_rot': [0, 0, 0], 'joints': {'hip': 0}},
+                ],
+            }), encoding='utf-8')
+
+            ep = stories.Episode(
+                id='loop-test',
+                title='Loop-Test',
+                part=None,
+                duration=65,
+                script=[
+                    (0, 'A horn rang twice.'),
+                    (12, 'The dock stayed empty.'),
+                    (24, 'Water rose past steel.'),
+                    (36, 'Two lights blinked back.'),
+                    (48, 'I killed the radio.'),
+                    (58, 'The line kept ringing.'),
+                ],
+                scene_module='scene.py',
+                sound_key='loop-test',
+                style='analog',
+                require_town_hook=False,
+            )
+
+            with (
+                mock.patch.object(daily_loop, 'ROOT', root),
+                mock.patch.object(stories, 'get_episode', return_value=ep),
+                mock.patch.object(stories, 'review_dir', return_value=root / 'review' / 'Loop-Test'),
+                mock.patch('check.check_script', return_value=(['A HORN RANG'], 22)),
+            ):
+                ok_res = daily_loop.run_quality_gate(
+                    episode_id='loop-test',
+                    monster_slug='kaiju-rig',
+                    telemetry_path=good_tel,
+                    monsters_path=vault_path,
+                )
+                self.assertTrue(ok_res['ok'])
+                self.assertEqual(ok_res['blockers'], [])
+                self.assertTrue(Path(ok_res['saved_to']).is_file())
+
+                bad_res = daily_loop.run_quality_gate(
+                    episode_id='loop-test',
+                    monster_slug='missing-rig',
+                    telemetry_path=bad_tel,
+                    monsters_path=vault_path,
+                )
+                self.assertFalse(bad_res['ok'])
+                self.assertTrue(bad_res['retake_recommended'])
+                self.assertTrue(any('model:' in b for b in bad_res['blockers']))
+                self.assertTrue(any('motion_telemetry:' in b for b in bad_res['blockers']))
+
+    def test_schedule_command_preview(self):
+        info = daily_loop.schedule_command('07:30', '', apply=False)
+        self.assertFalse(info['applied'])
+        self.assertIn('schtasks', info['schtasks_command'])
+        self.assertIn('07:30', info['schtasks_command'])
+        self.assertIn('daily_loop.py prepare', info['slash_schedule_prompt'])
+
+
+if __name__ == '__main__':
+    unittest.main()
