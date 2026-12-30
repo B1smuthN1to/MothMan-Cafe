@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
@@ -551,6 +552,60 @@ class SocialUploadTests(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertIn(b'window.Social', raw)
             self.assertIn('Never approve, publish', review_prompts.GATES)
+
+    def test_approve_preserves_tiktok_upload_sheet_and_no_temporex_default(self):
+        ep = stories.Episode(
+            id='upload-sheet-test',
+            title='Upload-Sheet-Test',
+            part=None,
+            duration=65,
+            script=[(0, 'The siren rang twice.')],
+            scene_module='scene.py',
+            sound_key='upload-sheet-test',
+        )
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rev = root / 'review' / ep.slug
+            pub = root / 'ready-to-publish' / ep.slug
+            rev.mkdir(parents=True)
+            (rev / 'TikTok.mp4').write_bytes(b'fake-mp4-data')
+            mp4 = rev / 'TikTok.mp4'
+            (rev / 'manifest.json').write_text(json.dumps({
+                'id': ep.id,
+                'slug': ep.slug,
+                'status': 'review',
+                'files': {'TikTok.mp4': {'size': mp4.stat().st_size, 'sha256': publish._sha256(mp4)}},
+            }), encoding='utf-8')
+            custom_sheet = 'Primary TikTok sound: Quiet Signal by Demo Artist\nSearch: quiet signal slowed\n'
+            (rev / 'tiktok-upload.txt').write_text(custom_sheet, encoding='utf-8')
+            (rev / 'upload-package.json').write_text(json.dumps({
+                'schema_version': 1,
+                'story_id': ep.id,
+                'slug': ep.slug,
+                'tiktok': {'sound_search_hint': 'quiet signal slowed'},
+            }), encoding='utf-8')
+
+            with (
+                patch.object(publish, 'get_episode', return_value=ep),
+                patch.object(publish, 'review_dir', return_value=rev),
+                patch.object(publish, 'publish_dir', return_value=pub),
+                patch.object(publish, '_update_note_frontmatter'),
+                patch.object(publish, 'sync_vault'),
+            ):
+                publish.approve(ep.id, cut='tiktok', copy_mode=True, force=True)
+                self.assertEqual((pub / 'tiktok-upload.txt').read_text(encoding='utf-8'), custom_sheet)
+                self.assertNotIn('TEMPOREX', (pub / 'tiktok-upload.txt').read_text(encoding='utf-8'))
+
+                # When tiktok-upload.txt is absent, fallback uses upload-package.json hint (never TEMPOREX)
+                (rev / 'tiktok-upload.txt').unlink()
+                (pub / 'tiktok-upload.txt').unlink()
+                publish.approve(ep.id, cut='tiktok', copy_mode=True, force=True)
+                fallback = (pub / 'tiktok-upload.txt').read_text(encoding='utf-8')
+                self.assertIn('quiet signal slowed', fallback)
+                self.assertNotIn('TEMPOREX', fallback)
+
+                pkg = social_upload.default_package(ep, pub)
+                self.assertEqual(pkg['tiktok']['sound_search_hint'], '')
 
 
 if __name__ == '__main__':

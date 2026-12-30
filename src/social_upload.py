@@ -155,7 +155,7 @@ def default_package(ep: stories.Episode, pub_dir: Path) -> dict:
             'disable_comment': False,
             'cover_timestamp_ms': 0,
             'is_aigc': False,
-            'sound_search_hint': '' if ep.music_in_tiktok else 'Numbers by TEMPOREX',
+            'sound_search_hint': '',
             'schedule_at': '',
             'pinned_comment': '',
         },
