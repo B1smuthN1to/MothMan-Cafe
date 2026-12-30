@@ -55,12 +55,21 @@
       <button type="button" id="create-preset" class="btn primary">New preset</button>` + catalog.skills.map((s,i) => `
       <div class="skill-group"><button class="card-item ${selected.id === s.id ? 'active' : ''}" data-preset="${i}">
         <span class="card-title">${esc(s.name)}</span><span class="muted">${esc(s.stage)} · ${s.enabled ? 'Enabled' : 'Disabled'}</span></button>
-        <div class="flow"><button class="btn ghost" data-up="${i}" aria-label="Move ${esc(s.name)} up" ${i ? '' : 'disabled'}>Up</button>
+        <div class="flow"><button type="button" class="btn ${s.enabled ? 'ghost' : 'ok'}" data-toggle="${i}" aria-pressed="${s.enabled}" aria-label="${s.enabled ? 'Disable' : 'Enable'} ${esc(s.name)}">${s.enabled ? 'Disable' : 'Enable'}</button>
+        <button class="btn ghost" data-up="${i}" aria-label="Move ${esc(s.name)} up" ${i ? '' : 'disabled'}>Up</button>
         <button class="btn ghost" data-down="${i}" aria-label="Move ${esc(s.name)} down" ${i === catalog.skills.length-1 ? 'disabled' : ''}>Down</button></div></div>`).join('');
     el('create-preset').onclick = () => choose({...byId('script-review'), id:'', name:'', version:0, bundled:false,
       purpose:'', required:['creator.request'], optional:Object.keys(catalog.fields).filter(k => k !== 'creator.request'),
       prompt:'{{creator.request}}\n{{#if creator.locks}}Preserve: {{creator.locks}}{{/if}}', defaults:catalog.defaults});
     for (const b of root.querySelectorAll('[data-preset]')) b.onclick = () => choose(catalog.skills[b.dataset.preset]);
+    for (const b of root.querySelectorAll('[data-toggle]')) b.onclick = async () => {
+      const target = catalog.skills[b.dataset.toggle];
+      if (dirty && selected.id === target.id) return toast('Save or discard preset edits before toggling.', true);
+      try {
+        await change('toggle', {id: target.id});
+        toast(`${target.name} ${target.enabled ? 'disabled' : 'enabled'}.`);
+      } catch (err) { toast(err.message, true); }
+    };
     for (const b of root.querySelectorAll('[data-up],[data-down]')) b.onclick = async () => {
       if (dirty) return toast('Save the preset before reordering.', true);
       const order = catalog.skills.map(s => s.id);

@@ -1299,14 +1299,16 @@ const S={
   layout:'side-by-side',safe:false,cue:null,sec:0,
   views:{},selectedPitch:null,shortlist:[],
   pc:{
-    starter:'In this town,',customStarter:'',premise:'',format:'standalone',parts:3,voice:'classic',
+    starter:'In this town,',customStarter:'',premise:'',format:'standalone',parts:3,
+    voice_source:'kokoro',voice:'classic',cast_mode:'solo',voice_fx:'clean',voice_direction:'',audio_mix:'clean_tiktok',
+    renderer_mode:'eevee_roblox',aspect:'9:16',pipeline_mode:'auto_review_3x',monster_mode:'reuse_vault',target_harness:'auto',
     opening_policy:'default',opening_prefix:'',style:'roblox',
     genres:['Horror anthology'],customGenre:'',sourceMode:'original',
     mediaTypes:['Video games','Creepypastas'],mediaTitles:'',manualIdea:'',attachedResearch:[],
     draftPitch:null
   }
 };
-const GENRE_OPTS=['Horror anthology','Creepypasta','Psychological dread','Wuxia','Xianxia','Cultivation / Martial arts','LitRPG / Progression fantasy','Anime','Manga','Manhwa','Sci-fi mystery'];
+const GENRE_OPTS=['Horror anthology','Kaiju / Found footage','Analog / VHS horror','Creepypasta','Psychological dread','Comedy / Skit','Dark comedy','True stories','Wuxia','Xianxia','Cultivation / Martial arts','LitRPG / Progression fantasy','Anime','Manga','Manhwa','Sci-fi mystery'];
 const MEDIA_OPTS=['Video games','Creepypastas','Books / Novels','TV shows','Anime','Manga','Manhwa','Movies'];
 const el=id=>document.getElementById(id);
 function toast(msg,err){const t=el('toast');t.textContent=msg;t.style.borderColor=err?'var(--bad)':'var(--accent)';t.style.display='block';clearTimeout(t._id);t._id=setTimeout(()=>t.style.display='none',3600);}
@@ -1687,37 +1689,82 @@ function buildResearchPrompt(){return Studio.creatorText('research');}
 function buildFinalPrompt(){return Studio.creatorText('final');}
 function copyIntakePrompt(){return Studio.creatorText('intake');}
 
+function applyCreatorPreset(name){
+  const presets={
+    kaiju:{style:'analog',opening_policy:'free',starter:'None (cold open)',renderer_mode:'eevee_vhs',voice_source:'elevenlabs',voice:'auto',cast_mode:'diegetic_only',voice_fx:'radio',audio_mix:'no_score',genres:['Kaiju / Found footage'],pipeline_mode:'auto_review_3x',monster_mode:'new_rigged'},
+    roblox:{style:'roblox',opening_policy:'default',starter:'In this town,',renderer_mode:'eevee_roblox',voice_source:'kokoro',voice:'classic',cast_mode:'solo',voice_fx:'clean',audio_mix:'clean_tiktok',genres:['Horror anthology'],pipeline_mode:'auto_review_3x',monster_mode:'reuse_vault'},
+    comedy:{style:'roblox',opening_policy:'free',starter:'None (cold open)',renderer_mode:'eevee_roblox',voice_source:'kokoro',voice:'adam',cast_mode:'dialogue',voice_fx:'clean',audio_mix:'clean_tiktok',genres:['Comedy / Skit'],pipeline_mode:'auto_review_3x',monster_mode:'human_cast'},
+    analog:{style:'analog',opening_policy:'free',starter:'None (cold open)',renderer_mode:'three_analog',voice_source:'kokoro',voice:'deep',cast_mode:'solo',voice_fx:'vhs_mic',audio_mix:'no_score',genres:['Analog / VHS horror'],pipeline_mode:'auto_review_3x',monster_mode:'reuse_vault'},
+  };
+  if(presets[name]){Object.assign(S.pc,presets[name]);toast('Applied '+name+' preset');render();}
+}
+
 function renderCreatorTab(){
   const pc=S.pc, d=pc.draftPitch;
-  const starterOpts=['In this town,','In this world,','In this school,','Custom...'];
+  const starterOpts=['In this town,','In this world,','In this school,','None (cold open)','Custom...'];
   const showMedia=pc.sourceMode!=='original';
+  const techSummary=[pc.style,pc.opening_policy,pc.voice_fx,pc.audio_mix,pc.renderer_mode,pc.aspect].filter(Boolean).join(' · ');
+  const genreSummary=[...pc.genres,...(pc.customGenre?[pc.customGenre]:[])].slice(0,2).join(', ')+' · '+pc.sourceMode;
   return `
   <div class="toolbar">
     <div class="actions">
       <span class="title-lg">Prompt Creator</span>
-      <span class="muted">${S.handoff?`${S.handoff.producer} prepares ${S.handoff.brief}. ${S.handoff.writer} writes scripts only.`:'Single agent: research, script and produce.'} Compare at least five pitches before choosing.</span>
+      <span class="muted">${S.handoff?`${S.handoff.producer} prepares brief · ${S.handoff.writer} writes scripts`:'Start with a preset or type your premise.'}</span>
     </div>
     <div class="actions">
       <button class="btn primary" onclick="newPitchCard()">+ New Idea Card</button>
-      <button class="btn ghost" onclick="load(true)">Refresh Pitches</button>
+      <button class="btn ghost" onclick="load(true)">Refresh</button>
     </div>
   </div>
   <div class="split-wide">
     <div class="box">
-      <h4 class="section-h" style="margin-bottom:10px">Stage 1 · ${S.handoff?S.handoff.producer+' · ':''}Research &amp; pitches</h4>
+      <div class="preset-strip" aria-label="1-click studio presets">
+        <button type="button" class="preset-btn" onclick="applyCreatorPreset('kaiju')">Kaiju VHS</button>
+        <button type="button" class="preset-btn" onclick="applyCreatorPreset('roblox')">Roblox Rule-Horror</button>
+        <button type="button" class="preset-btn" onclick="applyCreatorPreset('comedy')">Comedy Skit</button>
+        <button type="button" class="preset-btn" onclick="applyCreatorPreset('analog')">Analog Tape</button>
+      </div>
       <div class="field">
-        <label>Concept Seed &amp; Premise</label>
+        <label>Premise</label>
         <div class="row">
           <select style="width:155px" onchange="pcSet('starter',this.value)">
             ${starterOpts.map(o=>`<option value="${esc(o)}" ${pc.starter===o?'selected':''}>${esc(o)}</option>`).join('')}
           </select>
-          <input type="text" style="flex:1;min-width:210px" value="${esc(pc.premise)}" placeholder="e.g. no one opens their curtains after the siren..." oninput="pcInput('premise',this.value)">
+          <input type="text" style="flex:1;min-width:210px" value="${esc(pc.premise)}" placeholder="What happens in the first 3 seconds?" oninput="pcInput('premise',this.value)">
         </div>
         ${pc.starter==='Custom...'?`<input type="text" style="margin-top:6px" value="${esc(pc.customStarter)}" placeholder="Custom starter (e.g. In this city,)" oninput="pcInput('customStarter',this.value)">`:''}
-        <div class="muted">Inspiration only. Choose the spoken rule separately.</div>
       </div>
-      ${Studio.opener(pc,'seed')}
       <p class="first-line" id="seed-line" aria-live="polite"></p>
+      <div class="row field">
+        <div style="flex:1">
+          <label>Voice Engine</label>
+          <select onchange="pcSet('voice_source',this.value)">
+            <option value="kokoro" ${pc.voice_source==='kokoro'?'selected':''}>Kokoro offline</option>
+            <option value="recorded" ${pc.voice_source==='recorded'?'selected':''}>Recorded WAV takes</option>
+            <option value="elevenlabs" ${pc.voice_source==='elevenlabs'?'selected':''}>ElevenLabs</option>
+            <option value="provider_speech" ${pc.voice_source==='provider_speech'?'selected':''}>Speech provider</option>
+            <option value="none" ${pc.voice_source==='none'?'selected':''}>None / Diegetic SFX</option>
+          </select>
+        </div>
+        ${pc.voice_source==='none'?'':`<div style="flex:1">
+          <label>Voice</label>
+          <select onchange="pcSet('voice',this.value)">
+            ${pc.voice_source==='kokoro'?'':`<option value="auto" ${pc.voice==='auto'?'selected':''}>Auto-generate / pick best voice</option>`}
+            <option value="classic" ${pc.voice==='classic'?'selected':''}>classic (1.3x)</option>
+            <option value="adam" ${pc.voice==='adam'?'selected':''}>adam (1.0x)</option>
+            <option value="deep" ${pc.voice==='deep'?'selected':''}>deep (0.84x)</option>
+            <option value="gruff" ${pc.voice==='gruff'?'selected':''}>gruff (1.12x)</option>
+            <option value="soft" ${pc.voice==='soft'?'selected':''}>soft (1.04x)</option>
+            <option value="mom" ${pc.voice==='mom'?'selected':''}>mom (1.12x)</option>
+            <option value="girl" ${pc.voice==='girl'?'selected':''}>girl (1.5x)</option>
+            ${pc.voice_source==='kokoro'?`<option value="auto" ${pc.voice==='auto'?'selected':''}>Auto-generate / pick best voice</option>`:''}
+          </select>
+        </div>`}
+      </div>
+      <div class="field">
+        <label>Delivery / Voice Direction <span class="muted">(performance only)</span></label>
+        <input type="text" maxlength="240" value="${esc(pc.voice_direction||'')}" placeholder="e.g. clipped panicked radio, hushed dread, dry deadpan..." oninput="pcInput('voice_direction',this.value)">
+      </div>
       <div class="row field">
         <div style="flex:1">
           <label>Format</label>
@@ -1726,47 +1773,94 @@ function renderCreatorTab(){
             <option value="series" ${pc.format==='series'?'selected':''}>Series (61-89s each)</option>
           </select>
         </div>
-        ${pc.format==='series'?`<div style="width:110px"><label>Parts</label><select onchange="pcSet('parts',Number(this.value))">${[2,3,4].map(n=>`<option value="${n}" ${pc.parts===n?'selected':''}>${n} parts</option>`).join('')}</select></div>`:''}
-        <div style="width:145px">
-          <label>Voice</label>
-          <select onchange="pcSet('voice',this.value)">
-            <option value="classic" ${pc.voice==='classic'?'selected':''}>classic (1.3x)</option>
-            <option value="adam" ${pc.voice==='adam'?'selected':''}>adam (1.0x)</option>
+        ${pc.format==='series'?`<div style="width:96px"><label>Parts</label><select onchange="pcSet('parts',Number(this.value))">${[2,3,4].map(n=>`<option value="${n}" ${pc.parts===n?'selected':''}>${n} parts</option>`).join('')}</select></div>`:''}
+        <div style="flex:1">
+          <label>Pipeline</label>
+          <select onchange="pcSet('pipeline_mode',this.value)">
+            <option value="auto_review_3x" ${pc.pipeline_mode==='auto_review_3x'?'selected':''}>Auto -&gt; review/ (3 scripts + 3 boards + Brain Rotter)</option>
+            <option value="standard" ${pc.pipeline_mode==='standard'?'selected':''}>Manual human gates</option>
           </select>
         </div>
       </div>
-      <div class="field">
-        <label>Genres</label>
-        <div class="chips">${GENRE_OPTS.map(g=>`<button type="button" class="chip ${pc.genres.includes(g)?'on':''}" onclick="toggleChip('genres','${esc(g)}')">${esc(g)}</button>`).join('')}</div>
-        <input type="text" value="${esc(pc.customGenre)}" placeholder="Optional extra genre or tone..." oninput="pcInput('customGenre',this.value)">
-      </div>
-      <div class="field">
-        <label>Idea Source</label>
-        <div class="chips">
-          ${[['original','Original idea'],['media','Based on existing media'],['hybrid','My idea + media research']].map(([k,lbl])=>
-            `<button type="button" class="chip ${pc.sourceMode===k?'on':''}" onclick="pcSet('sourceMode','${k}')">${lbl}</button>`
-          ).join('')}
+      <details class="compact-fold">
+        <summary><span>Opening, Audio FX &amp; Render</span><span class="fold-meta">${esc(techSummary)}</span></summary>
+        ${Studio.opener(pc,'seed')}
+        <div class="form-grid" style="margin-top:8px">
+          <label>Cast Style<select onchange="pcSet('cast_mode',this.value)">
+            <option value="solo" ${pc.cast_mode==='solo'?'selected':''}>Solo narrator</option>
+            <option value="dialogue" ${pc.cast_mode==='dialogue'?'selected':''}>Multi-character cast</option>
+            <option value="diegetic_only" ${pc.cast_mode==='diegetic_only'?'selected':''}>Sparse diegetic / radio</option>
+          </select></label>
+          <label>Acoustic / voice_fx<select onchange="pcSet('voice_fx',this.value)">
+            <option value="clean" ${pc.voice_fx==='clean'?'selected':''}>Clean / dry</option>
+            <option value="radio" ${pc.voice_fx==='radio'?'selected':''}>Bridge radio</option>
+            <option value="phone" ${pc.voice_fx==='phone'?'selected':''}>Phone / voicemail</option>
+            <option value="vhs_mic" ${pc.voice_fx==='vhs_mic'?'selected':''}>VHS camcorder mic</option>
+            <option value="room" ${pc.voice_fx==='room'?'selected':''}>Echoey room</option>
+            <option value="intercom" ${pc.voice_fx==='intercom'?'selected':''}>Intercom / PA</option>
+          </select></label>
+          <label>Audio Mix<select onchange="pcSet('audio_mix',this.value)">
+            <option value="clean_tiktok" ${pc.audio_mix==='clean_tiktok'?'selected':''}>TikTok clean</option>
+            <option value="scored_tiktok" ${pc.audio_mix==='scored_tiktok'?'selected':''}>Bake score in TikTok</option>
+            <option value="no_score" ${pc.audio_mix==='no_score'?'selected':''}>No score (SFX only)</option>
+          </select></label>
+          <label>Render Preset<select onchange="pcSet('renderer_mode',this.value)">
+            <option value="eevee_roblox" ${pc.renderer_mode==='eevee_roblox'?'selected':''}>EEVEE Roblox</option>
+            <option value="eevee_vhs" ${pc.renderer_mode==='eevee_vhs'?'selected':''}>EEVEE Fast VHS</option>
+            <option value="three_analog" ${pc.renderer_mode==='three_analog'?'selected':''}>Three.js Analog</option>
+            <option value="three_lowpoly" ${pc.renderer_mode==='three_lowpoly'?'selected':''}>Three.js Low-Poly</option>
+            <option value="eevee_film" ${pc.renderer_mode==='eevee_film'?'selected':''}>EEVEE Film</option>
+          </select></label>
+          <label>Aspect<select onchange="pcSet('aspect',this.value)">
+            <option value="9:16" ${pc.aspect==='9:16'?'selected':''}>9:16 Vertical</option>
+            <option value="16:9" ${pc.aspect==='16:9'?'selected':''}>16:9 Widescreen</option>
+            <option value="both" ${pc.aspect==='both'?'selected':''}>Both 9:16 + 16:9</option>
+          </select></label>
+          <label>Creature / Cast<select onchange="pcSet('monster_mode',this.value)">
+            <option value="reuse_vault" ${pc.monster_mode==='reuse_vault'?'selected':''}>Reuse Monster Vault</option>
+            <option value="new_rigged" ${pc.monster_mode==='new_rigged'?'selected':''}>New rigged model</option>
+            <option value="human_cast" ${pc.monster_mode==='human_cast'?'selected':''}>Human cast only</option>
+          </select></label>
+          <label>Target Harness<select onchange="pcSet('target_harness',this.value)">
+            <option value="auto" ${pc.target_harness==='auto'?'selected':''}>Auto routing</option>
+            <option value="Antigravity" ${pc.target_harness==='Antigravity'?'selected':''}>Antigravity</option>
+            <option value="Claude" ${pc.target_harness==='Claude'?'selected':''}>Claude</option>
+            <option value="OMP" ${pc.target_harness==='OMP'?'selected':''}>OMP</option>
+            <option value="Freehand" ${pc.target_harness==='Freehand'?'selected':''}>Freehand</option>
+          </select></label>
         </div>
+      </details>
+      <details class="compact-fold">
+        <summary><span>Genres, Media &amp; Constraints</span><span class="fold-meta">${esc(genreSummary)}</span></summary>
+        <div class="field" style="margin-top:8px">
+          <div class="chips">${GENRE_OPTS.map(g=>`<button type="button" class="chip ${pc.genres.includes(g)?'on':''}" onclick="toggleChip('genres','${esc(g)}')">${esc(g)}</button>`).join('')}</div>
+          <input type="text" style="margin-top:6px" value="${esc(pc.customGenre)}" placeholder="Optional extra genre or tone..." oninput="pcInput('customGenre',this.value)">
+        </div>
+        <div class="field">
+          <label>Idea Source</label>
+          <div class="chips">
+            ${[['original','Original idea'],['media','Existing media'],['hybrid','Hybrid']].map(([k,lbl])=>
+              `<button type="button" class="chip ${pc.sourceMode===k?'on':''}" onclick="pcSet('sourceMode','${k}')">${lbl}</button>`
+            ).join('')}
+          </div>
+        </div>
+        ${showMedia?`<div class="field">
+          <div class="chips">${MEDIA_OPTS.map(m=>`<button type="button" class="chip ${pc.mediaTypes.includes(m)?'on':''}" onclick="toggleChip('mediaTypes','${esc(m)}')">${esc(m)}</button>`).join('')}</div>
+          <input type="text" style="margin-top:6px" value="${esc(pc.mediaTitles)}" placeholder="Specific games, creepypastas, books, shows..." oninput="pcInput('mediaTitles',this.value)">
+        </div>`:''}
+        <div class="field">
+          <label>Constraints / Rules</label>
+          <textarea rows="2" placeholder="Props, visual locks, or must-keep beats..." oninput="pcInput('manualIdea',this.value)">${esc(pc.manualIdea)}</textarea>
+        </div>
+        ${S.research.length?`<div class="field"><label>Attach Saved Research Notes</label>
+          ${S.research.map(r=>`<label class="check-label"><input type="checkbox" ${pc.attachedResearch.includes(r.rel_path)?'checked':''} onchange="toggleResearch(${js(r.rel_path)})"><span>${esc(r.name)}</span></label>`).join('')}
+        </div>`:''}
+      </details>
+      <div class="row" style="margin:12px 0 8px"><h4 class="section-h">Research Prompt</h4>
+        <div class="actions"><button class="btn primary" onclick="buildResearchPrompt()">Copy Prompt</button>
+        <button class="btn ghost" onclick="Studio.brainstorm()">Send to Agent</button></div>
       </div>
-      ${showMedia?`
-      <div class="field">
-        <label>Media Types &amp; Specific Works</label>
-        <div class="chips">${MEDIA_OPTS.map(m=>`<button type="button" class="chip ${pc.mediaTypes.includes(m)?'on':''}" onclick="toggleChip('mediaTypes','${esc(m)}')">${esc(m)}</button>`).join('')}</div>
-        <input type="text" value="${esc(pc.mediaTitles)}" placeholder="Specific games, creepypastas, books, shows, anime..." oninput="pcInput('mediaTitles',this.value)">
-      </div>`:''}
-      <div class="field">
-        <label>Manual Idea, Rules, or Constraints</label>
-        <textarea rows="3" placeholder="Enter your own premise, key props, or visual rules..." oninput="pcInput('manualIdea',this.value)">${esc(pc.manualIdea)}</textarea>
-      </div>
-      ${S.research.length?`<div class="field"><label>Attach Saved Research Notes</label>
-        ${S.research.map(r=>`<label class="check-label"><input type="checkbox" ${pc.attachedResearch.includes(r.rel_path)?'checked':''} onchange="toggleResearch(${js(r.rel_path)})"><span>${esc(r.name)} <span class="muted">(${esc(r.title)})</span></span></label>`).join('')}
-      </div>`:''}
-      <hr class="divider">
-      <div class="row" style="margin-bottom:8px"><h4 class="section-h">Research &amp; Pitch Prompt</h4>
-        <button class="btn primary" onclick="buildResearchPrompt()">Copy Research Prompt</button>
-        <button class="btn" onclick="Studio.brainstorm()">Use in Agent</button>
-      </div>
-      <textarea aria-label="Research prompt preview" id="research-prompt-box" class="prompt-out" rows="7" readonly></textarea>
+      <textarea aria-label="Research prompt preview" id="research-prompt-box" class="prompt-out" rows="6" readonly></textarea>
     </div>
     <div class="box">
       <h4 class="section-h" style="margin-bottom:8px">Stage 2 · ${S.handoff?S.handoff.writer+' · ':''}Choose a pitch for scripting</h4>
@@ -1834,7 +1928,14 @@ window.zoomImg=u=>{el('modal-img').src=u;el('modal').style.display='flex';};
 window.copyText=async(t,msg='Copied folder path')=>{try{await navigator.clipboard.writeText(t);toast(msg);}catch{toast(t);}};
 window.copyScriptPrompt=id=>Studio.reviewCopy('script',id);
 window.copyVideoPrompt=id=>Studio.reviewCopy('video',id);
-window.pcSet=(k,v)=>{S.pc[k]=v;render();};
+window.pcSet=(k,v)=>{
+  S.pc[k]=v;
+  if(k==='voice_source'){
+    if(v==='elevenlabs'||v==='provider_speech'||v==='recorded') S.pc.voice='auto';
+    else if(v==='kokoro' && S.pc.voice==='auto') S.pc.voice='classic';
+  }
+  render();
+};
 window.pcInput=(k,v)=>{S.pc[k]=v;Studio.creatorPreview();};
 window.toggleChip=(k,v)=>{
   const arr=S.pc[k], i=arr.indexOf(v);

@@ -57,6 +57,7 @@
     updateTc();
   }
   function mounted(ep) {
+    document.body.dataset.tab = S.tab;
     for (const b of nav.querySelectorAll('.tab')) {
       const active=b.dataset.tab===S.tab;
       b.classList.toggle('active',active);

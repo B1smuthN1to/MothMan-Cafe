@@ -10,6 +10,8 @@ import unittest
 from unittest import mock
 
 import review_app
+import review_prompts
+import review_skills
 import review_studio
 import stories
 
@@ -180,6 +182,72 @@ class ReviewStudioTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_creator_prompts_voice_and_pipeline_options(self):
+        base = review_prompts.creator_prompts({
+            'starter': 'In this town,', 'premise': 'the fog never lifts', 'format': 'standalone',
+            'voice': 'classic', 'opening_policy': 'default', 'style': 'roblox',
+            'genres': ['Horror anthology'], 'sourceMode': 'original',
+        }, None, [])
+        self.assertIn('voice=classic', base['research'])
+        self.assertIn('Stop separately for script, storyboard, motion', base['research'])
+        self.assertNotIn('voice_direction', base['research'])
+
+        card = {
+            'id': 'bridge-v2', 'title': 'Bridge Test', 'genre': 'Analog horror',
+            'hook': 'Stay off the trestle.', 'one_sentence_rule': 'Seven lamps blink back.',
+            'beats': '1. Radio\n2. Blackout\n3. Footstep\n4. Reveal', 'twist': 'The lamps move.',
+            'notes': 'Found footage VHS.', 'opening_policy': 'free', 'opening_prefix': '',
+        }
+        rich = review_prompts.creator_prompts({
+            'starter': 'None (cold open)', 'premise': 'Found footage from the trestle.',
+            'format': 'standalone', 'voice': 'auto', 'voice_source': 'elevenlabs',
+            'cast_mode': 'diegetic_only', 'voice_fx': 'radio',
+            'voice_direction': 'clipped bridge dispatch', 'audio_mix': 'no_score',
+            'renderer_mode': 'eevee_vhs', 'aspect': 'both', 'pipeline_mode': 'auto_review_3x',
+            'monster_mode': 'new_rigged', 'target_harness': 'Claude',
+            'opening_policy': 'free', 'style': 'analog',
+            'genres': ['Kaiju / Found footage'], 'sourceMode': 'original',
+            'draftPitch': card,
+        }, None, [], selected=card)
+        for key in ('research', 'final'):
+            self.assertIn('voice=auto', rich[key])
+            self.assertIn('voice_source=elevenlabs', rich[key])
+            self.assertIn('voice_fx=radio', rich[key])
+            self.assertIn('clipped bridge dispatch', rich[key])
+            self.assertIn('No continuous narrator', rich[key])
+            self.assertIn('no_score', rich[key])
+            self.assertIn('eevee_vhs', rich[key])
+            self.assertIn('3 distinct scripts and 3 storyboards', rich[key])
+            self.assertIn('test_pipeline.py', rich[key])
+            self.assertIn('daily_loop.py gate', rich[key])
+            self.assertIn('heartbeat --harness "Claude"', rich[key])
+            self.assertIn('without pausing to ask the creator', rich[key])
+            self.assertIn('implement them yourself', rich[key])
+            self.assertNotIn('Stop separately for script, storyboard, motion', rich[key])
+            self.assertEqual(rich['seed'], 'Found footage from the trestle.')
+
+    def test_skills_one_click_toggle(self):
+        with TemporaryDirectory() as tmp:
+            presets_file = Path(tmp) / 'presets.json'
+            with mock.patch.object(review_skills, 'PRESETS', presets_file):
+                listed = review_skills.dispatch('list', {})
+                target = next(s for s in listed['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertTrue(target['enabled'])
+
+                off = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
+                updated = next(s for s in off['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertFalse(updated['enabled'])
+                with self.assertRaises(ValueError):
+                    review_skills.get('roblox-studio-engine')
+
+                with self.assertRaises(ValueError):
+                    review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
+
+                on = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': off['revision']})
+                restored = next(s for s in on['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertTrue(restored['enabled'])
+                self.assertTrue(review_skills.get('roblox-studio-engine')['enabled'])
 
 
 if __name__ == '__main__':

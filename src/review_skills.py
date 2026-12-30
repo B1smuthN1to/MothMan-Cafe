@@ -234,7 +234,7 @@ def dispatch(action, body):
             if Counter(body['order']) != Counter(current.keys()):
                 raise ValueError('Reorder the existing presets only.')
             state['order'] = body['order']
-        elif action in ('save', 'reset'):
+        elif action in ('save', 'reset', 'toggle'):
             if not key and action == 'save':
                 key = uuid4().hex
                 state['order'].append(key)
@@ -243,6 +243,9 @@ def dispatch(action, body):
             versions = state['versions'].setdefault(key, [])
             if action == 'reset':
                 skill = BUNDLED[key] if key in BUNDLED else versions[0]
+            elif action == 'toggle':
+                next_enabled = body['enabled'] if type(body.get('enabled')) is bool else (not current[key]['enabled'])
+                skill = validate({**{k: current[key][k] for k in BUNDLED['script-review']}, 'id': key, 'enabled': next_enabled})
             else:
                 skill = validate({**body['skill'], 'id': key})
             versions.append(skill)

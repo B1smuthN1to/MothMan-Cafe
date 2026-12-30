@@ -29,7 +29,8 @@ This repository is usable with any AI coding harness or model. In our studio wor
   - **Producer:** audio sync, capture/render pipeline, editing, `check.py`, `publish.py`, final cut forensics (`video-critic`, `src/video_review.py`), and usage efficiency (`roblox-studio-engine` / `render.py`).
 - In split mode the producer researches each new batch, saves the pitch cards, then runs `studio.cmd src/review_app.py --script-brief` followed by every new pitch ID in presentation order. Give the creator the resulting private brief. A shortlist is not a selection.
 - The writer drafts or revises only the requested narration and returns timed Markdown. The writer does not edit registries, studio notes, media or approvals. The producer owns the session sync and handoff, script checks, independent cold read, registration, staging, casting, audio, editing, rendering, covers and QA. Send wording changes back to the writer.
-- Stop at each approval gate cleanly: never treat script approval as storyboard approval, never treat storyboard approval as motion approval, and never treat a cut in `review/` as publish approval.
+- Default to **Autonomous-to-Review** unless the creator explicitly asks for step-by-step manual gates: run through research, 3-variant script/storyboard screening (`src/test_pipeline.py` + `tiktok-scroll-judge`), model/rig verification, motion QA, and full render without pausing to ask for intermediate approvals.
+- **Fix your own critique:** Never list concrete flaws you spotted (interior detail, physics, camera acting, creature motion, sound separation) and ask the creator whether to fix them. Implement those fixes yourself within a max 2-pass polish budget per stage, re-verify with `src/motion_qa.py` / `src/video_review.py`, and stop strictly at `review/<slug>/`. Never treat a cut in `review/` as publish approval (`publish.py approve` always requires explicit human approval).
 
 ## Production workflow gates
 
