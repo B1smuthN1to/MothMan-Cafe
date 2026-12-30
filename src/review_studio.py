@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -236,6 +237,7 @@ def build_state(
         'niches': niches,
         'channels': channels,
         'metrics': metrics,
+        'daily_overview': profile.get('daily_overview') if isinstance(profile.get('daily_overview'), dict) else {},
         'sync_history': history,
         'latest_brief': _latest_brief(loop_dir),
         'radar': radar,
@@ -397,6 +399,19 @@ def dispatch(
             channels_path=channels_path,
         )
         return _state()
+
+    if action == 'channel_import_file':
+        plat = str(body.get('platform', 'tiktok')).strip().lower()
+        filename = str(body.get('filename', 'export.csv')).strip() or 'export.csv'
+        raw_b64 = str(body.get('data_b64', '') or '')
+        if not raw_b64:
+            raise ValueError('Choose a CSV, ZIP, or JSON export file first.')
+        raw_bytes = base64.b64decode(raw_b64.encode('ascii'), validate=True)
+        if len(raw_bytes) > 10 * 1024 * 1024:
+            raise ValueError('Export file must be under 10 MB.')
+        fmt = _clean_text(body.get('series_format', 'default'), 60) or 'default'
+        info = channel_sync.import_bytes(plat, filename, raw_bytes, fmt, profile_path=profile_path)
+        return {'imported': info, 'state': _state()}
 
     if action == 'channel_log_post':
         plat = str(body.get('platform', '')).strip().lower()

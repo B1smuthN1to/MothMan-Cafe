@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import sys
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
+import zipfile
 
 import requests
 
@@ -760,6 +762,145 @@ def pull_all(
     return summary
 
 
+_TITLE_ALIASES = ('title', 'video title', 'post title', 'caption', 'description', 'name')
+_VIEW_ALIASES = ('views', 'video views', 'total views', 'plays', 'play count', 'impressions')
+_DURATION_ALIASES = ('duration', 'video duration', 'length')
+_DATE_ALIASES = ('date', 'date posted', 'post date', 'publish date', 'created')
+_FORMAT_ALIASES = ('series_format', 'format', 'series')
+
+
+def _pick_field(lower_row: dict, aliases: tuple[str, ...], default=''):
+    for key in aliases:
+        val = lower_row.get(key)
+        if val is not None and str(val).strip() != '':
+            return val
+    return default
+
+
+def _import_csv_rows(plat: str, rows: list[dict], series_format: str, profile_path: Path) -> dict:
+    if not rows:
+        return {'kind': 'empty', 'count': 0}
+    headers = {str(k or '').strip().lower() for k in rows[0].keys()}
+    has_title = any(a in headers for a in _TITLE_ALIASES)
+    is_overview = ('date' in headers and 'video views' in headers and not has_title)
+
+    if is_overview:
+        daily = []
+        tot_views = tot_likes = tot_comments = tot_shares = tot_profile = active_days = 0
+        for row in rows:
+            lr = {str(k or '').strip().lower(): v for k, v in row.items()}
+            d = str(lr.get('date') or '').strip()
+            if not d:
+                continue
+            vv = _parse_compact_count(lr.get('video views', 0))
+            pv = _parse_compact_count(lr.get('profile views', 0))
+            lk = _parse_compact_count(lr.get('likes', 0))
+            cm = _parse_compact_count(lr.get('comments', 0))
+            sh = _parse_compact_count(lr.get('shares', 0))
+            if vv > 0:
+                active_days += 1
+            tot_views += vv
+            tot_profile += pv
+            tot_likes += lk
+            tot_comments += cm
+            tot_shares += sh
+            daily.append({
+                'date': d, 'video_views': vv, 'profile_views': pv,
+                'likes': lk, 'comments': cm, 'shares': sh,
+            })
+        prof = channel_metrics.load_profile(profile_path)
+        overviews = prof.get('daily_overview') if isinstance(prof.get('daily_overview'), dict) else {}
+        like_rate = round((tot_likes / tot_views) * 100, 2) if tot_views > 0 else 0.0
+        overviews[plat] = {
+            'updated_at': _now_iso(),
+            'days': len(daily),
+            'active_days': active_days,
+            'total_views': tot_views,
+            'total_profile_views': tot_profile,
+            'total_likes': tot_likes,
+            'total_comments': tot_comments,
+            'total_shares': tot_shares,
+            'like_rate_pct': like_rate,
+            'rows': daily,
+        }
+        prof['daily_overview'] = overviews
+        channel_metrics.save_profile(prof, profile_path)
+        return {
+            'kind': 'overview',
+            'count': len(daily),
+            'days': len(daily),
+            'active_days': active_days,
+            'total_views': tot_views,
+            'total_likes': tot_likes,
+            'total_comments': tot_comments,
+            'total_shares': tot_shares,
+            'like_rate_pct': like_rate,
+        }
+
+    count = 0
+    for row in rows:
+        lr = {str(k or '').strip().lower(): v for k, v in row.items()}
+        title = str(_pick_field(lr, _TITLE_ALIASES, '')).strip()
+        if not title:
+            continue
+        raw_dur = str(_pick_field(lr, _DURATION_ALIASES, '') or '').strip()
+        dur = _parse_duration_text(raw_dur) if ':' in raw_dur else float(raw_dur or 0.0)
+        kind_raw = str(lr.get('kind') or 'short').strip().lower()
+        channel_metrics.log_post(
+            platform=plat,
+            title=title,
+            views=_parse_compact_count(_pick_field(lr, _VIEW_ALIASES, 0)),
+            series_format=str(_pick_field(lr, _FORMAT_ALIASES, series_format or 'default')).strip() or 'default',
+            duration=dur,
+            kind=kind_raw if kind_raw in ('short', 'longform') else 'short',
+            post_date=str(_pick_field(lr, _DATE_ALIASES, '')).strip(),
+            slug=str(lr.get('slug') or '').strip(),
+            profile_path=profile_path,
+        )
+        count += 1
+    return {'kind': 'posts', 'count': count}
+
+
+def import_bytes(
+    platform: str,
+    filename: str,
+    raw_bytes: bytes,
+    series_format: str = 'default',
+    *,
+    profile_path: Path = channel_metrics.DEFAULT_PROFILE,
+) -> dict:
+    """Import exported CSV, JSON, or TikTok Studio ZIP bytes into work/channel-profile.json."""
+    plat = platform.strip().lower()
+    if plat not in VALID_PLATFORMS:
+        raise ValueError(f'Unsupported platform {platform!r}; choose from {", ".join(VALID_PLATFORMS)}')
+    suffix = Path(filename or 'export.csv').suffix.lower()
+    if suffix == '.json':
+        raw = json.loads(raw_bytes.decode('utf-8-sig'))
+        if isinstance(raw, dict):
+            raw = raw.get('posts', [])
+        if not isinstance(raw, list):
+            raise ValueError('JSON import must be a list of posts or {"posts": [...]}.')
+        return _import_csv_rows(plat, raw, series_format, profile_path)
+    if suffix == '.zip':
+        results = []
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            for name in zf.namelist():
+                if name.startswith('__MACOSX/') or not name.lower().endswith('.csv'):
+                    continue
+                text = zf.read(name).decode('utf-8-sig', errors='replace')
+                rows = list(csv.DictReader(io.StringIO(text)))
+                res = _import_csv_rows(plat, rows, series_format, profile_path)
+                res['file'] = name
+                results.append(res)
+        if not results:
+            raise ValueError('ZIP archive contained no CSV files.')
+        primary = next((r for r in results if r['kind'] == 'posts' and r['count'] > 0), results[0])
+        return {**primary, 'files': results}
+    text = raw_bytes.decode('utf-8-sig', errors='replace')
+    rows = list(csv.DictReader(io.StringIO(text)))
+    return _import_csv_rows(plat, rows, series_format, profile_path)
+
+
 def import_posts(
     platform: str,
     file_path: Path,
@@ -767,41 +908,15 @@ def import_posts(
     *,
     profile_path: Path = channel_metrics.DEFAULT_PROFILE,
 ) -> int:
-    """Import exported post metrics from CSV or JSON into work/channel-profile.json."""
-    plat = platform.strip().lower()
-    if plat not in VALID_PLATFORMS:
-        raise ValueError(f'Unsupported platform {platform!r}; choose from {", ".join(VALID_PLATFORMS)}')
-    suffix = file_path.suffix.lower()
-    rows: list[dict]
-    if suffix == '.json':
-        raw = json.loads(file_path.read_text(encoding='utf-8'))
-        if isinstance(raw, dict):
-            raw = raw.get('posts', [])
-        if not isinstance(raw, list):
-            raise ValueError('JSON import must be a list of posts or {"posts": [...]}.')
-        rows = raw
-    else:
-        with file_path.open('r', encoding='utf-8-sig', newline='') as fh:
-            rows = list(csv.DictReader(fh))
-
-    count = 0
-    for row in rows:
-        title = str(row.get('title') or '').strip()
-        if not title:
-            continue
-        channel_metrics.log_post(
-            platform=plat,
-            title=title,
-            views=_parse_compact_count(row.get('views', 0)),
-            series_format=str(row.get('series_format') or series_format or 'default').strip(),
-            duration=float(row.get('duration') or 0.0),
-            kind=str(row.get('kind') or 'short').strip() if str(row.get('kind') or '') in ('short', 'longform') else 'short',
-            post_date=str(row.get('date') or '').strip(),
-            slug=str(row.get('slug') or '').strip(),
-            profile_path=profile_path,
-        )
-        count += 1
-    return count
+    """Import exported post metrics from CSV, JSON, or TikTok Studio ZIP into work/channel-profile.json."""
+    res = import_bytes(
+        platform,
+        file_path.name,
+        file_path.read_bytes(),
+        series_format,
+        profile_path=profile_path,
+    )
+    return int(res.get('count', 0))
 
 
 def build_parser() -> argparse.ArgumentParser:

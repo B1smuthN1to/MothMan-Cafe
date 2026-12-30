@@ -214,6 +214,23 @@ class ChannelSyncTests(unittest.TestCase):
             self.assertEqual(channel_sync.import_posts('instagram', json_path, 'analog-kaiju', profile_path=prof_path), 1)
             self.assertEqual(len(channel_metrics.load_profile(prof_path)['posts']), 3)
 
+            # TikTok Studio Content CSV with header aliases
+            tt_content = root / 'content.csv'
+            tt_content.write_text('"Video title","Total views","Date posted"\n"Night Train","18.5K","2026-12-28"\n', encoding='utf-8')
+            self.assertEqual(channel_sync.import_posts('tiktok', tt_content, 'analog-kaiju', profile_path=prof_path), 1)
+            self.assertEqual(len(channel_metrics.load_profile(prof_path)['posts']), 4)
+
+            # TikTok Studio Overview ZIP
+            import zipfile
+            zip_path = root / 'Overview_demo.zip'
+            with zipfile.ZipFile(zip_path, 'w') as zf:
+                zf.writestr('Overview.csv', '"Date","Video Views","Profile Views","Likes","Comments","Shares"\n"December 1","0","0","0","0","0"\n"December 2","1000","50","100","5","10"\n')
+            self.assertEqual(channel_sync.import_posts('tiktok', zip_path, 'analog-kaiju', profile_path=prof_path), 2)
+            ov = channel_metrics.load_profile(prof_path)['daily_overview']['tiktok']
+            self.assertEqual(ov['total_views'], 1000)
+            self.assertEqual(ov['active_days'], 1)
+            self.assertEqual(ov['like_rate_pct'], 10.0)
+
 
 class DailyLoopTests(unittest.TestCase):
     def test_prepare_brief_experiment_and_streak_modes(self):
