@@ -22,6 +22,7 @@ Check existing local notes first: `studio/Roblox Studio/research/viral-benchmark
 When live search runs, study 2 to 3 real works in the target genre plus 60-second short-form narrative structures. Cite sources in the private research note:
 
 - **Horror anthology:** Goosebumps (`Say Cheese and Die!`, `The Haunted Mask`, `Piano Lessons Can Be Murder`), Creepshow (`Father's Day`, `Something to Tide You Over`, `The Crate`), and 60-second expanded two-sentence horror scripts.
+- **Dark-comedy / deadpan horror:** Most viral horror shorts mix dread with dry understatement, absurdly specific mundane rules, or relatable human reactions that lower the viewer's guard before the scare snaps in (great for comments and shares). Lean freely into deadpan/absurd beats on 3D Roblox rule-horror; keep humor subtle or strictly bureaucratic on VHS/CRT analog horror so found-footage realism stays intact unless the creator asks for comedy-horror.
 - **Creepypasta and internet horror:** Check the creator's preferred channels in local Creative direction. Use their episode lists to discover stories, then follow the credits to the original author. Cite both the coverage and the story. Note what you actually read or watched. Extract one device, such as a routine that reveals an intruder. Leave behind the signature ritual, plot, dialogue, host delivery and recordings.
 - **LitRPG and progression fantasy:** Unsouled, The Primal Hunter, 1% Lifesteal, He Who Fights with Monsters.
 - **Wuxia:** Test a martial oath against a personal debt or a rival school's code.

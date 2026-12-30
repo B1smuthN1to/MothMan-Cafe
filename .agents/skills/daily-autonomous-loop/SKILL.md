@@ -26,11 +26,12 @@ Use this skill only when the creator invokes the automated daily loop or runs a 
    - Check `studio/Roblox Studio/research/viral-benchmarks.md` (reuse if `<= 14` days old for this niche) and `work/viral-radar.json` first. Run live viral video search only when the niche is missing or `viral-benchmarks.md` is older than 14 days. When running fresh research, extract structure, pacing, hook shape, and each video's actual TikTok song/sound (`title + artist/creator` and exact TikTok search phrase), and append compact entries to `viral-benchmarks.md` / `work/viral-radar.json` instead of creating a new `<slug>-research.md` per run (never copy plot or characters).
    - Pick one original `61s+` concept that tests a clear hook or visual twist.
 3. **Script, validate, and mix audio**
+   - Choose the best-fit voice and delivery for the winning variant instead of repeating the same default (`classic`) on every video: pick from local Kokoro profiles (`classic`, `adam`, `mom`, `girl`, `deep`, `gruff`, `soft`), multi-character `Episode.cast` dialogue, `voice_fx` (radio/VHS/phone/clean), or ElevenLabs (`voice='auto'` when configured). Run `studio.cmd src/audio.py --audition` when comparing candidates.
    - Register the episode in private `src/productions/catalog.py` and `src/productions/scores.py`.
    - Run `studio.cmd src/check.py ID` to verify `61s+` duration, caption lengths, hook brevity, and `10-15s` beat resets.
    - Run `studio.cmd src/audio.py ID` and `studio.cmd src/check.py ID --audio`.
 4. **8-Variant Script & Storyboard Test & Brain Rotter Gate (before TTS audio or full render)**
-   - Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight hooks/storyboards (A through H).
+   - Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct script angles + lightweight hooks/storyboards (A through H), varying both tone (including at least one deadpan/dark-comedy horror angle) and voice casting (`voice_plan`) across the variants.
    - Score each variant's actual `frame1-hook.png` and `storyboard.jpg` with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`). Approve and promote ONLY a winner scoring strictly above 80 (`>= 81/100`) before synthesizing TTS audio or spending full render time. If none score above 80, revise the top 2 variants until one clears `> 80`.
 5. **Hard Model Gate (before animating)**
    - Reuse approved assets from `studio.cmd src/monsters.py list` or vetted rigged `.glb`/Blender models. Never build hero creatures from primitive sticks.

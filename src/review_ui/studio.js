@@ -278,7 +278,7 @@
                     <strong>Variant ${esc(v.id)}</strong>
                     ${rev ? `<span class="st-pill ${verdictCls(rev.verdict)}">${esc(rev.total_score)}/100 · ${esc(rev.verdict)}</span>` : '<span class="st-pill">unscored</span>'}
                   </div>
-                  <div class="studio-mono">${esc(v.lens || '')}</div>
+                  <div class="studio-mono">${esc(v.lens || '')}${v.voice_plan ? ' · voice: ' + esc(v.voice_plan) : ''}</div>
                   <div style="font-size:.83rem">${v.hook ? '"' + esc(v.hook) + '"' : '<span class="muted">Hook pending</span>'}</div>
                   ${rev?.note ? `<div class="muted" style="font-size:.8rem">${esc(rev.note)}</div>` : ''}
                 </div>`;

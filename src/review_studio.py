@@ -961,6 +961,7 @@ def dispatch(
             storyboard_path=body.get('storyboard_path'),
             frame1_path=body.get('frame1_path'),
             pacing_notes=body.get('pacing_notes'),
+            voice_plan=body.get('voice_plan'),
             pipeline_dir=pipeline_dir,
         )
         return _state()

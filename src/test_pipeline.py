@@ -23,9 +23,9 @@ DEFAULT_LENSES = {
     'E': 'Audio-First Cold Open',
     'F': 'Ticking-Clock Countdown Stake',
     'G': 'Uncanny Detail Close-Up',
-    'H': 'Social Dilemma / Comment Debate',
+    'H': 'Deadpan / Dark-Comedy Horror (Laugh-Then-Dread)',
     'I': 'Found-Footage / Tape Evidence',
-    'J': 'False-Safety Escalation Flip',
+    'J': 'Social Dilemma / Comment Debate',
 }
 
 
@@ -142,6 +142,7 @@ def create_run(
                 'storyboard_path': '',
                 'frame1_path': '',
                 'pacing_notes': '',
+                'voice_plan': '',
                 'review': None,
                 'updated_at': now,
             }
@@ -169,6 +170,7 @@ def update_variant(
     storyboard_path: str | None = None,
     frame1_path: str | None = None,
     pacing_notes: str | None = None,
+    voice_plan: str | None = None,
     pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
 ) -> dict:
     run = load_run(slug, pipeline_dir=pipeline_dir)
@@ -183,6 +185,8 @@ def update_variant(
         var['frame1_path'] = _clean_text(frame1_path, 300)
     if pacing_notes is not None:
         var['pacing_notes'] = _clean_text(pacing_notes, 300)
+    if voice_plan is not None:
+        var['voice_plan'] = _clean_text(voice_plan, 220)
     now = _now_iso()
     var['updated_at'] = now
     run['updated_at'] = now
@@ -291,8 +295,11 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         lines.append(f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, script angle, and twist payoff.")
     lines.extend([
         '',
+        'Assign a deliberate, story-matched `--voice-plan` across variants instead of reusing `classic` on every one '
+        '(vary Kokoro `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs).',
+        '',
         'After saving each variant preview image (`frame1-hook.png` + `storyboard.jpg`), register it with:',
-        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --frame1 "<path>" --storyboard "<path>"`',
+        f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --voice-plan "..." --frame1 "<path>" --storyboard "<path>"`',
         '',
         'Token-efficiency rules: reuse approved Monster Vault rigs/sets, keep each variant materially different (not paraphrases), and stop before full audio/rendering.',
     ])
@@ -313,6 +320,7 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
     for v in run['variants']:
         lines.append(
             f"- **Variant {v['id']} ({v['lens']}):** hook={v['hook'] or '(missing)'} | "
+            f"voice={v.get('voice_plan') or '(default)'} | "
             f"frame1=`{v['frame1_path'] or 'unavailable'}` | storyboard=`{v['storyboard_path'] or 'unavailable'}`"
         )
     lines.extend([
@@ -352,6 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_upd.add_argument('--storyboard', default=None)
     p_upd.add_argument('--frame1', default=None)
     p_upd.add_argument('--notes', default=None)
+    p_upd.add_argument('--voice-plan', default=None)
 
     p_sc = sub.add_parser('score', help='Record a TikTok Brain Rotter scorecard for a variant')
     p_sc.add_argument('--slug', required=True)
@@ -406,6 +415,7 @@ def main(argv: list[str] | None = None) -> int:
             storyboard_path=args.storyboard,
             frame1_path=args.frame1,
             pacing_notes=args.notes,
+            voice_plan=args.voice_plan,
             pipeline_dir=args.dir,
         )
         print(f"Updated variant {args.variant.upper()} on '{args.slug}'.")

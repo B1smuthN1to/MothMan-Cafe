@@ -268,6 +268,8 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('tiktok-upload.txt', prompt_text)
             self.assertIn('viral-benchmarks.md', prompt_text)
             self.assertIn('<= 14', prompt_text)
+            self.assertIn('--voice-plan', prompt_text)
+            self.assertIn('deadpan/dark-comedy', prompt_text)
 
             for idx, v in enumerate((1000, 1100, 900, 6200)):
                 channel_metrics.log_post(

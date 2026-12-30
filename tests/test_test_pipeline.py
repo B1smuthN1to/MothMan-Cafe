@@ -17,12 +17,14 @@ class TestPipelineTests(unittest.TestCase):
             run = test_pipeline.create_run('pier-test', niche='horror', concept='Foghorn answers back', pipeline_dir=pdir)
             self.assertEqual([v['id'] for v in run['variants']], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])
             self.assertEqual(run['pass_score'], 81)
+            self.assertIn('Deadpan / Dark-Comedy Horror', run['variants'][7]['lens'])
             self.assertEqual(run['status'], 'drafting')
 
             for vid in ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'):
                 test_pipeline.update_variant(
                     'pier-test', vid,
                     hook=f'Hook for variant {vid}.',
+                    voice_plan='deep + radio FX' if vid == 'C' else 'adam',
                     storyboard_path=f'work/test-pipeline/pier-test/{vid}-board.jpg',
                     frame1_path=f'work/test-pipeline/pier-test/{vid}-f1.png',
                     pipeline_dir=pdir,
@@ -86,6 +88,7 @@ class TestPipelineTests(unittest.TestCase):
             j_prompt = test_pipeline.build_brain_rotter_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('tiktok-scroll-judge', j_prompt)
             self.assertIn('C-board.jpg', j_prompt)
+            self.assertIn('voice=deep + radio FX', j_prompt)
 
             promoted = test_pipeline.promote_winner('pier-test', pipeline_dir=pdir)
             self.assertEqual(promoted['run']['winner_id'], 'C')
@@ -120,8 +123,10 @@ class TestPipelineTests(unittest.TestCase):
                 'slug': 'office-ghost',
                 'variant': 'B',
                 'hook': 'Our office printer unionized.',
+                'voice_plan': 'gruff + office mic',
                 'storyboard_path': 'board-b.jpg',
             }, **kw)
+            self.assertEqual(next(v for v in st['pipeline_runs'][0]['variants'] if v['id'] == 'B')['voice_plan'], 'gruff + office mic')
             st = review_studio.dispatch('pipeline_score', {
                 'slug': 'office-ghost',
                 'variant': 'B',
