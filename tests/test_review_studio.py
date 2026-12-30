@@ -280,6 +280,22 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('roblox-studio-engine', prompt['text'])
             self.assertIn('claude-opus-5-6 / medium', prompt['text'])
 
+            # Up-and-coming 10k+ radar helpers deduplicate and update followers/views in place
+            radar_path = root / 'viral-radar.json'
+            c1 = review_studio.add_radar_channel('tiktok', '@risinghorror', niche='horror', followers='28K', why_viral='Fast mute hook', radar_path=radar_path, channels_path=root / 'ch.json')
+            c2 = review_studio.add_radar_channel('tiktok', 'risinghorror', niche='horror', followers='42K', why_viral='Tighter twists', radar_path=radar_path, channels_path=root / 'ch.json')
+            self.assertEqual(c1['id'], c2['id'])
+            self.assertEqual(c2['followers'], '42K')
+            self.assertEqual(len(review_studio._load_radar(radar_path)['channels']), 1)
+            i1 = review_studio.add_radar_idea('tiktok', 'Wrong Elevator Floor', niche='horror', views_note='180K', radar_path=radar_path, channels_path=root / 'ch.json')
+            i2 = review_studio.add_radar_idea('tiktok', 'wrong elevator floor', niche='horror', views_note='340K', sound='Test Track - Artist', radar_path=radar_path, channels_path=root / 'ch.json')
+            self.assertEqual(i1['id'], i2['id'])
+            self.assertEqual(i2['views_note'], '340K')
+            self.assertEqual(len(review_studio._load_radar(radar_path)['ideas']), 1)
+            rp = review_studio.build_stage_prompt('radar_research', niche='horror', routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertIn('10k+', rp['text'])
+            self.assertIn('add-radar-channel', rp['text'])
+
     def test_skills_one_click_toggle(self):
         with TemporaryDirectory() as tmp:
             presets_file = Path(tmp) / 'presets.json'

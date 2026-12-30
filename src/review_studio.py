@@ -351,10 +351,11 @@ _STAGE_LABELS = {
 _STAGE_INSTRUCTIONS = {
     'research_radar': (
         'Run `studio.cmd src/daily_loop.py prepare` (or read `work/daily-loop/brief-*.md`). '
-        'Check `studio/Roblox Studio/research/viral-benchmarks.md` (`<= 14` days old) and `work/viral-radar.json` first; '
-        'only run fresh web search when the niche is missing or stale. '
-        'Append standout channels, hook patterns, and each video\'s TikTok song/sound (`title + artist` + exact search phrase) '
-        'compactly into `viral-benchmarks.md` / Viral Niche Radar (no duplicate `<slug>-research.md` files; <=12 lines) '
+        'Every run, perform a lightweight Viral Radar sweep hunting **up-and-coming channels with `10k+` followers** '
+        '(sweet spot `10k-500k`, active in the last 30 days, recent `>=3x` breakout videos) in this niche across TikTok, '
+        'Instagram Reels, and YouTube Shorts. Cache 1-3 channels and 2-4 breakout videos (hooks, view tiers, TikTok sounds) '
+        'straight into `work/viral-radar.json` via `studio.cmd src/review_studio.py add-radar-channel` and `add-radar-idea` '
+        '(no duplicate `<slug>-research.md` files). Reuse `viral-benchmarks.md` if `<= 14` days old for deep benchmarks, '
         'and pick ONE original 61s+ experiment. Stop before scripting.'
     ),
     'script': (
@@ -691,10 +692,13 @@ def build_stage_prompt(
         text = (
             f"Run Viral Niche Radar research for niche `{clean_niche}`.\n"
             "Token budget: lightweight. Return concise findings only (<=20 lines). Do not script or render.\n\n"
-            f"1. Find 3-5 recent viral short-form channels/videos on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}`.\n"
-            "2. For each channel list: platform, handle/URL, and why it performs (hook speed, visual style, series format).\n"
-            "3. For each viral video/idea list: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), and ONE original twist we can test.\n"
-            "4. Stop after returning the radar list so I can add winners into the Review App."
+            f"1. Hunt specifically for **up-and-coming creators with `10k+` followers** (sweet spot `10k-500k`, active in the last 30 days, recent `>= 3x` breakout videos) on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}` (skip giant 5M+ legacy brands).\n"
+            "2. For each channel record: platform, handle/URL, approximate follower count (`10k+`), and why it performs (hook speed, visual style, series format).\n"
+            "3. For each breakout video/idea record: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), and source URL.\n"
+            "4. Auto-cache 1-3 channels and 2-4 breakout videos directly into `work/viral-radar.json`:\n"
+            f"   - `studio.cmd src/review_studio.py add-radar-channel --platform tiktok --handle \"@creator\" --niche \"{clean_niche}\" --followers \"45K\" --url \"https://...\" --why \"...\"`\n"
+            f"   - `studio.cmd src/review_studio.py add-radar-idea --platform tiktok --niche \"{clean_niche}\" --title \"...\" --hook \"...\" --views \"320K\" --sound \"Track - Artist\" --url \"https://...\"`\n"
+            "5. Return the compact summary list when finished."
         )
         return {'stage': stage, 'harness': 'Antigravity', 'tier': 'lightweight', 'text': text}
 
@@ -746,6 +750,122 @@ def build_stage_prompt(
         '- Stop strictly at `review/<slug>/`. Never auto-approve or auto-publish.',
     ])
     return {'stage': stage, 'harness': routing['harness'], 'tier': routing['tier'], 'text': '\n'.join(lines)}
+
+
+def add_radar_channel(
+    platform: str,
+    handle: str = '',
+    *,
+    url: str = '',
+    niche: str = '',
+    followers: str = '',
+    why_viral: str = '',
+    radar_path: Path = RADAR_FILE,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+) -> dict:
+    """Add or update a discovered viral reference channel in work/viral-radar.json (deduplicated)."""
+    plat = str(platform or 'tiktok').strip().lower()
+    if plat not in channel_sync.VALID_PLATFORMS:
+        raise ValueError(f'Unsupported platform: {plat}')
+    clean_handle = _clean_text(handle, 120)
+    clean_url = _clean_text(url, 300)
+    if not clean_handle and not clean_url:
+        raise ValueError('Provide a handle or URL for the viral channel.')
+    display_handle = clean_handle or clean_url
+    match_key = display_handle.lstrip('@').lower()
+    clean_niche_val = _clean_niche(niche or _default_niche(channels_path))
+    clean_followers = _clean_text(followers, 40)
+    clean_why = _clean_text(why_viral, 300)
+
+    radar = _load_radar(radar_path)
+    for existing in radar['channels']:
+        ex_key = str(existing.get('handle') or '').lstrip('@').lower()
+        if str(existing.get('platform') or '').lower() == plat and ex_key == match_key:
+            existing['url'] = clean_url or existing.get('url', '')
+            existing['niche'] = clean_niche_val
+            if clean_followers:
+                existing['followers'] = clean_followers
+            if clean_why:
+                existing['why_viral'] = clean_why
+            existing['updated_at'] = _now_iso()
+            write_json(radar_path, radar)
+            return existing
+
+    entry = {
+        'id': uuid4().hex[:10],
+        'platform': plat,
+        'handle': display_handle,
+        'url': clean_url,
+        'niche': clean_niche_val,
+        'followers': clean_followers,
+        'why_viral': clean_why,
+        'added_at': _now_iso(),
+    }
+    radar['channels'].append(entry)
+    write_json(radar_path, radar)
+    return entry
+
+
+def add_radar_idea(
+    platform: str,
+    title: str,
+    *,
+    niche: str = '',
+    hook_pattern: str = '',
+    source_url: str = '',
+    views_note: str = '',
+    sound: str = '',
+    status: str = 'watch',
+    radar_path: Path = RADAR_FILE,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+) -> dict:
+    """Add or update a cached viral video/idea in work/viral-radar.json (deduplicated)."""
+    clean_title = _clean_text(title, 160)
+    if not clean_title:
+        raise ValueError('Idea title is required.')
+    plat = str(platform or 'tiktok').strip().lower()
+    if plat not in channel_sync.VALID_PLATFORMS:
+        raise ValueError(f'Unsupported platform: {plat}')
+    clean_status = str(status or 'watch').strip().lower()
+    if clean_status not in IDEA_STATUSES:
+        clean_status = 'watch'
+    clean_niche_val = _clean_niche(niche or _default_niche(channels_path))
+    clean_hook = _clean_text(hook_pattern, 240)
+    clean_url = _clean_text(source_url, 300)
+    clean_views = _clean_text(views_note, 80)
+    clean_sound = _clean_text(sound, 160)
+
+    radar = _load_radar(radar_path)
+    for existing in radar['ideas']:
+        if str(existing.get('platform') or '').lower() == plat and str(existing.get('title') or '').strip().lower() == clean_title.lower():
+            existing['niche'] = clean_niche_val
+            if clean_hook:
+                existing['hook_pattern'] = clean_hook
+            if clean_url:
+                existing['source_url'] = clean_url
+            if clean_views:
+                existing['views_note'] = clean_views
+            if clean_sound:
+                existing['sound'] = clean_sound
+            existing['updated_at'] = _now_iso()
+            write_json(radar_path, radar)
+            return existing
+
+    entry = {
+        'id': uuid4().hex[:10],
+        'niche': clean_niche_val,
+        'title': clean_title,
+        'platform': plat,
+        'hook_pattern': clean_hook,
+        'source_url': clean_url,
+        'views_note': clean_views,
+        'sound': clean_sound,
+        'status': clean_status,
+        'added_at': _now_iso(),
+    }
+    radar['ideas'].append(entry)
+    write_json(radar_path, radar)
+    return entry
 
 
 def dispatch(
@@ -978,24 +1098,16 @@ def dispatch(
         return {'schedule': info, 'state': _state()}
 
     if action == 'radar_add_channel':
-        plat = str(body.get('platform', 'youtube')).strip().lower()
-        if plat not in channel_sync.VALID_PLATFORMS:
-            raise ValueError(f'Unsupported platform: {plat}')
-        handle = _clean_text(body.get('handle', ''), 120)
-        url = _clean_text(body.get('url', ''), 300)
-        if not handle and not url:
-            raise ValueError('Provide a handle or URL for the viral channel.')
-        radar = _load_radar(radar_path)
-        radar['channels'].append({
-            'id': uuid4().hex[:10],
-            'platform': plat,
-            'handle': handle or url,
-            'url': url,
-            'niche': _clean_niche(body.get('niche') or _default_niche(channels_path)),
-            'why_viral': _clean_text(body.get('why_viral', ''), 300),
-            'added_at': _now_iso(),
-        })
-        write_json(radar_path, radar)
+        add_radar_channel(
+            str(body.get('platform', 'youtube')),
+            str(body.get('handle', '')),
+            url=str(body.get('url', '')),
+            niche=str(body.get('niche', '')),
+            followers=str(body.get('followers', '')),
+            why_viral=str(body.get('why_viral', '')),
+            radar_path=radar_path,
+            channels_path=channels_path,
+        )
         return _state()
 
     if action == 'radar_remove_channel':
@@ -1006,29 +1118,18 @@ def dispatch(
         return _state()
 
     if action == 'radar_add_idea':
-        title = _clean_text(body.get('title', ''), 160)
-        if not title:
-            raise ValueError('Idea title is required.')
-        plat = str(body.get('platform', 'tiktok')).strip().lower()
-        if plat not in channel_sync.VALID_PLATFORMS:
-            raise ValueError(f'Unsupported platform: {plat}')
-        status = str(body.get('status', 'watch')).strip().lower()
-        if status not in IDEA_STATUSES:
-            status = 'watch'
-        radar = _load_radar(radar_path)
-        radar['ideas'].append({
-            'id': uuid4().hex[:10],
-            'niche': _clean_niche(body.get('niche') or _default_niche(channels_path)),
-            'title': title,
-            'platform': plat,
-            'hook_pattern': _clean_text(body.get('hook_pattern', ''), 240),
-            'source_url': _clean_text(body.get('source_url', ''), 300),
-            'views_note': _clean_text(body.get('views_note', ''), 80),
-            'sound': _clean_text(body.get('sound', ''), 160),
-            'status': status,
-            'added_at': _now_iso(),
-        })
-        write_json(radar_path, radar)
+        add_radar_idea(
+            str(body.get('platform', 'tiktok')),
+            str(body.get('title', '')),
+            niche=str(body.get('niche', '')),
+            hook_pattern=str(body.get('hook_pattern', '')),
+            source_url=str(body.get('source_url', '')),
+            views_note=str(body.get('views_note', '')),
+            sound=str(body.get('sound', '')),
+            status=str(body.get('status', 'watch')),
+            radar_path=radar_path,
+            channels_path=channels_path,
+        )
         return _state()
 
     if action == 'radar_update_idea':
@@ -1204,6 +1305,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_hb.add_argument('--tier', default='', choices=('', *VALID_TIERS))
     p_hb.add_argument('--note', default='')
 
+    p_rc = sub.add_parser('add-radar-channel', help='Cache an up-and-coming 10k+ reference channel in work/viral-radar.json')
+    p_rc.add_argument('--platform', required=True, choices=channel_sync.VALID_PLATFORMS)
+    p_rc.add_argument('--handle', required=True)
+    p_rc.add_argument('--niche', default='')
+    p_rc.add_argument('--followers', default='')
+    p_rc.add_argument('--url', default='')
+    p_rc.add_argument('--why', default='', dest='why_viral')
+
+    p_ri = sub.add_parser('add-radar-idea', help='Cache a viral breakout video/hook in work/viral-radar.json')
+    p_ri.add_argument('--platform', required=True, choices=channel_sync.VALID_PLATFORMS)
+    p_ri.add_argument('--title', required=True)
+    p_ri.add_argument('--niche', default='')
+    p_ri.add_argument('--hook', default='', dest='hook_pattern')
+    p_ri.add_argument('--views', default='', dest='views_note')
+    p_ri.add_argument('--sound', default='')
+    p_ri.add_argument('--url', default='', dest='source_url')
+    p_ri.add_argument('--status', default='watch', choices=IDEA_STATUSES)
+
     sub.add_parser('status', help='Print configured harnesses, routing, and radar counts')
     return parser
 
@@ -1223,6 +1342,20 @@ def main(argv: list[str] | None = None) -> int:
             note=args.note,
         )
         print(f"[{entry['harness']}] {entry['stage']} -> {entry['status']} ({entry['episode'] or 'no episode'})")
+        return 0
+    if cmd == 'add-radar-channel':
+        entry = add_radar_channel(
+            args.platform, args.handle, url=args.url, niche=args.niche,
+            followers=args.followers, why_viral=args.why_viral,
+        )
+        print(f"Cached radar channel [{entry['platform']}] {entry['handle']} ({entry.get('followers') or 'followers n/a'})")
+        return 0
+    if cmd == 'add-radar-idea':
+        entry = add_radar_idea(
+            args.platform, args.title, niche=args.niche, hook_pattern=args.hook_pattern,
+            source_url=args.source_url, views_note=args.views_note, sound=args.sound, status=args.status,
+        )
+        print(f"Cached radar idea [{entry['platform']}] {entry['title']}")
         return 0
     if cmd == 'status':
         st = build_state()

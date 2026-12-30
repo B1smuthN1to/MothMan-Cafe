@@ -341,7 +341,7 @@
             <div class="studio-list">
               ${radarChannels.slice(0, 4).map(rc => `<div class="studio-item">
                 <div class="studio-item-meta">
-                  <strong><span class="source-tag">${esc(rc.platform)}</span> ${esc(rc.handle)}</strong>
+                  <strong><span class="source-tag">${esc(rc.platform)}</span> ${esc(rc.handle)}${rc.followers ? ` <span class="st-pill">${esc(rc.followers)}</span>` : ''}</strong>
                   <span class="studio-mono">${esc(rc.niche)}${rc.why_viral ? ' · ' + esc(rc.why_viral) : ''}</span>
                 </div>
               </div>`).join('') || '<div class="studio-empty">No viral competitor channels tracked yet. Click <strong>Open Radar</strong> to add sources to pull ideas from.</div>'}
@@ -505,7 +505,7 @@
                 const href = safeHref(rc.url);
                 return `<div class="studio-item">
                   <div class="studio-item-meta">
-                    <strong>[${esc(rc.platform)}] ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(rc.handle)}</a>` : esc(rc.handle)}</strong>
+                    <strong>[${esc(rc.platform)}] ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(rc.handle)}</a>` : esc(rc.handle)}${rc.followers ? ` <span class="st-pill">${esc(rc.followers)}</span>` : ''}</strong>
                     <span class="studio-mono">${esc(rc.niche)}${rc.why_viral ? ' · ' + esc(rc.why_viral) : ''}</span>
                   </div>
                   <button class="btn ghost-bad" data-rm-rc="${esc(rc.id)}">Remove</button>
@@ -517,6 +517,7 @@
               <form class="studio-form" id="st-rc-form">
                 <label>Platform<select name="platform"><option value="tiktok">TikTok</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option></select></label>
                 <label>Handle<input name="handle" placeholder="@reference" required></label>
+                <label>Followers<input name="followers" placeholder="e.g. 45K (10k+)"></label>
                 <label>Niche<input name="niche" list="st-niches-dl" value="${esc(activeNiche())}"></label>
                 <label>URL (optional)<input name="url" placeholder="https://..."></label>
                 <label style="grid-column:1/-1">Why it works<input name="why_viral" placeholder="Hook speed, lighting, pacing..."></label>
