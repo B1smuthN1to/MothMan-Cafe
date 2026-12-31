@@ -239,7 +239,7 @@ def _bundled():
     ]
     for path in sorted(BUNDLE.glob('*/SKILL.md')):
         key = path.parent.name
-        if (key in ('impeccable', 'ui-ux-pro-max', 'ponytail') or not key.isascii()
+        if (key in ('impeccable', 'ui-ux-pro-max') or not key.isascii()
                 or not key.replace('-', '').isalnum() or not path.resolve().is_relative_to(BUNDLE.resolve())):
             continue
         raw_text = path.read_text(encoding='utf-8-sig')

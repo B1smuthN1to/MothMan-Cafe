@@ -479,20 +479,23 @@ _STAGE_INSTRUCTIONS = {
         'creature, human cast, or environmental threat (never force the same recurring monster into unrelated stories, '
         'and never build hero creatures from bare stick blocks). Verify rig capability (`Rig.inspect` or Blender '
         'armature/shape keys), keep silhouette contrast readable on phone screens, and produce ONE clean test still. '
+        'Include a concrete Creative Bet (silhouette, prop, or staging risk) and avoid recycling the camera or visual formula of the last 2 episodes. '
         'Stop before full animation.'
     ),
     'animation_qa': (
         'Load only `animation-craft`, `creature-animation` (if non-human), and `animation-qa`. '
         'Block weighted poses and render short 2-5s motion tests. Run `studio.cmd src/motion_qa.py` on telemetry '
         'and preview frames, inspect the contact strip, and allow at most 2 targeted retakes on affected beats only. '
+        'Identify and fix at least 3 concrete visual or motion flaws from the actual preview strip before signing off. '
         'Reuse approved clips and do not rewrite the scene script.'
     ),
     'render_critic': (
-        'Use the fast VHS EEVEE budget (`540x960` or `960x540`, `taa_render_samples=5-8`, '
+        'Use the fast native EEVEE budget (`540x960` or `960x540`, `taa_render_samples=5-8`, '
         '`use_motion_blur=False`, `volumetric_tile_size=\'4\'`, `volumetric_samples=96`, '
-        '`use_persistent_data=True`, PNG `compression=1`). Reuse approved `motion-tests/` frames. '
+        '`use_persistent_data=True`, PNG `compression=1`; apply `src/vhs_pass.py` only for found-footage or first-person POV episodes, cap concurrent Blender processes at 1-2). Reuse approved `motion-tests/` frames. '
         'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
         '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
+        'Aim for 90+ instead of stopping at 81-82: identify and fix at least 3 concrete visual or pacing flaws from video_review.py contact sheets within the 2-retake polish budget. '
         'Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup '
         'TikTok song matched to the episode theme from the `>= 10`-track researched pool in `work/viral-radar.json` '
         '(`sounds` / `ideas`) and `viral-benchmarks.md` (append 5-8 fresh tracks if `< 10` exist; write `tiktok.sound_search_hint` '

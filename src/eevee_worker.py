@@ -2,6 +2,7 @@
 import base64
 import json
 from math import atan2, hypot, pi, radians, tan
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -24,10 +25,10 @@ scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = 'PNG'
 scene.render.image_settings.color_mode = 'RGB'
 scene.render.image_settings.color_depth = '8'
-scene.render.image_settings.compression = 5
+scene.render.image_settings.compression = 1
 scene.render.filepath = str(folder / 'frame.png')
 scene.render.use_persistent_data = True
-objects, materials, images, geometry = {}, {}, {}, {}
+objects, materials, images, geometry, shared = {}, {}, {}, {}, {}
 axis = Matrix.Rotation(pi / 2, 4, 'X')
 
 
@@ -116,15 +117,22 @@ def direct(frame):
     geometry.update(frame['meshes'])
     for key,data in frame['updates'].items():
         if key not in objects:
-            geo = bpy.data.meshes.new(key) if data.get('lines') else mesh(key,geometry[data['geo']])
+            # Objects with the same buffers and materials share one mesh, so crowds cost one upload.
+            look = (data['geo'],*data['materials'])
+            geo = None if data.get('lines') else shared.get(look)
+            if geo is None:
+                geo = bpy.data.meshes.new(key) if data.get('lines') else mesh(key,geometry[data['geo']])
+                for mid in data['materials']:
+                    geo.materials.append(materials[mid])
+                if len(geo.materials)>1:
+                    slots = [0]*len(geo.polygons)
+                    for group in geometry[data['geo']]['groups']:
+                        start, count = group['start']//3, group['count']//3
+                        slots[start:start+count] = [group['materialIndex']]*count
+                    geo.polygons.foreach_set('material_index',slots)
+                if not data.get('lines'):
+                    shared[look] = geo
             obj = link(key,geo)
-            for mid in data['materials']:
-                geo.materials.append(materials[mid])
-            if len(geo.materials)>1:
-                for group in geometry[data['geo']]['groups']:
-                    start = group['start']//3
-                    for poly in geo.polygons[start:start+group['count']//3]:
-                        poly.material_index = group['materialIndex']
         obj = objects[key]
         obj.matrix_world = matrix(data['matrix'])
         obj.hide_render = not data['visible']
@@ -145,6 +153,7 @@ def direct(frame):
             obj.rotation_euler = (axis @ Vector(data['target']) - obj.location).to_track_quat('-Z','Y').to_euler()
         obj.data.energy = data['power'] * (1 if obj.data.type=='SUN' else 12.57)
         obj.data.color = data['rgb']
+        obj.hide_render = not data['visible']
 
 
 if not native:
@@ -155,17 +164,23 @@ if not native:
     scene.view_settings.view_transform = 'AgX'
     scene.view_settings.look = 'AgX - Medium High Contrast'
     scene.view_settings.exposure = .85
-    scene.eevee.taa_render_samples = 16
+    scene.eevee.taa_render_samples = max(1, int(os.environ.get('BLENDER_EEVEE_SAMPLES', '16')))
     hook = source.with_suffix('.eevee.py')
     stage = runpy.run_path(str(hook))['setup'](scene) if hook.exists() else None
 
-for line in sys.stdin:
-    frame = json.loads(line)
-    if native:
-        scene.frame_set(scene.frame_start + round(frame['t'] * scene.render.fps / scene.render.fps_base))
-    else:
-        direct(frame)
-        if stage:
-            stage(frame['t'],frame.get('extra'))
-    bpy.ops.render.render(write_still=True)
-    print('EEVEE_FRAME_READY',flush=True)
+try:
+    for line in sys.stdin:
+        frame = json.loads(line)
+        if native:
+            scene.frame_set(scene.frame_start + round(frame['t'] * scene.render.fps / scene.render.fps_base))
+        else:
+            direct(frame)
+            if stage:
+                stage(frame['t'],frame.get('extra'))
+        bpy.ops.render.render(write_still=True)
+        print('EEVEE_FRAME_READY',flush=True)
+finally:
+    try:
+        bpy.ops.outliner.orphans_purge(do_recursive=True)
+    except Exception:
+        pass

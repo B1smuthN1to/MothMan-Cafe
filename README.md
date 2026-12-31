@@ -260,7 +260,6 @@ Git ignores everything by default (`*` in `.gitignore`) and allowlists only reus
 | `.agents/skills/voice-direction/` | Directs one speaker on a selected cue at matched loudness while keeping script, captions, and recorded takes separate. |
 | `.agents/skills/impeccable/` | Apache-2.0 UI craft, Operate-mode layout, contrast, and anti-slop review checks. *(maintainer)* |
 | `.agents/skills/ui-ux-pro-max/` | MIT offline Python design-system search tool (`studio.cmd .agents/skills/ui-ux-pro-max/scripts/search.py`). *(maintainer)* |
-| `.agents/skills/ponytail/` | MIT scoping discipline for shared toolkit code (`src/*.py`, `src/three_engine/`, `templates`). *(maintainer)* |
 
 ### What stays local and private
 

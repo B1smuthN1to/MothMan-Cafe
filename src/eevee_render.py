@@ -32,7 +32,7 @@ def _font(size):
     return font
 
 
-def caption(image, cues, t):
+def caption(image, cues, t, fill='white'):
     i = bisect_right(cues, t, key=lambda cue: cue[0]) - 1
     if i < 0 or t >= cues[i][1]:
         return
@@ -49,7 +49,7 @@ def caption(image, cues, t):
     dx, dy = font.getlength(label)/2 + size*.28, size*.70
     draw = ImageDraw.Draw(image)
     draw.rectangle((x-dx,y-dy,x+dx,y+dy),fill='#050608')
-    draw.text((x,y),label,font=font,anchor='mm',fill='white')
+    draw.text((x,y),label,font=font,anchor='mm',fill=fill)
 
 
 class EeveeFrames:

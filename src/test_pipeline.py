@@ -473,11 +473,11 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '',
         '## Score each variant (0-20 per axis, total 0-100)',
         'Axes: `scroll_stop`, `hook_punch`, `pacing_resets`, `phone_clarity`, `payoff_rewatch`.',
-        f'Bands: `{VIRAL_PASS_SCORE}+ VIRAL_CANDIDATE (>80 pass)` | `60-80 REVISE` | `<60 SWIPE_PAST`.',
+        f'Bands: `90-100 STANDOUT_TARGET (true goal)` | `{VIRAL_PASS_SCORE}-89 PASSABLE_FLOOR (>80 minimum)` | `60-80 REVISE` | `<60 SWIPE_PAST`.',
         'Record every variant using:',
         f'`studio.cmd src/test_pipeline.py score --slug {run["slug"]} --variant <{vid_list}> --scroll-stop N --hook-punch N --pacing-resets N --phone-clarity N --payoff-rewatch N --verdict "<brutal 1-line take>"`',
         '',
-        f'Approve and promote a winner ONLY if its score is strictly above 80 (`>= {VIRAL_PASS_SCORE}/100`). If none score above 80, send surgical fix notes back to the Script Writer on the top 2 variants and re-score until one clears `81+`.',
+        f'Approve and promote a winner ONLY if its score is strictly above 80 (`>= {VIRAL_PASS_SCORE}/100`). Treat 81+ as the minimum floor, never the stopping target. Aim for 90+: if the top variant lands at 81-88 and concrete upgrades can push it to 90+, run one tight punch-up pass before promoting. If none score above 80, send surgical fix notes back to the Script Writer on the top 2 variants and re-score until one clears `81+`.',
         'After scoring, append 1-2 concrete `WIN` / `SWIPE` lessons (no generic advice) to `studio/Roblox Studio/research/scroll-judge-playbook.md` so the Script Writer improves on future runs.',
     ])
     return '\n'.join(lines)
@@ -501,6 +501,7 @@ def build_post_render_judge_prompt(
         '## Check',
         '- Would an impatient viewer scroll right past the opening 0-3s without a second glance?',
         '- Are there slow pauses, flat camera holds, muddy dark frames, late reveals, or mismatched captions?',
+        '- Never self-pass an 81-88 cut as good enough: list at least 3 concrete timestamped visual, framing, or pacing upgrades to push the cut toward 90+ within the 2-pass polish budget.',
         '- Send concrete, timestamped edit notes back to the Video Editor agent (max 2 polish passes):',
         f'  `studio.cmd src/test_pipeline.py editor-note --slug {run["slug"]} --time "0.0-2.5s" --issue "..." --fix "..."`',
         '- Append 1-2 durable `WIN` / `SWIPE` lessons comparing this rendered cut to `studio/Roblox Studio/research/scroll-judge-playbook.md`.',
