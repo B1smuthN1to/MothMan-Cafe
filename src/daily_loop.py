@@ -1073,7 +1073,7 @@ def schedule_command(
     loop_dir: Path = DEFAULT_LOOP_DIR,
 ) -> dict:
     """Build, register, or pause a daily Windows Task Scheduler job and persist state locally."""
-    task_name = 'MothManCafe-DailyLoop'
+    task_name = 'Studio-DailyLoop'
     saved = load_schedule(loop_dir)
     time_val = (time_hhmm or saved.get('time') or '08:00').strip()
     cmd_val = agent_cmd if agent_cmd is not None else saved.get('agent_cmd', '')
