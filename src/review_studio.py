@@ -31,7 +31,7 @@ STALE_HEARTBEAT_MINUTES = 20
 
 DEFAULT_OMP_RUNNER = 'omp'
 VALID_RUNNERS = ('omp', 'codex', 'freehand')
-DEFAULT_OMP_MODEL = 'claude-opus-5-6'
+DEFAULT_OMP_MODEL = 'auto'
 DEFAULT_OMP_THINKING = 'medium'
 VALID_OMP_THINKING = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
 DEFAULT_TIER_MODELS = dict(daily_loop.TIER_MODEL_DEFAULTS)
@@ -139,7 +139,7 @@ def _find_runner_bin(runner: str) -> str | None:
 def detect_installed_runners() -> list[dict]:
     """Return available automation harnesses with install detection and default models."""
     specs = (
-        ('omp', 'OMP (CLI)', 'cli', 'claude-opus-5-6'),
+        ('omp', 'OMP (CLI)', 'cli', 'auto'),
         ('codex', 'Codex CLI (Astra/Sol)', 'cli', 'gpt-6.3-astra'),
         ('freehand', 'Freehand Desktop (Astra)', 'gui', 'gpt-6.3-astra'),
     )
@@ -249,13 +249,19 @@ def start_omp(
         codex_bin = _find_runner_bin('codex')
         if not codex_bin:
             raise ValueError('codex.cmd was not found on PATH. Install Codex CLI or add it to PATH first.')
-        cmd = [codex_bin, '-m', clean_model, f'Read and execute {prompt_file} end-to-end.']
+        cmd = [codex_bin]
+        if clean_model.lower() != 'auto':
+            cmd.extend(['-m', clean_model])
+        cmd.append(f'Read and execute {prompt_file} end-to-end.')
         harness_label = 'Codex'
     else:
         omp_bin = _find_runner_bin('omp')
         if not omp_bin:
             raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
-        cmd = [omp_bin, '--model', clean_model, '--thinking', clean_thinking]
+        cmd = [omp_bin]
+        if clean_model.lower() != 'auto':
+            cmd.extend(['--model', clean_model])
+        cmd.extend(['--thinking', clean_thinking])
         if prewalk:
             cmd.append('--prewalk')
         cmd.append(f'@{prompt_file}')
@@ -744,7 +750,7 @@ def build_state(
         'pipeline_runs': pipeline_runs,
         'harnesses': _harness_snapshot(activity_path, omp_running=omp_info['running']),
         'routing': _load_routing(routing_path),
-        'tier_models': dict(DEFAULT_TIER_MODELS),
+        'tier_models': daily_loop.resolve_tier_models(sched_saved.get('omp_model', 'auto')),
         'scorecard': build_scorecard(loop_dir / 'run-metrics.jsonl'),
         'stage_order': list(_STAGE_ORDER),
         'known_harnesses': list(KNOWN_HARNESSES),
@@ -820,7 +826,9 @@ def build_stage_prompt(
     if stage not in _STAGE_ORDER:
         raise ValueError(f'Unknown stage {stage!r}.')
     routing = _load_routing(routing_path)[stage]
-    tier_cfg = DEFAULT_TIER_MODELS.get(routing['tier'], DEFAULT_TIER_MODELS['balanced'])
+    selected_model = daily_loop.load_schedule(loop_dir).get('omp_model', 'auto')
+    tier_map = daily_loop.resolve_tier_models(selected_model)
+    tier_cfg = tier_map.get(routing['tier'], tier_map['balanced'])
     clean_niche = _clean_niche(niche)
     ep = _clean_text(episode_id, 80) or '<ID>'
     brief = _latest_brief(loop_dir)

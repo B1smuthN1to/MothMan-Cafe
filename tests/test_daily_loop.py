@@ -498,6 +498,20 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('Genre Blend (manual lock):', Path(b_blend['files']['agent_prompt']).read_text(encoding='utf-8'))
             self.assertIn('horror + comedy (70/30)', Path(b_blend['files']['agent_prompt']).read_text(encoding='utf-8'))
 
+            auto_tiers = daily_loop.resolve_tier_models('auto')
+            self.assertNotIn('claude', str(auto_tiers).lower())
+            astra_tiers = daily_loop.resolve_tier_models('gpt-6.3-astra')
+            self.assertEqual(astra_tiers['balanced']['model'], 'gpt-6.3-astra')
+            self.assertEqual(astra_tiers['lightweight']['model'], 'gpt-6.2-sol')
+            self.assertNotIn('claude', str(astra_tiers).lower())
+            neon_tiers = daily_loop.resolve_tier_models('gemini-4-neon')
+            self.assertEqual(neon_tiers['balanced']['model'], 'gemini-4-neon')
+            self.assertEqual(neon_tiers['lightweight']['model'], 'gemini-2.5-flash')
+            self.assertNotIn('claude', str(neon_tiers).lower())
+            opus_tiers = daily_loop.resolve_tier_models('claude-opus-5-6')
+            self.assertEqual(opus_tiers['balanced']['model'], 'claude-opus-5-6')
+            self.assertEqual(opus_tiers['lightweight']['model'], 'claude-sonnet-5-6')
+
     def test_quality_gate_pass_and_fail(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

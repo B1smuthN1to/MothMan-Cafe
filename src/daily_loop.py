@@ -30,10 +30,31 @@ POSTMORTEM_END = '<!-- POSTMORTEM_END -->'
 MAX_AUTO_RETAKES = 2
 PIPELINE_STAGES = ('research', 'scripts_top3', 'prose_doctor', 'winner_81', 'audio', 'model', 'motion', 'render', 'release')
 TIER_MODEL_DEFAULTS = {
-    'lightweight': {'model': 'claude-sonnet-5-6', 'thinking': 'low'},
-    'balanced': {'model': 'claude-opus-5-6', 'thinking': 'medium'},
-    'heavy': {'model': 'claude-opus-5-6', 'thinking': 'high'},
+    'lightweight': {'model': 'fast/lightweight model (selected provider)', 'thinking': 'low'},
+    'balanced': {'model': 'selected model', 'thinking': 'medium'},
+    'heavy': {'model': 'selected model', 'thinking': 'high'},
 }
+
+
+def resolve_tier_models(selected_model: str = '') -> dict[str, dict[str, str]]:
+    """Derive lightweight/balanced/heavy tier routing from whichever model the user selected."""
+    m = str(selected_model or '').strip()
+    low = m.lower()
+    if not m or low == 'auto':
+        return {k: dict(v) for k, v in TIER_MODEL_DEFAULTS.items()}
+    if 'claude' in low or low in ('opus', 'sonnet', 'haiku'):
+        lite = m if 'sonnet' in low or 'haiku' in low else 'claude-sonnet-5-6'
+    elif any(k in low for k in ('gpt-', 'astra', 'sol', 'o3', 'o4')):
+        lite = m if 'sol' in low else 'gpt-6.2-sol'
+    elif any(k in low for k in ('gemini', 'neon', 'helium')):
+        lite = m if 'flash' in low else 'gemini-2.5-flash'
+    else:
+        lite = m
+    return {
+        'lightweight': {'model': lite, 'thinking': 'low'},
+        'balanced': {'model': m, 'thinking': 'medium'},
+        'heavy': {'model': m, 'thinking': 'high'},
+    }
 
 
 def _emit_hb(harness: str, stage: str, status: str, episode: str = '', tier: str = '', note: str = '') -> None:
@@ -225,7 +246,7 @@ def load_schedule(loop_dir: Path = DEFAULT_LOOP_DIR) -> dict:
         'last_run_status': '',
         'auto_next_on_approve': False,
         'omp_runner': 'omp',
-        'omp_model': 'claude-opus-5-6',
+        'omp_model': 'auto',
         'omp_thinking': 'medium',
         'experiment_level': 50,
         'presets': dict(DEFAULT_AUTO_PRESETS),
@@ -592,6 +613,7 @@ def prepare_daily_brief(
         'directive': directive,
         'experiment': exp,
         'presets': active_presets,
+        'selected_model': sched_cfg.get('omp_model', 'auto'),
         'streaks': streaks,
         'switches': switches,
         'top_performers': top,
@@ -742,11 +764,12 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
             disabled_note = f"- **Disabled skills (do NOT load or use):** `{', '.join(disabled)}`.\n"
     except Exception:
         pass
+    tiers = resolve_tier_models(brief.get('selected_model', 'auto'))
     tier_line = (
         '- **Per-stage model/effort routing:** '
-        f"lightweight (research, post-mortem, screenplay filter, cold reader, upload copy) -> `{TIER_MODEL_DEFAULTS['lightweight']['model']}` / `{TIER_MODEL_DEFAULTS['lightweight']['thinking']}`; "
-        f"balanced (script, brain rotter, model/rig, animation, render critic) -> `{TIER_MODEL_DEFAULTS['balanced']['model']}` / `{TIER_MODEL_DEFAULTS['balanced']['thinking']}`; "
-        f"heavy (Prose & Hook Doctor on Top 3 scripts + escalations) -> `{TIER_MODEL_DEFAULTS['heavy']['model']}` / `{TIER_MODEL_DEFAULTS['heavy']['thinking']}`.\n"
+        f"lightweight (research, post-mortem, screenplay filter, cold reader, upload copy) -> `{tiers['lightweight']['model']}` / `{tiers['lightweight']['thinking']}`; "
+        f"balanced (script, brain rotter, model/rig, animation, render critic) -> `{tiers['balanced']['model']}` / `{tiers['balanced']['thinking']}`; "
+        f"heavy (Prose & Hook Doctor on Top 3 scripts + escalations) -> `{tiers['heavy']['model']}` / `{tiers['heavy']['thinking']}`.\n"
     )
     return (
         f"# Daily Autonomous Production Prompt ({brief['date']})\n\n"
@@ -1031,7 +1054,7 @@ def run_quality_gate(
             'timestamp': now,
             'episode_id': ep.id,
             'slug': ep.slug,
-            'model': sched.get('omp_model', 'claude-opus-5-6'),
+            'model': sched.get('omp_model', 'auto'),
             'thinking': sched.get('omp_thinking', 'medium'),
             'ok': ok,
             'circuit_breaker': circuit_breaker,
@@ -1077,7 +1100,7 @@ def schedule_command(
         'last_run_at': saved.get('last_run_at', ''),
         'last_run_status': saved.get('last_run_status', ''),
         'auto_next_on_approve': bool(saved.get('auto_next_on_approve', False)),
-        'omp_model': saved.get('omp_model', 'claude-opus-5-6'),
+        'omp_model': saved.get('omp_model', 'auto'),
         'omp_thinking': saved.get('omp_thinking', 'medium'),
         'experiment_level': experiment_profile(saved.get('experiment_level', 50))['level'],
         'presets': normalize_presets(saved.get('presets')),

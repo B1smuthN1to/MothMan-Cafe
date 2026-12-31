@@ -278,7 +278,8 @@ class ReviewStudioTests(unittest.TestCase):
             prompt = review_studio.build_stage_prompt('model_rig', episode_id='ep-1', routing_path=root / 'routing.json', loop_dir=root / 'loop')
             self.assertIn('Disabled skills (do NOT load or use):', prompt['text'])
             self.assertIn('roblox-studio-engine', prompt['text'])
-            self.assertIn('claude-opus-5-6 / medium', prompt['text'])
+            self.assertIn('selected model / medium', prompt['text'])
+            self.assertNotIn('claude-opus', prompt['text'].lower())
 
             # Up-and-coming 10k+ radar helpers deduplicate and update followers/views in place
             radar_path = root / 'viral-radar.json'
@@ -474,15 +475,14 @@ class ReviewStudioTests(unittest.TestCase):
                 mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'),
                 mock.patch.dict('review_studio.os.environ', fake_env, clear=False),
             ):
-                # Default console launch (opus 5.6, medium thinking, real user env)
+                # Default console launch ('auto' lets the harness use its own configured model)
                 res = review_studio.dispatch('omp_start', {'skip_pull': True, '_popen': fake_popen}, **kw)
                 self.assertTrue(res['omp']['running'])
                 self.assertEqual(res['omp']['pid'], 42424)
-                self.assertEqual(res['omp']['model'], 'claude-opus-5-6')
+                self.assertEqual(res['omp']['model'], 'auto')
                 self.assertEqual(res['omp']['thinking'], 'medium')
                 p0 = captured[0]
-                self.assertIn('--model', p0.cmd)
-                self.assertIn('claude-opus-5-6', p0.cmd)
+                self.assertNotIn('--model', p0.cmd)
                 self.assertIn('--thinking', p0.cmd)
                 self.assertIn('medium', p0.cmd)
                 self.assertIn('--prewalk', p0.cmd)
@@ -496,7 +496,7 @@ class ReviewStudioTests(unittest.TestCase):
                     self.assertEqual(res['omp']['log_tail'], '')
                 omp_h = next(h for h in res['state']['harnesses'] if h['harness'] == 'OMP')
                 self.assertEqual(omp_h['status'], 'running')
-                self.assertIn('claude-opus-5-6', omp_h['note'])
+                self.assertIn('auto', omp_h['note'])
                 self.assertIn('medium', omp_h['note'])
 
                 with self.assertRaisesRegex(ValueError, 'already running'):

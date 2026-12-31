@@ -34,12 +34,12 @@
       ['gemini-2.5-flash', 'Gemini 2.5 Flash'],
     ]],
   ];
-  const KNOWN_OMP_MODELS = new Set(OMP_MODEL_GROUPS.flatMap(([, items]) => items.map(([id]) => id)));
+  const KNOWN_OMP_MODELS = new Set(['auto', ...OMP_MODEL_GROUPS.flatMap(([, items]) => items.map(([id]) => id))]);
 
   let loading = false;
   let pollTimer = null;
   let ompRunner = 'omp';
-  let ompModel = 'claude-opus-5-6';
+  let ompModel = 'auto';
   let ompThinking = 'medium';
   let ompCustomMode = false;
   let ompExperiment = 50;
@@ -158,7 +158,7 @@
     };
 
     const isCustomModel = ompCustomMode || !KNOWN_OMP_MODELS.has(ompModel);
-    const modelOptionsHtml = OMP_MODEL_GROUPS.map(([group, items]) =>
+    const modelOptionsHtml = `<option value="auto"${!isCustomModel && ompModel === 'auto' ? ' selected' : ''}>Auto (harness default)</option>` + OMP_MODEL_GROUPS.map(([group, items]) =>
       `<optgroup label="${esc(group)}">${items.map(([id, label]) =>
         `<option value="${esc(id)}"${!isCustomModel && ompModel === id ? ' selected' : ''}>${esc(label)}</option>`
       ).join('')}</optgroup>`
@@ -423,7 +423,7 @@
           <summary>Optional daily schedule (${schedOn ? 'ON · ' : 'OFF · '}${esc(sched.time || '08:00')})</summary>
           <div class="studio-form">
             <label>Daily time (24h HH:MM)<input id="st-sched-time" value="${esc(sched.time || '08:00')}"></label>
-            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="omp --model opus --prewalk @work/daily-loop/agent-prompt.md"></label>
+            <label>Optional headless agent CLI<input id="st-sched-cmd" value="${esc(sched.agent_cmd || '')}" placeholder="omp --prewalk @work/daily-loop/agent-prompt.md"></label>
             <button class="btn ghost" id="st-sched-preview" type="button">Preview</button>
             <button class="btn ${schedOn ? 'ghost-bad' : 'ok'}" id="st-sched-toggle" type="button">${schedOn ? 'Pause Daily Loop' : 'Activate Daily Loop'}</button>
           </div>
@@ -866,7 +866,7 @@
       } catch (ex) { err(ex); }
     });
     on('#st-omp-start', 'onclick', async () => {
-      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
+      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'auto';
       ompModel = selectedModel;
       const form = q('#st-presets-form');
       if (form) ompPresets = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
@@ -886,7 +886,7 @@
     });
     on('#st-auto-chain', 'onclick', async () => {
       const nextVal = !Boolean(state?.schedule?.auto_next_on_approve);
-      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'claude-opus-5-6';
+      const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'auto';
       ompModel = selectedModel;
       try {
         const res = await call('auto_chain', { enabled: nextVal, runner: ompRunner, model: selectedModel, thinking: ompThinking });

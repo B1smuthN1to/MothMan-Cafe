@@ -550,7 +550,7 @@ def build_prose_doctor_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
 
     lines = [
         f"# Prose & Hook Doctor - Top 3 Spoken Punch-Up ({run['slug']} | niche: {run['niche']})",
-        f"**Tier:** Heavy-tier pass (Opus `high` on the Screenplay-Judge-approved Top 3 scripts, ~540 words total). Target: **{target_label}**.",
+        f"**Tier:** Heavy-tier pass (active heavy-tier model / `high` effort on the Screenplay-Judge-approved Top 3 scripts, ~540 words total). Target: **{target_label}**.",
         'Run right after `approve-scripts` and **before** building the 3 storyboards and sending them to the TikTok Brain Rotter.',
         '',
         '## Read First',
