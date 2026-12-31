@@ -40,7 +40,7 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 
 Once the `81+` winner is rendered to `review/<slug>/TikTok.mp4`, **do not walk away**. Act as the retention editor:
 1. Run `studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4` alongside `studio.cmd src/video_review.py`.
-2. Inspect the actual rendered `0.0s`, `1.0s`, `3.0s` frames, timeline contact sheets, burned-in captions, pacing, and climax audio timing. Ask bluntly: *would a doomscroller swipe right past the first 2 seconds without a second glance?* **NEVER stop on an `81-89` AMBER first cut:** log the 3 highest-leverage visual, framing, or pacing upgrades and execute up to 2 polish retake passes to push toward **BLUE (`95+`)** (at minimum GREEN `90-94`).
+2. Inspect the actual rendered `0.0s`, `1.0s`, `3.0s` frames, timeline contact sheets, burned-in captions, pacing, and climax audio timing. Ask bluntly: *would a doomscroller swipe right past the first 2 seconds without a second glance?* **NEVER stop on an `81-89` AMBER first cut and NEVER ask permission to polish:** log the 3 highest-leverage visual, framing, or pacing upgrades and execute up to **3 autonomous targeted polish retake passes** (`--range START END` on affected shots only) to push toward **BLUE (`95+`)** (at minimum GREEN `90-94`).
 3. Log every concrete timestamped edit note back to the Video Editor agent:
    `studio.cmd src/test_pipeline.py editor-note --slug <slug> --time "0.0-2.5s" --issue "<what loses attention>" --fix "<exact cut/camera/caption/audio change>"`
 4. Let the Video Editor apply those fixes (max **2 polish passes**) and re-verify before stopping strictly at `review/<slug>/`. Never approve or publish a final video cut.

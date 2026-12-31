@@ -412,7 +412,7 @@
         <div class="pipeline-flow" aria-label="Automated flow">
           <div class="pf-step"><strong>1. Pull Sources</strong><span>${esc(channels.length)} channel(s)</span></div>
           <div class="pf-step"><strong>2. Viral Radar</strong><span>${esc(radarChannels.length)} ref · ${esc(radarIdeas.length)} ideas</span></div>
-          <div class="pf-step"><strong>3. 8 Scripts -&gt; Top 3</strong><span>Screenplay Judge -&gt; 3 Boards</span></div>
+          <div class="pf-step"><strong>3. 8 Ideas -&gt; 95+ Script</strong><span>Max 3 edits, else scrap</span></div>
           <div class="pf-step"><strong>4. Brain Rotter</strong><span>Score &gt;80 (81+)</span></div>
           <div class="pf-step"><strong>5. Model &amp; Motion QA</strong><span>Max 2 retakes</span></div>
           <div class="pf-step"><strong>6. review/&lt;slug&gt;/</strong><span>${autoChainOn ? 'Approve -> auto-starts next video' : 'Human publish gate'}</span></div>
@@ -584,9 +584,11 @@
               <div class="studio-bar-group">
                 <strong>${esc(run.slug)}</strong>
                 <span class="st-pill ${run.status === 'promoted' ? 'st-done' : (run.ready_to_promote ? 'st-running' : 'st-watch')}">${esc(run.status)}</span>
-                <span class="studio-mono">${esc(run.niche)}${run.leader_id ? ` · Leader ${esc(run.leader_id)} (${esc(run.leader_score)}/100)` : ''}</span>
+                <span class="studio-mono">${esc(run.niche)} · Cycle ${esc(run.idea_cycle || 1)} · Edits ${esc(run.script_edit_round || 0)}/3${(run.scrapped_ideas || []).length ? ` · Scrapped ${esc((run.scrapped_ideas || []).length)}` : ''}${run.leader_id ? ` · Leader ${esc(run.leader_id)} (${esc(run.leader_score)}/100)` : ''}</span>
               </div>
               <div class="studio-bar-group">
+                <button class="btn ghost" type="button" data-pipe-prompt="idea_test" data-pipe-slug="${esc(run.slug)}">Idea Test</button>
+                <button class="btn ghost" type="button" data-pipe-prompt="idea_judge" data-pipe-slug="${esc(run.slug)}">Idea Judge</button>
                 <button class="btn ghost" type="button" data-pipe-prompt="variants" data-pipe-slug="${esc(run.slug)}">Build Prompt</button>
                 <button class="btn ghost" type="button" data-pipe-prompt="script_judge" data-pipe-slug="${esc(run.slug)}">Script Judge Prompt</button>
                 <button class="btn ghost" type="button" data-pipe-prompt="prose_doctor" data-pipe-slug="${esc(run.slug)}">Prose Doctor Prompt</button>
@@ -613,7 +615,7 @@
                   : '';
                 return `<div class="studio-item" style="flex-direction:column;align-items:stretch;gap:5px">
                   <div class="studio-card-head">
-                    <strong>Variant ${esc(v.id)}${v.script_approved ? ' <span class="st-pill st-done">Script OK</span>' : ''}</strong>
+                    <strong>Variant ${esc(v.id)}${v.script_score != null ? ` <span class="st-pill ${v.script_score >= 95 ? 'st-blue' : (v.script_score >= 90 ? 'st-done' : 'st-waiting')}">Script ${esc(v.script_score)}</span>` : ''}${v.script_approved ? ' <span class="st-pill st-done">Script OK</span>' : ''}</strong>
                     ${rev ? `<span class="st-pill ${bandCls}">${esc(rev.total_score)}/100 · ${esc(bandLabel)}</span>` : '<span class="st-pill">unscored</span>'}
                   </div>
                   <div class="studio-mono">${esc(v.lens || '')}${v.voice_plan ? ' · voice: ' + esc(v.voice_plan) : ''}</div>

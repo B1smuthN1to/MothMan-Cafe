@@ -95,6 +95,9 @@ class TestPipelineTests(unittest.TestCase):
 
             sj_prompt = test_pipeline.build_script_judge_prompt('pier-test', pipeline_dir=pdir)
             self.assertIn('Screenplay Judge', sj_prompt)
+            self.assertIn('95+', sj_prompt)
+            self.assertIn('score-script', sj_prompt)
+            self.assertIn('scrap-idea', sj_prompt)
             self.assertIn('approve-scripts', sj_prompt)
             self.assertIn('filter verbs', sj_prompt)
             self.assertIn("wasn't X, it was Y", sj_prompt)
@@ -203,6 +206,12 @@ class TestPipelineTests(unittest.TestCase):
             self.assertEqual(st['pipeline_runs'][0]['leader_id'], 'B')
             self.assertEqual(st['pipeline_runs'][0]['leader_score'], 84)
 
+            itp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'idea_test'}, **kw)
+            self.assertIn('8-Idea Concept Tournament', itp['text'])
+            self.assertEqual(itp['tier'], 'balanced')
+            ijp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'idea_judge'}, **kw)
+            self.assertIn('Blind Concept Judge', ijp['text'])
+            self.assertEqual(ijp['tier'], 'lightweight')
             jp = review_studio.dispatch('pipeline_prompt', {'slug': 'office-ghost', 'kind': 'judge'}, **kw)
             self.assertIn('TikTok Brain Rotter', jp['text'])
             self.assertEqual(jp['tier'], 'balanced')
@@ -241,6 +250,66 @@ class TestPipelineTests(unittest.TestCase):
             test_pipeline.approve_scripts('pier-test', 'A,B,C', **kw)
             test_pipeline.promote_winner('pier-test', 'A', **kw)
             self.assertEqual([c.args[1:3] for c in stage.call_args_list], [('scripts_top3', 'done'), ('winner_81', 'done')])
+
+    def test_idea_tournament_and_script_95_scrap_loop(self):
+        with TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / 'test-pipeline'
+            test_pipeline.create_run('concept-loop', niche='horror', pipeline_dir=pdir)
+            ideas = [
+                {'title': f'Idea {i}', 'premise': f'Premise {i}', 'twist': f'Twist {i}', 'frame1_hook': f'Hook image {i}'}
+                for i in range(1, 9)
+            ]
+            rec = test_pipeline.record_ideas('concept-loop', ideas, pipeline_dir=pdir)
+            self.assertEqual(rec['status'], 'awaiting_idea_judge')
+            self.assertEqual(len(rec['ideas']), 8)
+
+            it_prompt = test_pipeline.build_idea_test_prompt('concept-loop', pipeline_dir=pdir)
+            self.assertIn('8-Idea Concept Tournament', it_prompt)
+            ij_prompt = test_pipeline.build_idea_judge_prompt('concept-loop', pipeline_dir=pdir)
+            self.assertIn('Idea 3', ij_prompt)
+            self.assertIn('select-idea', ij_prompt)
+
+            picked = test_pipeline.select_idea('concept-loop', 'I3', score=91, note='Strongest twist.', pipeline_dir=pdir)
+            self.assertEqual(picked['selected_idea']['id'], 'I3')
+            self.assertIn('Idea 3', picked['concept'])
+            self.assertEqual(picked['script_edit_round'], 0)
+
+            # Edits 1 and 2 below 95 -> edit_script
+            r1 = test_pipeline.score_script('concept-loop', 'A', score=84, note='Flat ending.', advance_round=True, pipeline_dir=pdir)
+            self.assertEqual(r1['decision']['action'], 'edit_script')
+            self.assertEqual(r1['decision']['edits_remaining'], 2)
+            r2 = test_pipeline.score_script('concept-loop', 'A', score=89, note='Better hook, weak mid.', advance_round=True, pipeline_dir=pdir)
+            self.assertEqual(r2['decision']['action'], 'edit_script')
+            self.assertEqual(r2['decision']['edits_remaining'], 1)
+            # Edit 3 still below 95 -> scrap_idea
+            r3 = test_pipeline.score_script('concept-loop', 'A', score=91, note='Still short of Blue 95+.', advance_round=True, pipeline_dir=pdir)
+            self.assertEqual(r3['decision']['action'], 'scrap_idea')
+            self.assertEqual(r3['decision']['edits_remaining'], 0)
+
+            # Scrap archives Idea 3 and resets cleanly for cycle 2
+            scr = test_pipeline.scrap_idea('concept-loop', reason='Capped at 91 after 3 edits', pipeline_dir=pdir)
+            self.assertFalse(scr['cycle_cap_reached'])
+            self.assertEqual(scr['run']['idea_cycle'], 2)
+            self.assertEqual(scr['run']['status'], 'awaiting_idea_test')
+            self.assertEqual(len(scr['run']['scrapped_ideas']), 1)
+            self.assertEqual(scr['run']['scrapped_ideas'][0]['best_script_score'], 91)
+            self.assertEqual(scr['run']['script_edit_round'], 0)
+            it_prompt_c2 = test_pipeline.build_idea_test_prompt('concept-loop', pipeline_dir=pdir)
+            self.assertIn('Idea 3', it_prompt_c2)
+            self.assertIn('DO NOT REPEAT', it_prompt_c2)
+
+            # Cycle 2 hits 96 -> advances to storyboards
+            test_pipeline.record_ideas('concept-loop', ideas, pipeline_dir=pdir)
+            test_pipeline.select_idea('concept-loop', 'I5', score=94, pipeline_dir=pdir)
+            r_pass = test_pipeline.score_script('concept-loop', 'B', score=96, note='Blue elite!', advance_round=True, pipeline_dir=pdir)
+            self.assertEqual(r_pass['decision']['action'], 'advance_to_storyboards')
+            self.assertTrue(r_pass['run']['script_gate_passed'])
+
+            # Cycle cap prevents infinite loop after MAX_IDEA_CYCLES
+            test_pipeline.scrap_idea('concept-loop', reason='test cycle 2', pipeline_dir=pdir)
+            cap = test_pipeline.scrap_idea('concept-loop', reason='test cycle 3', pipeline_dir=pdir)
+            self.assertTrue(cap['cycle_cap_reached'])
+            self.assertEqual(cap['run']['status'], 'idea_cycle_cap')
 
 
 if __name__ == '__main__':

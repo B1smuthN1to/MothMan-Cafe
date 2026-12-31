@@ -471,10 +471,11 @@ _STAGE_INSTRUCTIONS = {
         'and pick ONE original 61s+ experiment. Stop before scripting.'
     ),
     'script': (
-        'Use only the selected idea/brief, `.agents/skills/media-researcher/references/prose-craft.md`, and `templates/production.md`. '
-        'Draft ONE self-contained 61s+ script (hook <=4.5s / <=14 words, visual beat shift every 10-15s, '
-        'planted payoff, straight quotes, no AI filler prose). Run `studio.cmd src/check.py <ID> --strict-prose`, '
-        'synthesize audio via `studio.cmd src/audio.py <ID>`, and verify `check.py <ID> --audio`. '
+        'Run Stage 0 **8-Idea Concept Tournament** first (`test_pipeline.py prompt-idea-test` -> `record-ideas` -> blind `prompt-idea-judge` -> `select-idea`) '
+        'so only the strongest distinct premise advances. Then write multiple script/screenplay versions using `.agents/skills/media-researcher/references/prose-craft.md`, '
+        'polish with Prose & Hook Doctor, and grade via `score-script --advance-round` aiming for **95+ BLUE (`BLUE_ELITE`)**. '
+        'If it cannot reach 95+ within **3 edits**, run `scrap-idea` automatically and return to the 8-Idea Test (max 3 cycles). '
+        'Run `studio.cmd src/check.py <ID> --strict-prose`, synthesize audio via `studio.cmd src/audio.py <ID>`, and verify `check.py <ID> --audio`. '
         'Do not create 3D scenes or render.'
     ),
     'prose_doctor': (
@@ -513,8 +514,8 @@ _STAGE_INSTRUCTIONS = {
         '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
         'Score tiers: **95-100 BLUE (`BLUE_ELITE`, Best of the Best - ALWAYS THE GOAL)**, **90-94 GREEN (`GREEN_STRONG`)**, '
         '**81-89 AMBER (`AMBER_FLOOR`, NEVER accept or stop on a first cut in Amber)**, **<81 RED (blocked)**. '
-        'Identify and fix at least 3 concrete visual or pacing flaws from `video_review.py` contact sheets and execute '
-        'up to 2 polish retake passes to push toward BLUE 95+ (at minimum GREEN 90-94) before stopping at `review/<slug>/`. '
+        'Identify and fix at least 3 concrete visual or pacing flaws from `video_review.py` contact sheets and **NEVER ask the creator for permission to run a polish pass**: '
+        'execute up to 3 autonomous targeted polish retake passes (using `--range START END` on affected shots only) to push toward BLUE 95+ (at minimum GREEN 90-94) before stopping at `review/<slug>/`. '
         'Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup '
         'TikTok song matched to the episode theme from the `>= 10`-track researched pool in `work/viral-radar.json` '
         '(`sounds` / `ideas`) and `viral-benchmarks.md` (append 5-8 fresh tracks if `< 10` exist; write `tiktok.sound_search_hint` '
@@ -1477,6 +1478,12 @@ def dispatch(
     if action == 'pipeline_prompt':
         slug = str(body.get('slug', '')).strip()
         kind = str(body.get('kind', 'judge')).strip().lower()
+        if kind == 'idea_test':
+            return {'stage': 'pipeline_idea_test', 'harness': 'OMP', 'tier': 'balanced',
+                    'text': test_pipeline.build_idea_test_prompt(slug, pipeline_dir=pipeline_dir)}
+        if kind == 'idea_judge':
+            return {'stage': 'pipeline_idea_judge', 'harness': 'OMP', 'tier': 'lightweight',
+                    'text': test_pipeline.build_idea_judge_prompt(slug, pipeline_dir=pipeline_dir)}
         if kind == 'variants':
             return {'stage': 'pipeline_variants', 'harness': 'Antigravity', 'tier': 'balanced',
                     'text': test_pipeline.build_variants_prompt(slug, pipeline_dir=pipeline_dir)}
