@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import runpy
 import sys
+import time
 
 import bpy
 from mathutils import Matrix, Vector
@@ -164,10 +165,11 @@ if not native:
     scene.view_settings.view_transform = 'AgX'
     scene.view_settings.look = 'AgX - Medium High Contrast'
     scene.view_settings.exposure = .85
-    scene.eevee.taa_render_samples = max(1, int(os.environ.get('BLENDER_EEVEE_SAMPLES', '16')))
+    scene.eevee.taa_render_samples = max(1, int(os.environ.get('BLENDER_EEVEE_SAMPLES', '8')))
     hook = source.with_suffix('.eevee.py')
     stage = runpy.run_path(str(hook))['setup'](scene) if hook.exists() else None
 
+_frame_sleep = max(0.0, float(os.environ.get('STUDIO_EEVEE_FRAME_SLEEP_MS', '0') or '0')) / 1000.0
 try:
     for line in sys.stdin:
         frame = json.loads(line)
@@ -179,6 +181,8 @@ try:
                 stage(frame['t'],frame.get('extra'))
         bpy.ops.render.render(write_still=True)
         print('EEVEE_FRAME_READY',flush=True)
+        if _frame_sleep > 0:
+            time.sleep(_frame_sleep)
 finally:
     try:
         bpy.ops.outliner.orphans_purge(do_recursive=True)

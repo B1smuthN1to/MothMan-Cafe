@@ -144,6 +144,34 @@ class PipelineUpgradeTests(unittest.TestCase):
         else:
             self.assertEqual(kw, {})
 
+    def test_render_frame_sequence_uses_save_png_fast_path_without_captions(self):
+        class FastSession:
+            def __init__(self, captions):
+                self.captions = captions
+                self.saved: list[float] = []
+                self.rendered: list[float] = []
+
+            def save_png(self, t: float, target_path: Path) -> None:
+                self.saved.append(round(t, 4))
+                Image.new('RGB', (8, 8), (10, 20, 30)).save(target_path, format='PNG')
+
+            def render_image(self, t: float) -> Image.Image:
+                self.rendered.append(round(t, 4))
+                return Image.new('RGB', (8, 8), (40, 50, 60))
+
+        with TemporaryDirectory() as tmp:
+            fast = FastSession(captions=None)
+            n1 = render.render_frame_sequence(fast, Path(tmp) / 'nocap', 3)
+            self.assertEqual(n1, 3)
+            self.assertEqual(len(fast.saved), 3)
+            self.assertEqual(fast.rendered, [])
+
+            slow = FastSession(captions=[(0.0, 1.0, 'HI')])
+            n2 = render.render_frame_sequence(slow, Path(tmp) / 'cap', 2)
+            self.assertEqual(n2, 2)
+            self.assertEqual(slow.saved, [])
+            self.assertEqual(len(slow.rendered), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

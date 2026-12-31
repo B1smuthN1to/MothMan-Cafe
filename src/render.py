@@ -100,10 +100,13 @@ def render_frame_sequence(
         target_path = frames_dir / f'frame_{frame:06d}.png'
         if resume and frame_range is None and target_path.is_file() and target_path.stat().st_size > 0:
             continue
-        img = session.render_image(frame / FPS)
-        tmp_path = target_path.with_suffix('.png.tmp')
-        img.save(tmp_path, format='PNG', compress_level=1)
-        tmp_path.replace(target_path)
+        if hasattr(session, 'save_png') and not getattr(session, 'captions', None):
+            session.save_png(frame / FPS, target_path)
+        else:
+            img = session.render_image(frame / FPS)
+            tmp_path = target_path.with_suffix('.png.tmp')
+            img.save(tmp_path, format='PNG', compress_level=1)
+            tmp_path.replace(target_path)
         rendered += 1
         if (frame + 1) % 300 == 0:
             print(f'{frame + 1}/{total}', flush=True)

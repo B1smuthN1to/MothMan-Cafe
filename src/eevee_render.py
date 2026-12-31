@@ -127,20 +127,35 @@ class EeveeFrames:
     def __init__(self, process, path, page, captions):
         self.process, self.path, self.page, self.captions = process, path, page, captions
 
-    def render_image(self, t):
+    def _render_to_path(self, t) -> Path:
         data = self.page.evaluate('t => window.__STUDIO__.sampleEevee(t)', float(t)) if self.page else json.dumps({'t':t})
         self.process.stdin.write(data + '\n')
         self.process.stdin.flush()
         for line in self.process.stdout:
             if line.strip() == 'EEVEE_FRAME_READY':
-                with Image.open(self.path) as im:
-                    image = im.convert('RGB')
-                if self.captions:
-                    caption(image,self.captions,t)
-                return image
+                return self.path
             if 'Saved:' not in line:
                 print(line.rstrip(), flush=True)
         raise RuntimeError(f'Blender stopped at {t:.3f}s (exit {self.process.wait()})')
+
+    def render_image(self, t):
+        path = self._render_to_path(t)
+        with Image.open(path) as im:
+            image = im.convert('RGB')
+        if self.captions:
+            caption(image,self.captions,t)
+        return image
+
+    def save_png(self, t, target_path: Path) -> None:
+        """Write frame PNG atomically, skipping PIL decode/re-encode when no captions are burned."""
+        target_path = Path(target_path)
+        tmp_path = target_path.with_suffix('.png.tmp')
+        if self.captions:
+            self.render_image(t).save(tmp_path, format='PNG', compress_level=1)
+        else:
+            src_path = self._render_to_path(t)
+            shutil.copyfile(src_path, tmp_path)
+        tmp_path.replace(target_path)
 
     def render_rgb_bytes(self,t):
         return self.render_image(t).tobytes()
