@@ -79,7 +79,73 @@ def build_storyboard_sheet(capture_fn, ep, *, aspect: str = '9:16') -> tuple[Ima
     return sheet, frame0
 
 
-def run(story, preview, scored=False, aspect='9:16', no_captions=False, clean_only=False):
+def render_frame_sequence(
+    session,
+    frames_dir: Path,
+    total: int,
+    *,
+    resume: bool = False,
+    frame_range: tuple[int, int] | None = None,
+) -> int:
+    """Render frames atomically as PNGs, supporting --resume and targeted [start, end) retakes."""
+    frames_dir = Path(frames_dir)
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    if frame_range is not None:
+        start_idx = max(0, int(frame_range[0]))
+        end_idx = min(int(total), int(frame_range[1]))
+    else:
+        start_idx, end_idx = 0, int(total)
+    rendered = 0
+    for frame in range(start_idx, end_idx):
+        target_path = frames_dir / f'frame_{frame:06d}.png'
+        if resume and frame_range is None and target_path.is_file() and target_path.stat().st_size > 0:
+            continue
+        img = session.render_image(frame / FPS)
+        tmp_path = target_path.with_suffix('.png.tmp')
+        img.save(tmp_path, format='PNG', compress_level=1)
+        tmp_path.replace(target_path)
+        rendered += 1
+        if (frame + 1) % 300 == 0:
+            print(f'{frame + 1}/{total}', flush=True)
+    return rendered
+
+
+def encode_frame_sequence(
+    story: str,
+    frames_dir: Path,
+    size: tuple[int, int],
+    total: int,
+    *,
+    scored: bool = False,
+    aspect: str = '9:16',
+    clean_only: bool = False,
+) -> None:
+    """Encode a complete PNG frame sequence in frames_dir into final MP4 outputs."""
+    frames_dir = Path(frames_dir)
+    missing = [i for i in range(total) if not (frames_dir / f'frame_{i:06d}.png').is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f'{frames_dir}: missing {len(missing)} frame(s) (first missing: {missing[0]:06d}).'
+        )
+    with movie(story, *size, scored=scored, aspect=aspect, clean_only=clean_only) as write:
+        for frame in range(total):
+            with Image.open(frames_dir / f'frame_{frame:06d}.png') as im:
+                write(im.convert('RGB').tobytes())
+
+
+def run(
+    story,
+    preview,
+    scored=False,
+    aspect='9:16',
+    no_captions=False,
+    clean_only=False,
+    resume=False,
+    frames_dir=None,
+    frame_range=None,
+    no_encode=False,
+    encode_only=False,
+):
     ep = get_episode(story)
     ep.validate_script()
     target = review_dir(story)
@@ -90,6 +156,18 @@ def run(story, preview, scored=False, aspect='9:16', no_captions=False, clean_on
     else:
         size = (720, 1280) if preview else (1080, 1920)
 
+    total = ep.duration * FPS
+    use_sequence = bool(resume or frames_dir is not None or frame_range is not None or no_encode or encode_only)
+    seq_dir = Path(frames_dir) if frames_dir is not None else (
+        Path(__file__).resolve().parents[1] / 'work' / 'frames' / f"{story}-{aspect.replace(':', 'x')}"
+    )
+
+    if encode_only:
+        encode_frame_sequence(story, seq_dir, size, total, scored=scored, aspect=aspect, clean_only=clean_only)
+        record_render(story, preview=False)
+        print(f'{story} ({aspect}) encoded from {seq_dir} in {perf_counter() - start:.1f}s')
+        return
+
     captions_data = None if no_captions else load_captions(story)
     capture = {'eevee': render_session, 'three': ThreeSession}[ep.renderer]
     with capture(ep.scene_module, *size, style=ep.style, captions_data=captions_data) as session:
@@ -99,15 +177,26 @@ def run(story, preview, scored=False, aspect='9:16', no_captions=False, clean_on
             board_name = 'storyboard-16x9.jpg' if aspect == '16:9' else 'storyboard.jpg'
             frame0.save(target / hook_name)
             sheet.save(target / board_name, quality=95, subsampling=0)
+        elif use_sequence:
+            rendered = render_frame_sequence(
+                session,
+                seq_dir,
+                total,
+                resume=resume,
+                frame_range=tuple(frame_range) if frame_range is not None else None,
+            )
+            print(f'{story} ({aspect}) rendered {rendered} frame(s) into {seq_dir}', flush=True)
         else:
-            total = ep.duration * FPS
             with movie(story, *size, scored=scored, aspect=aspect, clean_only=clean_only) as write:
                 for frame in range(total):
                     write(session.render_rgb_bytes(frame / FPS))
                     if (frame + 1) % 300 == 0:
                         print(f'{frame + 1}/{total}', flush=True)
 
-    record_render(story, preview=preview)
+    if not preview and use_sequence and not no_encode:
+        encode_frame_sequence(story, seq_dir, size, total, scored=scored, aspect=aspect, clean_only=clean_only)
+    if not no_encode or preview:
+        record_render(story, preview=preview)
     print(f'{story} ({aspect}) completed in {perf_counter() - start:.1f}s')
 
 
@@ -119,6 +208,14 @@ if __name__ == '__main__':
     args.add_argument('--aspect', choices=('9:16', '16:9'), default='9:16', help='output aspect ratio (default 9:16)')
     args.add_argument('--no-captions', action='store_true', help='omit burned-in punch captions (useful for 16:9 masters)')
     args.add_argument('--clean', action='store_true', help='in 16:9 mode, use voice+foley clean.wav instead of mix.wav')
+    args.add_argument('--resume', action='store_true', help='render to resumable PNG sequence and skip completed frames')
+    args.add_argument('--frames-dir', type=Path, default=None, help='override PNG frame cache directory')
+    args.add_argument('--range', dest='frame_range', nargs=2, type=int, metavar=('START', 'END'), default=None,
+                      help='re-render only frame indices [START, END) into the frame cache')
+    args.add_argument('--no-encode', action='store_true', help='write PNG frames only without encoding MP4')
+    args.add_argument('--encode-only', action='store_true', help='encode existing PNG frame cache into MP4 without Blender')
     cli = args.parse_args()
     run(cli.story, cli.preview, scored=cli.scored, aspect=cli.aspect,
-        no_captions=cli.no_captions, clean_only=cli.clean)
+        no_captions=cli.no_captions, clean_only=cli.clean,
+        resume=cli.resume, frames_dir=cli.frames_dir, frame_range=cli.frame_range,
+        no_encode=cli.no_encode, encode_only=cli.encode_only)

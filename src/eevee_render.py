@@ -8,10 +8,74 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+import time
+
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _lock_nonblocking(fh) -> bool:
+    if os.name == 'nt':
+        fh.seek(0)
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock(fh) -> None:
+    if os.name == 'nt':
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
+def blender_slot(max_workers: int | None = None, lock_dir: Path | None = None, poll_interval: float = 0.25):
+    """Acquire one cross-process Blender render slot (default max 2 via STUDIO_MAX_BLENDER)."""
+    cap = max(1, int(max_workers if max_workers is not None else os.environ.get('STUDIO_MAX_BLENDER', '2')))
+    directory = Path(lock_dir) if lock_dir is not None else (ROOT / 'work' / '.locks')
+    directory.mkdir(parents=True, exist_ok=True)
+    waiting_logged = False
+    while True:
+        for slot in range(cap):
+            lock_path = directory / f'blender-slot-{slot}.lock'
+            fh = open(lock_path, 'a+b')
+            try:
+                fh.seek(0, os.SEEK_END)
+                if fh.tell() == 0:
+                    fh.write(b' ')
+                    fh.flush()
+                if _lock_nonblocking(fh):
+                    try:
+                        yield slot
+                    finally:
+                        try:
+                            _unlock(fh)
+                        finally:
+                            fh.close()
+                    return
+                fh.close()
+            except Exception:
+                fh.close()
+                raise
+        if not waiting_logged:
+            print(f'[eevee_render] All {cap} Blender slot(s) busy; waiting...', flush=True)
+            waiting_logged = True
+        time.sleep(poll_interval)
 
 
 def blender_binary():
@@ -96,6 +160,7 @@ def render_session(scene_module, width, height, *, style='roblox', captions_data
         command = [blender_binary(), '-b', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1',
                    '-P', str(worker), '--', str(scene), str(folder), str(width), str(height)]
         print('Production renderer: Blender EEVEE', flush=True)
+        stack.enter_context(blender_slot())
         with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                               text=True,encoding='utf-8',errors='replace') as process:
             try:

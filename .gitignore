@@ -24,9 +24,6 @@
 !/.agents/skills/daily-autonomous-loop/SKILL.md
 !/.agents/skills/lowpoly-analog-horror/
 !/.agents/skills/lowpoly-analog-horror/SKILL.md
-!/.agents/skills/ponytail/
-!/.agents/skills/ponytail/SKILL.md
-!/.agents/skills/ponytail/LICENSE
 !/.agents/skills/directing-craft/
 !/.agents/skills/directing-craft/SKILL.md
 !/.agents/skills/directing-craft/LICENSE
@@ -150,6 +147,7 @@
 !/tests/test_review_ui.py
 !/tests/review_fixture.py
 !/tests/test_social_upload.py
+!/tests/test_pipeline_upgrades.py
 !/src/roblox_motion.luau
 !/src/roblox_studio_mcp.cmd
 !/src/roblox_studio_mcp.py

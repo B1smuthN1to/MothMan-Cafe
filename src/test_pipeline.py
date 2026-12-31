@@ -12,6 +12,7 @@ from review_store import read_json, write_json
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PIPELINE_DIR = ROOT / 'work' / 'test-pipeline'
 VIRAL_PASS_SCORE = 81
+STANDOUT_TARGET_SCORE = 90
 SWIPE_CUTOFF = 60
 DEFAULT_VARIANT_COUNT = 8
 RUBRIC_KEYS = ('scroll_stop', 'hook_punch', 'pacing_resets', 'phone_clarity', 'payoff_rewatch')
@@ -63,6 +64,16 @@ def _run_path(slug: str, pipeline_dir: Path) -> Path:
 def _verdict(score: int) -> str:
     if score >= VIRAL_PASS_SCORE:
         return 'VIRAL_CANDIDATE'
+    if score >= SWIPE_CUTOFF:
+        return 'REVISE'
+    return 'SWIPE_PAST'
+
+
+def _score_band(score: int) -> str:
+    if score >= STANDOUT_TARGET_SCORE:
+        return 'STANDOUT_TARGET'
+    if score >= VIRAL_PASS_SCORE:
+        return 'PASSABLE_FLOOR'
     if score >= SWIPE_CUTOFF:
         return 'REVISE'
     return 'SWIPE_PAST'
@@ -157,6 +168,7 @@ def create_run(
                 'frame1_path': '',
                 'pacing_notes': '',
                 'voice_plan': '',
+                'creative_bet': '',
                 'script_approved': False,
                 'script_note': '',
                 'review': None,
@@ -187,6 +199,7 @@ def update_variant(
     frame1_path: str | None = None,
     pacing_notes: str | None = None,
     voice_plan: str | None = None,
+    creative_bet: str | None = None,
     pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
 ) -> dict:
     run = load_run(slug, pipeline_dir=pipeline_dir)
@@ -203,6 +216,8 @@ def update_variant(
         var['pacing_notes'] = _clean_text(pacing_notes, 300)
     if voice_plan is not None:
         var['voice_plan'] = _clean_text(voice_plan, 220)
+    if creative_bet is not None:
+        var['creative_bet'] = _clean_text(creative_bet, 240)
     now = _now_iso()
     var['updated_at'] = now
     run['updated_at'] = now
@@ -247,6 +262,7 @@ def score_variant(
         'scores': scores,
         'total_score': total,
         'verdict': _verdict(total),
+        'band': _score_band(total),
         'note': _clean_text(verdict_note, 400),
         'reviewed_at': now,
     }
@@ -287,12 +303,17 @@ def promote_winner(
     run['winner_id'] = target_id
     run['status'] = 'promoted'
     run['updated_at'] = now
+    score = int(review['total_score'])
+    band = _score_band(score)
     winner = {
         'slug': run['slug'],
         'niche': run['niche'],
         'concept': run['concept'],
         'promoted_at': now,
-        'forced': bool(force and int(review['total_score']) < VIRAL_PASS_SCORE),
+        'forced': bool(force and score < VIRAL_PASS_SCORE),
+        'band': band,
+        'standout_target': score >= STANDOUT_TARGET_SCORE,
+        'creative_bet': str(var.get('creative_bet') or ''),
         'variant': var,
         'next_step': 'Full production to review/<slug>/ only (never auto-approve or auto-publish).',
     }
@@ -591,6 +612,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_upd.add_argument('--frame1', default=None)
     p_upd.add_argument('--notes', default=None)
     p_upd.add_argument('--voice-plan', default=None)
+    p_upd.add_argument('--creative-bet', default=None)
 
     p_sc = sub.add_parser('score', help='Record a TikTok Brain Rotter scorecard for a variant')
     p_sc.add_argument('--slug', required=True)
@@ -670,6 +692,7 @@ def main(argv: list[str] | None = None) -> int:
             frame1_path=args.frame1,
             pacing_notes=args.notes,
             voice_plan=args.voice_plan,
+            creative_bet=args.creative_bet,
             pipeline_dir=args.dir,
         )
         print(f"Updated variant {args.variant.upper()} on '{args.slug}'.")
@@ -694,6 +717,9 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == 'promote':
         res = promote_winner(args.slug, args.variant, force=args.force, pipeline_dir=args.dir)
         print(f"Promoted {res['run']['slug']} winner: Variant {res['run']['winner_id']} -> winner.json")
+        if not res['winner']['standout_target']:
+            score = res['winner']['variant']['review']['total_score']
+            print(f"NOTE: Winner scored {score}/100 ({res['winner']['band']}, below 90+ standout target).")
         return 0
     if cmd == 'prompt-variants':
         print(build_variants_prompt(args.slug, pipeline_dir=args.dir))
