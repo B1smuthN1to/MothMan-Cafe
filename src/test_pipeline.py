@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+from statistics import median
 
 import creative_guidance
 from review_store import read_json, write_json
@@ -16,6 +17,9 @@ VIRAL_PASS_SCORE = 81
 STANDOUT_TARGET_SCORE = 90
 BLUE_ELITE_SCORE = 95
 SCRIPT_BLUE_TARGET = BLUE_ELITE_SCORE
+SCRIPT_FLOOR = 85
+JUDGE_READERS = 5
+TIE_MARGIN = 4
 MAX_SCRIPT_EDITS = 3
 MAX_IDEA_CYCLES = 3
 IDEA_COUNT = 8
@@ -235,7 +239,10 @@ def update_variant(
     if hook is not None:
         var['hook'] = _clean_text(hook, 260)
     if script_summary is not None:
-        var['script_summary'] = _clean_text(script_summary, 500)
+        text = _clean_text(script_summary, None)
+        if text != var.get('script_summary'):
+            var.update(rule_check='', script_score=None, script_band='', script_tier_color='')
+        var['script_summary'] = text
     if storyboard_path is not None:
         var['storyboard_path'] = _clean_text(storyboard_path, 300)
     if frame1_path is not None:
@@ -356,6 +363,35 @@ def promote_winner(
     return {'run': run, 'winner': winner}
 
 
+def record_rule_check(
+    slug: str,
+    item_id: str,
+    result: str,
+    *,
+    note: str = '',
+    pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
+) -> dict:
+    """Record the pass/fail logic result for an idea (I1-I8) or a script variant (A-J)."""
+    verdict = str(result).strip().lower()
+    if verdict not in ('pass', 'fail'):
+        raise ValueError(f"Rule check result must be 'pass' or 'fail', got {result!r}.")
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    target = str(item_id).strip().upper()
+    item = next((i for i in run.get('ideas') or [] if str(i.get('id') or '').upper() == target), None)
+    if item is None:
+        item = _find_variant(run, target)
+    item['rule_check'] = verdict
+    item['rule_note'] = _clean_text(note, None)
+    run['updated_at'] = _now_iso()
+    write_json(_run_path(run['slug'], pipeline_dir), run)
+    return run
+
+
+def _require_rule_pass(item: dict) -> None:
+    if item.get('rule_check') != 'pass':
+        raise ValueError(f"{item.get('id')} has no passing rule check. Run prompt-rule-check, then record-rule-check.")
+
+
 def approve_scripts(
     slug: str,
     variant_ids: list[str] | str,
@@ -378,6 +414,9 @@ def approve_scripts(
     missing = [vid for vid in selected if vid not in valid_ids]
     if missing:
         raise KeyError(f"Variant(s) not found in run {run['slug']!r}: {', '.join(missing)}")
+    for v in run.get('variants') or []:
+        if v['id'] in selected:
+            _require_rule_pass(v)
     clean_note = _clean_text(note, 320)
     clean_reviewer = _clean_text(reviewer, 60) or 'Screenplay Judge'
     now = _now_iso()
@@ -501,6 +540,7 @@ def select_idea(
     for i in ideas:
         i['selected'] = (i is match)
     run['ideas'] = ideas
+    _require_rule_pass(match)
     run['selected_idea'] = dict(match)
     run['concept'] = ': '.join(filter(None, (match['title'], match.get('premise'))))
     if match.get('twist'):
@@ -526,12 +566,13 @@ def score_script(
     reviewer: str = 'Screenplay Judge',
     pipeline_dir: Path = DEFAULT_PIPELINE_DIR,
 ) -> dict:
-    """Grade one script/screenplay version on 0-100 aiming for 95+ BLUE (max 3 edits -> scrap idea)."""
-    val = int(score)
+    """Grade one script version: goal 95+, floor 85 once edits run out. Pass five scores to use the median."""
+    val = int(median(score)) if isinstance(score, (list, tuple)) else int(score)
     if not 0 <= val <= 100:
         raise ValueError(f'Script score must be between 0 and 100, got {val}.')
     run = load_run(slug, pipeline_dir=pipeline_dir)
     var = _find_variant(run, variant_id)
+    _require_rule_pass(var)
     now = _now_iso()
     var['script_score'] = val
     var['script_band'] = _score_band(val)
@@ -543,11 +584,11 @@ def score_script(
     if advance_round:
         run['script_edit_round'] = int(run.get('script_edit_round', 0)) + 1
 
-    scores = [int(v['script_score']) for v in (run.get('variants') or []) if v.get('script_score') is not None]
+    scores = [int(v['script_score']) for v in (run.get('variants') or []) if v.get('script_score') is not None and v.get('rule_check') == 'pass']
     best = max(scores) if scores else val
     rounds = int(run.get('script_edit_round', 0))
     cycle = int(run.get('idea_cycle', 1))
-    if best >= SCRIPT_BLUE_TARGET:
+    if best >= SCRIPT_BLUE_TARGET or (rounds >= MAX_SCRIPT_EDITS and best >= SCRIPT_FLOOR):
         run['script_gate_passed'] = True
         decision = {
             'action': 'advance_to_storyboards',
@@ -582,7 +623,7 @@ def score_script(
     write_json(_run_path(run['slug'], pipeline_dir), run)
     if pipeline_dir == DEFAULT_PIPELINE_DIR:
         if decision['action'] == 'advance_to_storyboards':
-            _report(run['slug'], 'script_95', 'done', f"Script cleared {best}/100 (BLUE 95+)", tier='balanced', checkpoint=('script_95', f"{var['id']} ({best}/100)"))
+            _report(run['slug'], 'script_95', 'done', f"Script cleared {best}/100 (goal {SCRIPT_BLUE_TARGET}, floor {SCRIPT_FLOOR})", tier='balanced', checkpoint=('script_95', f"{var['id']} ({best}/100)"))
         else:
             _report(run['slug'], 'screenplay_judge', 'running', f"Script {var['id']}: {val}/100 (edit {rounds}/{MAX_SCRIPT_EDITS} -> {decision['action']})")
     return {'run': run, 'decision': decision}
@@ -597,7 +638,7 @@ def scrap_idea(
     """Archive a failed idea after 3 edits below 95 and reset back to the 8-Idea Concept Tournament."""
     run = load_run(slug, pipeline_dir=pipeline_dir)
     now = _now_iso()
-    scores = [int(v['script_score']) for v in (run.get('variants') or []) if v.get('script_score') is not None]
+    scores = [int(v['script_score']) for v in (run.get('variants') or []) if v.get('script_score') is not None and v.get('rule_check') == 'pass']
     best = max(scores) if scores else None
     sel = run.get('selected_idea') if isinstance(run.get('selected_idea'), dict) else {}
     scrapped = list(run.get('scrapped_ideas') or [])
@@ -607,7 +648,7 @@ def scrap_idea(
         'premise': sel.get('premise') or '',
         'best_script_score': best,
         'edit_rounds': int(run.get('script_edit_round', 0)),
-        'reason': _clean_text(reason, 280) or f'Could not reach {SCRIPT_BLUE_TARGET}+ within {MAX_SCRIPT_EDITS} script edits.',
+        'reason': _clean_text(reason, 280) or f'No passing script reached {SCRIPT_FLOOR} within {MAX_SCRIPT_EDITS} script edits.',
         'scrapped_at': now,
     })
     run['scrapped_ideas'] = scrapped
@@ -674,10 +715,31 @@ def build_idea_test_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_D
         '',
         'Save all 8 ideas to a JSON file and register them with:',
         f'`studio.cmd src/test_pipeline.py record-ideas --slug {run["slug"]} --file work/test-pipeline/{run["slug"]}/ideas-c{cycle}.json`',
+        f'Before judging, run `studio.cmd src/test_pipeline.py prompt-rule-check --slug {run["slug"]}` in a fresh context on a different model. Repair or replace every failed idea, then run `record-ideas` again.',
         creative_guidance.IDEA_REPAIR,
         f'Then run the blind Concept Judge: `studio.cmd src/test_pipeline.py prompt-idea-judge --slug {run["slug"]}`',
     ])
     lines.extend(['', creative_guidance.EVIDENCE])
+    return '\n'.join(lines)
+
+
+def build_rule_check_prompt(slug: str, *, scripts: bool = False, pipeline_dir: Path = DEFAULT_PIPELINE_DIR) -> str:
+    """Build the fresh-context logic check for raw ideas, or for scripts before each script judging."""
+    run = load_run(slug, pipeline_dir=pipeline_dir)
+    lines = [f"# Rule Check ({run['slug']})", creative_guidance.RULE_CHECK, '', '## Stories']
+    if scripts:
+        shortlist = run.get('script_shortlist') or []
+        for v in run.get('variants') or []:
+            if v.get('script_summary') and (not shortlist or v['id'] in shortlist):
+                lines.append(f"- **{v['id']}**: {v['script_summary']}")
+    else:
+        for i in run.get('ideas') or []:
+            lines.append(f"- **{i['id']} - {i['title']}**: {i.get('premise', '')} | outcome={i.get('twist', '')}")
+    lines.extend([
+        '',
+        'Return one line per story: ID, PASS or FAIL, and for a FAIL the exact hole and the smallest repair.',
+        f'Producer: record each result with `studio.cmd src/test_pipeline.py record-rule-check --slug {run["slug"]} --id <ID> --result pass|fail --note "<hole>"`. A script gets two repairs; drop it after the second failed recheck.',
+    ])
     return '\n'.join(lines)
 
 
@@ -695,10 +757,7 @@ def build_idea_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_
         '3. **Payoff Strength (0-25):** Earned outcome that makes viewers comment, argue, or rewatch?',
         '4. **Originality & Anti-Fatigue (0-25):** Distinct from recent channel posts and every scrapped idea?',
         '',
-        '## Hard Logic & Coherence Kill-Switch (cap score at <= 50/100 if ANY fail)',
-        '- A cold viewer must be able to explain **what is happening, why the threat exists, and how the ending follows from the setup** in 2 plain sentences (no vague spooky vibes or random non-sequiturs).',
-        '- Every character action must make basic human sense (no walking into obvious danger for no reason, no self-contradictory rules).',
-        '- The outcome must follow from established actions or conditions. Require an earlier clue only for a hidden reveal.',
+        'Logic is decided separately by the rule check as pass or fail. Do not cap or deduct points for logic holes.',
         '',
         '## Ideas to Judge',
     ]
@@ -712,11 +771,10 @@ def build_idea_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_
         lines.append('- (No ideas recorded yet. Run `test_pipeline.py record-ideas` first.)')
     lines.extend([
         '',
-        'For any logic cap, report the idea ID and exact contradiction or simpler safe action to the producer. '
-        'Return the scores before selection so the producer can repair and rejudge. Never select a capped idea.',
-        'Once the repair rounds are complete or no caps remain, pick ONLY the #1 winning idea and lock it with:',
+        f'Producer: run this prompt in {JUDGE_READERS} fresh contexts and use each idea\'s middle score. Treat gaps under {TIE_MARGIN} points as a tie. Select only ideas that passed the rule check.',
+        'Pick ONLY the #1 winning idea and lock it with:',
         f'`studio.cmd src/test_pipeline.py select-idea --slug {run["slug"]} --idea <I1..I8> --score <N> --note "<why #1 beat the other 7>"`',
-        f'Next, write multiple script/screenplay versions of ONLY that winning idea via `studio.cmd src/test_pipeline.py prompt-variants --slug {run["slug"]}` and grade them aiming for **`95+` BLUE (`BLUE_ELITE`)** (max {MAX_SCRIPT_EDITS} edits before auto-scrapping back to a fresh 8-Idea Test).',
+        f'Next, write multiple script/screenplay versions of ONLY that winning idea via `studio.cmd src/test_pipeline.py prompt-variants --slug {run["slug"]}` and grade them aiming for **`95+` BLUE (`BLUE_ELITE`)** with a floor of {SCRIPT_FLOOR} after {MAX_SCRIPT_EDITS} edits.',
     ])
     return '\n'.join(lines)
 
@@ -732,21 +790,26 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         'Read `.agents/skills/media-researcher/references/prose-craft.md` first for spoken-word voice, active verbs, and cadence.',
         'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` (`POSTMORTEM`, `REAL HITS`, `REAL FLOPS`, and `WIN`/`SWIPE`) and cached `work/viral-radar.json` (`story_engine` and `comment_bait` entries) before drafting to identify hook mechanics worth testing.',
         '',
-        '**Stage 1 (text-only, NO visual storyboards or renders yet):** Draft distinct script hooks, outlines, and a compact **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window) for each variant:',
+        '**Stage 1 (text-only, NO visual storyboards or renders yet):** Draft distinct script hooks, full narrations, and a compact **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window) for each variant:',
     ]
     for v in run['variants']:
         lines.append(
             f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, **story engine** "
             '(what changes, who acts and what the choice costs - '
-            'never recycle generic "creature knocks on door / weird rule in town" setups), and earned payoff.'
+            'never recycle a generic "creature knocks on door" setup), and earned payoff.'
         )
     lines.extend([
         '',
         'Assign a deliberate, story-matched `--voice-plan` across variants instead of reusing `classic` on every one '
         '(vary Kokoro `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs).',
         '',
+        creative_guidance.SCRIPT_SHAPE,
+        'Put the whole narration in `--summary`.',
+        '',
         'Register each text draft with:',
         f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <{vid_list}> --hook "..." --summary "..." --voice-plan "..."`',
+        '',
+        f'First run `studio.cmd src/test_pipeline.py prompt-rule-check --slug {run["slug"]} --scripts` in a fresh context on a different model. Repair every failed script and update it before judging.',
         '',
         f'Then run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug {run["slug"]}`) to approve ONLY the **Top 3 screenplays** (`approve-scripts`), run the heavy-tier **Prose & Hook Doctor** (`studio.cmd src/test_pipeline.py prompt-prose-doctor --slug {run["slug"]}`) on those Top 3 **before** storyboarding, and build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3 for the Brain Rotter.',
         '',
@@ -765,8 +828,8 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         f"# Screenplay Judge - Stage 1 Text Gate ({run['slug']} | niche: {run['niche']} | idea cycle {cycle}/{MAX_IDEA_CYCLES} | edit {rounds}/{MAX_SCRIPT_EDITS})",
         creative_guidance.JUDGING,
         '**Isolation rule:** Run in a **fresh context** with zero writer reasoning or prior draft chat. Judge only the text below.',
-        f'**Target:** Grade every script version 0-100 aiming for **`{SCRIPT_BLUE_TARGET}+` BLUE (`BLUE_ELITE`)**. Do NOT pass weak `80-89` scripts into storyboards or Blender.',
-        f'**Auto-Scrap Rule (no permission prompts):** If the best script scores `< {SCRIPT_BLUE_TARGET}` and edits `< {MAX_SCRIPT_EDITS}`, apply Prose & Hook Doctor + surgical edits and re-score (`--advance-round`). If it STILL cannot reach `{SCRIPT_BLUE_TARGET}+` after **{MAX_SCRIPT_EDITS} edits**, run `scrap-idea` immediately and loop straight back to a fresh **8-Idea Concept Tournament**.',
+        f'**Target:** Grade every script version 0-100 aiming for **`{SCRIPT_BLUE_TARGET}+` BLUE (`BLUE_ELITE`)**. Keep editing while edits remain. After {MAX_SCRIPT_EDITS} edits, {SCRIPT_FLOOR} is the lowest score that may move to storyboards.',
+        f'**Auto-Scrap Rule (no permission prompts):** While edits remain and the best script is `< {SCRIPT_BLUE_TARGET}`, apply Prose & Hook Doctor + surgical edits, rerun the rule check and re-score (`--advance-round`). After **{MAX_SCRIPT_EDITS} edits**, advance the best passing script if it scores `{SCRIPT_FLOOR}+`. Otherwise run `scrap-idea` and return to a fresh **8-Idea Concept Tournament**.',
         '',
         '## Scripts to Evaluate',
     ]
@@ -778,23 +841,19 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         )
     lines.extend([
         '',
-        '## Check each script on 4 gates',
+        '## Check each script on 3 gates',
         '1. **5-second clarity:** Can a first-time viewer repeat the rule or stake in one plain breath?',
-        '2. **Causal chain & payoff:** Does every beat cause the next, and does the ending resolve the central tension?',
-        '3. **5-second drop-off risk map:** Flag any flat 5-second stretch with no tension or visual reset.',
-        '4. **Spoken prose hygiene (Rule 8 + AI-slop gate):** Natural human speech, straight quotes, zero AI-slop filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), zero `"wasn\'t X, it was Y"` binary contrasts, zero flat monotone sentence cadence, zero summary moral endings, and reject cliche monster-knock premises before storyboarding.',
+        '2. **5-second drop-off risk map:** Flag any flat 5-second stretch with no tension or visual reset.',
+        '3. **Spoken prose hygiene (Rule 8 + AI-slop gate):** Natural human speech, straight quotes, zero AI-slop filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), zero `"wasn\'t X, it was Y"` binary contrasts, zero flat monotone sentence cadence, zero summary moral endings, and reject cliche monster-knock premises before storyboarding.',
         '',
-        '## Hard Logic & Coherence Kill-Switch (cap score at <= 50/100 -> REVISE/SCRAP if ANY fail)',
-        '- A cold viewer must be able to explain **what is happening, why the threat exists, and how the ending follows from the setup** in 2 plain sentences.',
-        '- Every character choice obeys basic human logic with zero self-contradictory rules or unexplained spooky events.',
-        '- The outcome follows from established actions or conditions. A hidden reveal needs prior setup.',
+        'Logic is decided separately by the rule check as pass or fail. Do not cap or deduct points for logic holes.',
         '',
-        'Record the best script scores (pass `--advance-round` on the final score of each edit pass):',
-        f'`studio.cmd src/test_pipeline.py score-script --slug {run["slug"]} --variant <ID> --score <0-100> --note "<tight critique>" --advance-round`',
+        f'Producer: run this prompt in {JUDGE_READERS} fresh contexts. Record all five scores per script and the code takes the middle one. Treat gaps under {TIE_MARGIN} points as a tie. Pass `--advance-round` on the final script of each edit pass:',
+        f'`studio.cmd src/test_pipeline.py score-script --slug {run["slug"]} --variant <ID> --score <n1> <n2> <n3> <n4> <n5> --note "<tight critique>" --advance-round`',
         '',
-        f'- **If `{SCRIPT_BLUE_TARGET}+` (BLUE_ELITE):** Approve the **Top 3** screenplays with `studio.cmd src/test_pipeline.py approve-scripts --slug {run["slug"]} --variants A,C,H --note "<why these 3 won>"`, then run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug {run["slug"]}` and move to storyboards + Brain Rotter.',
+        f'- **If `{SCRIPT_BLUE_TARGET}+`, or `{SCRIPT_FLOOR}+` once edits run out:** Approve the **Top 3** screenplays with `studio.cmd src/test_pipeline.py approve-scripts --slug {run["slug"]} --variants A,C,H --note "<why these 3 won>"`, then run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug {run["slug"]}` and move to storyboards + Brain Rotter.',
         f'- **If `< {SCRIPT_BLUE_TARGET}` and edits `< {MAX_SCRIPT_EDITS}`:** Run Prose & Hook Doctor (`prompt-prose-doctor`) to push up the weak beats and re-score.',
-        f'- **If `< {SCRIPT_BLUE_TARGET}` after `{MAX_SCRIPT_EDITS}` edits:** Run `studio.cmd src/test_pipeline.py scrap-idea --slug {run["slug"]} --reason "<why it stalled>"` and return to `prompt-idea-test`.',
+        f'- **If `< {SCRIPT_FLOOR}` after `{MAX_SCRIPT_EDITS}` edits:** Run `studio.cmd src/test_pipeline.py scrap-idea --slug {run["slug"]} --reason "<why it stalled>"` and return to `prompt-idea-test`.',
     ])
     return '\n'.join(lines)
 
@@ -910,6 +969,8 @@ def build_prose_doctor_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         ])
     lines.extend([
         '',
+        creative_guidance.SCRIPT_SHAPE,
+        '',
         '## 5-Point Spoken-Word Punch-Up Checklist (apply to each shortlisted script)',
         '1. **Opening 10 words:** Cut throat-clearing; hook immediately in plain spoken voice.',
         '2. **Kill AI tells:** Remove filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), `"wasn\'t X, it was Y"` crutches, and summary morals.',
@@ -920,6 +981,7 @@ def build_prose_doctor_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '## Save & Hand Off to Storyboards + Brain Rotter',
         'Update each punched-up script before building the 3 storyboards:',
         f'`studio.cmd src/test_pipeline.py update --slug {run["slug"]} --variant <ID> --hook "..." --summary "..."`',
+        f'Then run `studio.cmd src/test_pipeline.py prompt-rule-check --slug {run["slug"]} --scripts` in a fresh context on a different model. A polish pass can add a contradiction, so repair and recheck every failure first.',
         f'Then build the 3 lightweight storyboards and run `studio.cmd src/test_pipeline.py prompt-judge --slug {run["slug"]}` for the TikTok Brain Rotter (`81+`).',
         'Once the winning script is registered as an episode, verify with `studio.cmd src/check.py <ID> --strict-prose` (zero Rule 8 errors and zero prose warnings) before `studio.cmd src/audio.py <ID>`.',
     ])
@@ -1011,13 +1073,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_si.add_argument('--note', default='')
     p_si.add_argument('--reviewer', default='Idea Judge')
 
-    p_ss = sub.add_parser('score-script', help='Grade a script version on 0-100 aiming for 95+ BLUE (max 3 edits -> scrap)')
+    p_ss = sub.add_parser('score-script', help='Grade a script version on 0-100 aiming for 95+ BLUE (floor 85 after 3 edits)')
     p_ss.add_argument('--slug', required=True)
     p_ss.add_argument('--variant', required=True)
-    p_ss.add_argument('--score', required=True, type=int)
+    p_ss.add_argument('--score', required=True, type=int, nargs=JUDGE_READERS, help='One score from each of the five readers')
     p_ss.add_argument('--note', default='')
     p_ss.add_argument('--advance-round', action='store_true')
     p_ss.add_argument('--reviewer', default='Screenplay Judge')
+
+    p_rrc = sub.add_parser('record-rule-check', help='Record a pass/fail logic result for an idea or script')
+    p_rrc.add_argument('--slug', required=True)
+    p_rrc.add_argument('--id', required=True, help='Idea (I1-I8) or variant (A-J)')
+    p_rrc.add_argument('--result', required=True, choices=('pass', 'fail'))
+    p_rrc.add_argument('--note', default='')
 
     p_scr = sub.add_parser('scrap-idea', help='Archive a stalled idea and loop back to the 8-Idea Concept Tournament')
     p_scr.add_argument('--slug', required=True)
@@ -1026,6 +1094,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pit = sub.add_parser('prompt-idea-test', help='Print the Stage 0 8-Idea Concept Tournament prompt')
     p_pit.add_argument('--slug', required=True)
 
+    p_prc = sub.add_parser('prompt-rule-check', help='Print the fresh-context rule check for raw ideas')
+    p_prc.add_argument('--slug', required=True)
+    p_prc.add_argument('--scripts', action='store_true', help='Check script narrations in place of ideas')
     p_pij = sub.add_parser('prompt-idea-judge', help='Print the blind fresh-context Concept Judge prompt')
     p_pij.add_argument('--slug', required=True)
     return parser
@@ -1143,6 +1214,13 @@ def main(argv: list[str] | None = None) -> int:
         res = scrap_idea(args.slug, reason=args.reason, pipeline_dir=args.dir)
         tag = ' (MAX_IDEA_CYCLES reached)' if res['cycle_cap_reached'] else ''
         print(f"Scrapped idea on '{res['run']['slug']}'; now cycle {res['run']['idea_cycle']} status={res['run']['status']}{tag}")
+        return 0
+    if cmd == 'record-rule-check':
+        record_rule_check(args.slug, args.id, args.result, note=args.note, pipeline_dir=args.dir)
+        print(f"Rule check {args.id.upper()}: {args.result}")
+        return 0
+    if cmd == 'prompt-rule-check':
+        print(build_rule_check_prompt(args.slug, scripts=args.scripts, pipeline_dir=args.dir))
         return 0
     if cmd == 'prompt-idea-test':
         print(build_idea_test_prompt(args.slug, pipeline_dir=args.dir))

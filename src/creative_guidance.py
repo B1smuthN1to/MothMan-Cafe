@@ -20,20 +20,40 @@ LOGIC_CHECK = (
 )
 
 FIRST_DRAFT = (
-    "Build each first draft on one rule. Sentence one states a single rule, condition or event "
-    "that a child could repeat, with a picture in it. Then show people living with it in two or "
-    "three short, concrete examples that a camera can film. Give the lead one personal want or one "
-    "person to protect, and keep that competent decision easy to read. Escalate by pressing the "
-    "same rule harder. The turning action uses the rule from sentence one in a way the examples "
-    "already made possible, with no new rule, tool, procedure or measurement. The ending changes "
-    "what the first line means, costs or applies to. If blocking the obvious fix takes more than "
-    "one sentence, choose a simpler premise. Alarms, codes, controllers and step-by-step repairs "
-    "are signs the premise is carrying too much machinery. Narrate in first person or close third, "
+    "Build each first draft around a competent decision. Give the lead one personal want or one "
+    "person to protect. Split the batch in half by story shape. "
+    "Rule shape, half the ideas: build each on one rule. Sentence one states it in words a child "
+    "could repeat, with a picture in it. Two or three short, filmable examples show people living "
+    "with it. The turning action uses that same rule in a way the examples made possible, and the "
+    "ending changes what the first line means, costs or applies to. "
+    "Open shape, the other half: no magic or town rule. Start inside an event already happening, "
+    "such as a race, conflicting accounts, a negotiation, a sacrifice, a failed escape or a social "
+    "standoff. Show the problem through actions, and let an early detail or action decide the turn. "
+    "Both shapes: no new rule, tool, procedure or measurement at the turn. If blocking the obvious "
+    "fix takes more than one sentence, choose a simpler premise. Alarms, codes, controllers and "
+    "step-by-step repairs are signs of too much machinery. Narrate in first person or close third, "
     "in short spoken sentences. Aim for 120 to 180 words across premise and outcome. "
-    "Before submitting, apply the rule to every person and object in the final scene and check that "
-    "each gets the same result it did in the examples. Let the danger reach the lead where they already "
-    "are or need to be; never have them visit a threat they know about without showing why they must. "
+    "Let the danger reach the lead where they already are or need to be. "
     "Vary whether the lead wins, pays, is betrayed or makes it worse."
+)
+
+SCRIPT_SHAPE = (
+    "Write the full narration for each script, 150 to 190 words for a 61 to 75 second cut at the "
+    "studio narrator's usual pace. Line one is the rule, or the event already happening, in plain "
+    "words with a picture in it. Within the next three sentences, show it through concrete actions "
+    "a camera can film. Press the same problem harder at each beat. The turn reuses the rule, "
+    "detail or action set up early, and the last line changes how the first one reads. "
+    "Spend no words on procedure or equipment."
+)
+
+RULE_CHECK = (
+    "Act as a skeptical viewer hunting for holes. For each story, write its rule or central "
+    "constraint in one sentence. Apply it to every person and object in every scene, including the "
+    "ending, and report any that gets a different result without a shown cause. Then name the "
+    "cheapest safe action the lead could take, and say whether the story blocks it. Check what each "
+    "character knows and why they are standing where the danger is. Fail a story only for a concrete "
+    "contradiction, an easier way out, an ending that does not follow from the setup, or a character "
+    "acting against basic sense. Do not score style."
 )
 
 IDEATION = (
@@ -54,12 +74,11 @@ IDEATION = (
 )
 
 IDEA_REPAIR = (
-    "Before selection, have a fresh blind judge identify each logic cap by ID and the exact missing link "
-    "or simpler action. Save the original batch and scores separately. For capped ideas only, repair the "
-    "setup or consequence, or replace the premise if the conflict cannot survive a sensible choice. "
-    "Keep passing ideas unchanged. Save a new JSON file, run record-ideas again and send only the revised "
-    "batch to a fresh blind judge. Allow up to two repair rounds. Exclude remaining capped ideas from "
-    "selection. If all fail, start a fresh tournament."
+    "Before selection, have a fresh reader rule-check every idea and record pass or fail. Save the "
+    "original batch separately. For failed ideas only, repair the setup or consequence, or replace the "
+    "premise if the conflict cannot survive a sensible choice. Keep passing ideas unchanged. Save a new "
+    "JSON file, run record-ideas again and rule-check the revised batch. Allow up to two repair rounds. "
+    "Exclude remaining failures from judging and selection. If all fail, start a fresh tournament."
 )
 
 JUDGING = (

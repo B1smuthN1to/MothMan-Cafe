@@ -567,7 +567,7 @@ _STAGE_INSTRUCTIONS = {
         'Run Stage 0 **8-Idea Concept Tournament** first (`test_pipeline.py prompt-idea-test` -> `record-ideas` -> blind `prompt-idea-judge` -> `select-idea`) '
         'so only the strongest distinct premise advances. Then write multiple script/screenplay versions using `.agents/skills/media-researcher/references/prose-craft.md`, '
         'polish with Prose & Hook Doctor, and grade via `score-script --advance-round` aiming for **95+ BLUE (`BLUE_ELITE`)**. '
-        'If it cannot reach 95+ within **3 edits**, run `scrap-idea` automatically and return to the 8-Idea Test (max 3 cycles). '
+        'Rule-check ideas and scripts as pass/fail and score with five fresh readers. After **3 edits** advance the best passing script at 85+, else run `scrap-idea` and return to the 8-Idea Test (max 3 cycles). '
         'Run `studio.cmd src/check.py <ID> --strict-prose`, synthesize audio via `studio.cmd src/audio.py <ID>`, and verify `check.py <ID> --audio`. '
         'Do not create 3D scenes or render.'
     ),

@@ -101,7 +101,10 @@ class TestPipelineTests(unittest.TestCase):
             self.assertIn('approve-scripts', sj_prompt)
             self.assertIn('filter verbs', sj_prompt)
             self.assertIn("wasn't X, it was Y", sj_prompt)
-            self.assertIn('Hard Logic & Coherence Kill-Switch', sj_prompt)
+            self.assertNotIn('Kill-Switch', sj_prompt)
+            self.assertIn('5 fresh contexts', sj_prompt)
+            for vid in 'BCH':
+                test_pipeline.record_rule_check('pier-test', vid, 'pass', pipeline_dir=pdir)
 
             shortlisted = test_pipeline.approve_scripts(
                 'pier-test', ['B', 'C', 'H'], note='Sharpest stakes and twists.', pipeline_dir=pdir,
@@ -248,6 +251,8 @@ class TestPipelineTests(unittest.TestCase):
             self.assertEqual([c.args[1:3] for c in beat.call_args_list], [('script', 'running'), ('storyboard_judge', 'done'), ('render_critic', 'running')])
             self.assertIn('87/100', beat.call_args_list[1].kwargs['note'])
 
+            for vid in 'ABC':
+                test_pipeline.record_rule_check('pier-test', vid, 'pass', **kw)
             test_pipeline.approve_scripts('pier-test', 'A,B,C', **kw)
             test_pipeline.promote_winner('pier-test', 'A', **kw)
             self.assertEqual([c.args[1:3] for c in stage.call_args_list], [('scripts_top3', 'done'), ('winner_81', 'done')])
@@ -260,8 +265,8 @@ class TestPipelineTests(unittest.TestCase):
                           test_pipeline.build_prose_doctor_prompt):
                 self.assertIn('simplest safe alternative', build('logic', **kw))
             judge = test_pipeline.build_idea_judge_prompt('logic', **kw)
-            self.assertIn('cap score at <= 50', judge)
-            self.assertIn('Never select a capped idea', judge)
+            self.assertIn('Do not cap or deduct points for logic holes', judge)
+            self.assertIn('Select only ideas that passed the rule check', judge)
             draft = test_pipeline.build_idea_test_prompt('logic', **kw)
             self.assertIn('Keep passing ideas unchanged', draft)
             self.assertIn('competent decision', draft)
@@ -269,6 +274,22 @@ class TestPipelineTests(unittest.TestCase):
             self.assertNotIn('1-2 lines', draft)
             self.assertNotIn('competent decision', judge)
             self.assertNotIn('simplest safe alternative', judge)
+
+    def test_scripts_keep_full_narration_and_rule_check_precedes_judge(self):
+        with TemporaryDirectory() as tmp:
+            kw = {'pipeline_dir': Path(tmp)}
+            test_pipeline.create_run('shape', **kw)
+            test_pipeline.record_ideas('shape', [{'title': 'T', 'premise': 'P', 'twist': 'E'}], **kw)
+            self.assertIn('P | outcome=E', test_pipeline.build_rule_check_prompt('shape', **kw))
+            self.assertIn('prompt-rule-check', test_pipeline.build_idea_test_prompt('shape', **kw))
+            for build in (test_pipeline.build_variants_prompt, test_pipeline.build_prose_doctor_prompt):
+                self.assertIn('full narration', build('shape', **kw))
+            narration = 'word ' * 200 + 'end'
+            test_pipeline.update_variant('shape', 'A', script_summary=narration, **kw)
+            self.assertIn(narration, test_pipeline.build_script_judge_prompt('shape', **kw))
+            self.assertIn(narration, test_pipeline.build_rule_check_prompt('shape', scripts=True, **kw))
+            for build in (test_pipeline.build_variants_prompt, test_pipeline.build_prose_doctor_prompt):
+                self.assertIn('--scripts', build('shape', **kw))
 
     def test_full_idea_survives_judging_and_script_handoff(self):
         with TemporaryDirectory() as tmp:
@@ -280,6 +301,7 @@ class TestPipelineTests(unittest.TestCase):
             packet = test_pipeline.build_idea_judge_prompt('long-idea', **kw)
             for value in idea.values():
                 self.assertIn(value, packet)
+            test_pipeline.record_rule_check('long-idea', 'I1', 'pass', **kw)
             test_pipeline.select_idea('long-idea', 'I1', **kw)
             script = test_pipeline.build_variants_prompt('long-idea', **kw)
             self.assertIn(idea['premise'], script)
@@ -302,32 +324,39 @@ class TestPipelineTests(unittest.TestCase):
             ij_prompt = test_pipeline.build_idea_judge_prompt('concept-loop', pipeline_dir=pdir)
             self.assertIn('Idea 3', ij_prompt)
             self.assertIn('select-idea', ij_prompt)
-            self.assertIn('Hard Logic & Coherence Kill-Switch', ij_prompt)
+            self.assertNotIn('Kill-Switch', ij_prompt)
 
+            with self.assertRaises(ValueError):
+                test_pipeline.select_idea('concept-loop', 'I3', pipeline_dir=pdir)
+            test_pipeline.record_rule_check('concept-loop', 'I3', 'pass', pipeline_dir=pdir)
             picked = test_pipeline.select_idea('concept-loop', 'I3', score=91, note='Strongest twist.', pipeline_dir=pdir)
             self.assertEqual(picked['selected_idea']['id'], 'I3')
             self.assertIn('Idea 3', picked['concept'])
             self.assertEqual(picked['script_edit_round'], 0)
 
+            with self.assertRaises(ValueError):
+                test_pipeline.score_script('concept-loop', 'A', score=96, pipeline_dir=pdir)
+            test_pipeline.record_rule_check('concept-loop', 'A', 'pass', pipeline_dir=pdir)
+
             # Edits 1 and 2 below 95 -> edit_script
-            r1 = test_pipeline.score_script('concept-loop', 'A', score=84, note='Flat ending.', advance_round=True, pipeline_dir=pdir)
+            r1 = test_pipeline.score_script('concept-loop', 'A', score=[50, 90, 80, 79, 81], note='Flat ending.', advance_round=True, pipeline_dir=pdir)
             self.assertEqual(r1['decision']['action'], 'edit_script')
             self.assertEqual(r1['decision']['edits_remaining'], 2)
             r2 = test_pipeline.score_script('concept-loop', 'A', score=89, note='Better hook, weak mid.', advance_round=True, pipeline_dir=pdir)
             self.assertEqual(r2['decision']['action'], 'edit_script')
             self.assertEqual(r2['decision']['edits_remaining'], 1)
             # Edit 3 still below 95 -> scrap_idea
-            r3 = test_pipeline.score_script('concept-loop', 'A', score=91, note='Still short of Blue 95+.', advance_round=True, pipeline_dir=pdir)
+            r3 = test_pipeline.score_script('concept-loop', 'A', score=84, note='Under the floor.', advance_round=True, pipeline_dir=pdir)
             self.assertEqual(r3['decision']['action'], 'scrap_idea')
             self.assertEqual(r3['decision']['edits_remaining'], 0)
 
             # Scrap archives Idea 3 and resets cleanly for cycle 2
-            scr = test_pipeline.scrap_idea('concept-loop', reason='Capped at 91 after 3 edits', pipeline_dir=pdir)
+            scr = test_pipeline.scrap_idea('concept-loop', reason='Stalled at 89 after 3 edits', pipeline_dir=pdir)
             self.assertFalse(scr['cycle_cap_reached'])
             self.assertEqual(scr['run']['idea_cycle'], 2)
             self.assertEqual(scr['run']['status'], 'awaiting_idea_test')
             self.assertEqual(len(scr['run']['scrapped_ideas']), 1)
-            self.assertEqual(scr['run']['scrapped_ideas'][0]['best_script_score'], 91)
+            self.assertEqual(scr['run']['scrapped_ideas'][0]['best_script_score'], 84)
             self.assertEqual(scr['run']['script_edit_round'], 0)
             it_prompt_c2 = test_pipeline.build_idea_test_prompt('concept-loop', pipeline_dir=pdir)
             self.assertIn('Creator seed / direction: An explicit relationship', it_prompt_c2)
@@ -339,10 +368,23 @@ class TestPipelineTests(unittest.TestCase):
 
             # Cycle 2 hits 96 -> advances to storyboards
             test_pipeline.record_ideas('concept-loop', ideas, pipeline_dir=pdir)
+            test_pipeline.record_rule_check('concept-loop', 'I5', 'pass', pipeline_dir=pdir)
             test_pipeline.select_idea('concept-loop', 'I5', score=94, pipeline_dir=pdir)
+            test_pipeline.record_rule_check('concept-loop', 'B', 'pass', pipeline_dir=pdir)
             r_pass = test_pipeline.score_script('concept-loop', 'B', score=96, note='Blue elite!', advance_round=True, pipeline_dir=pdir)
             self.assertEqual(r_pass['decision']['action'], 'advance_to_storyboards')
             self.assertTrue(r_pass['run']['script_gate_passed'])
+
+            # A rewrite clears the check; the floor applies only after the last edit
+            test_pipeline.update_variant('concept-loop', 'B', script_summary='rewritten', pipeline_dir=pdir)
+            with self.assertRaises(ValueError):
+                test_pipeline.approve_scripts('concept-loop', 'B', pipeline_dir=pdir)
+            test_pipeline.record_rule_check('concept-loop', 'B', 'pass', pipeline_dir=pdir)
+            floor = test_pipeline.score_script('concept-loop', 'B', score=85, advance_round=True, pipeline_dir=pdir)
+            self.assertEqual(floor['decision']['action'], 'edit_script')
+            for _ in range(2):
+                floor = test_pipeline.score_script('concept-loop', 'B', score=85, advance_round=True, pipeline_dir=pdir)
+            self.assertEqual(floor['decision']['action'], 'advance_to_storyboards')
 
             # Cycle cap prevents infinite loop after MAX_IDEA_CYCLES
             test_pipeline.scrap_idea('concept-loop', reason='test cycle 2', pipeline_dir=pdir)
