@@ -172,7 +172,7 @@ class ReviewStudioTests(unittest.TestCase):
             js = resp.read().decode('utf-8')
             self.assertEqual(resp.status, 200)
             self.assertIn('StudioHub', js)
-            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"', 'name="gpu_yield_ms"', 'fit story; fresh if needed', 'st-voice-select', 'st-blue', 'BLUE_ELITE'):
+            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"', 'name="gpu_yield_ms"', 'name="render_fps"', 'fit story; fresh if needed', 'st-voice-select', 'st-blue', 'BLUE_ELITE'):
                 self.assertIn(marker, js)
             conn.close()
 
@@ -730,6 +730,7 @@ class ReviewStudioTests(unittest.TestCase):
                     model='gpt-6.3-astra',
                     thinking='high',
                     gpu_yield_ms='120',
+                    render_fps='24',
                     new_console=False,
                     log_path=root / 'loop' / 'omp-run.log',
                     activity_path=root / 'activity.json',
@@ -738,6 +739,7 @@ class ReviewStudioTests(unittest.TestCase):
                 self.assertEqual(codex_info['runner'], 'codex')
                 self.assertEqual(launched[-1].cmd[:3], [r'C:\bin\codex.cmd', '-m', 'gpt-6.3-astra'])
                 self.assertEqual(launched[-1].kwargs['env']['STUDIO_EEVEE_FRAME_SLEEP_MS'], '120')
+                self.assertEqual(launched[-1].kwargs['env']['STUDIO_FPS'], '24')
                 with mock.patch('review_studio.subprocess.run'):
                     review_studio.stop_omp(log_path=root / 'loop' / 'omp-run.log', activity_path=root / 'activity.json')
             review_studio._OMP_PROC = None

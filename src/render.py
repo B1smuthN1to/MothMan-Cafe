@@ -1,11 +1,12 @@
 """Render an EEVEE storyboard or vertical / widescreen MP4 into review/."""
 import argparse
+import os
 from pathlib import Path
 from time import perf_counter
 
 from PIL import Image, ImageDraw, ImageFont
 
-from editor import load_captions, movie
+from editor import encode_sequence, load_captions, movie
 from publish import record_render
 from stories import EPISODES, FPS, get_episode, review_dir
 from three_render import ThreeSession
@@ -79,15 +80,26 @@ def build_storyboard_sheet(capture_fn, ep, *, aspect: str = '9:16') -> tuple[Ima
     return sheet, frame0
 
 
+def _resolve_fps(fps: int | None = None) -> int:
+    raw = fps if fps is not None else os.environ.get('STUDIO_FPS', str(FPS))
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return FPS
+    return val if 1 <= val <= 120 else FPS
+
+
 def render_frame_sequence(
     session,
     frames_dir: Path,
     total: int,
     *,
+    fps: int | None = None,
     resume: bool = False,
     frame_range: tuple[int, int] | None = None,
 ) -> int:
     """Render frames atomically as PNGs, supporting --resume and targeted [start, end) retakes."""
+    use_fps = _resolve_fps(fps)
     frames_dir = Path(frames_dir)
     frames_dir.mkdir(parents=True, exist_ok=True)
     if frame_range is not None:
@@ -101,11 +113,11 @@ def render_frame_sequence(
         if resume and frame_range is None and target_path.is_file() and target_path.stat().st_size > 0:
             continue
         if hasattr(session, 'save_png') and not getattr(session, 'captions', None):
-            session.save_png(frame / FPS, target_path)
+            session.save_png(frame / use_fps, target_path)
         else:
-            img = session.render_image(frame / FPS)
+            img = session.render_image(frame / use_fps)
             tmp_path = target_path.with_suffix('.png.tmp')
-            img.save(tmp_path, format='PNG', compress_level=1)
+            img.save(tmp_path, format='PNG', compress_level=0)
             tmp_path.replace(target_path)
         rendered += 1
         if (frame + 1) % 300 == 0:
@@ -119,21 +131,16 @@ def encode_frame_sequence(
     size: tuple[int, int],
     total: int,
     *,
+    fps: int | None = None,
     scored: bool = False,
     aspect: str = '9:16',
     clean_only: bool = False,
 ) -> None:
-    """Encode a complete PNG frame sequence in frames_dir into final MP4 outputs."""
-    frames_dir = Path(frames_dir)
-    missing = [i for i in range(total) if not (frames_dir / f'frame_{i:06d}.png').is_file()]
-    if missing:
-        raise FileNotFoundError(
-            f'{frames_dir}: missing {len(missing)} frame(s) (first missing: {missing[0]:06d}).'
-        )
-    with movie(story, *size, scored=scored, aspect=aspect, clean_only=clean_only) as write:
-        for frame in range(total):
-            with Image.open(frames_dir / f'frame_{frame:06d}.png') as im:
-                write(im.convert('RGB').tobytes())
+    """Encode a complete PNG frame sequence directly via FFmpeg (no PIL round-trip)."""
+    encode_sequence(
+        story, frames_dir, size[0], size[1],
+        fps=_resolve_fps(fps), scored=scored, aspect=aspect, clean_only=clean_only,
+    )
 
 
 def run(
@@ -148,6 +155,7 @@ def run(
     frame_range=None,
     no_encode=False,
     encode_only=False,
+    fps=None,
 ):
     ep = get_episode(story)
     ep.validate_script()
@@ -159,16 +167,17 @@ def run(
     else:
         size = (720, 1280) if preview else (1080, 1920)
 
-    total = ep.duration * FPS
+    use_fps = _resolve_fps(fps)
+    total = ep.duration * use_fps
     use_sequence = bool(resume or frames_dir is not None or frame_range is not None or no_encode or encode_only)
     seq_dir = Path(frames_dir) if frames_dir is not None else (
         Path(__file__).resolve().parents[1] / 'work' / 'frames' / f"{story}-{aspect.replace(':', 'x')}"
     )
 
     if encode_only:
-        encode_frame_sequence(story, seq_dir, size, total, scored=scored, aspect=aspect, clean_only=clean_only)
+        encode_frame_sequence(story, seq_dir, size, total, fps=use_fps, scored=scored, aspect=aspect, clean_only=clean_only)
         record_render(story, preview=False)
-        print(f'{story} ({aspect}) encoded from {seq_dir} in {perf_counter() - start:.1f}s')
+        print(f'{story} ({aspect}, {use_fps}fps) encoded from {seq_dir} in {perf_counter() - start:.1f}s')
         return
 
     captions_data = None if no_captions else load_captions(story)
@@ -185,22 +194,23 @@ def run(
                 session,
                 seq_dir,
                 total,
+                fps=use_fps,
                 resume=resume,
                 frame_range=tuple(frame_range) if frame_range is not None else None,
             )
-            print(f'{story} ({aspect}) rendered {rendered} frame(s) into {seq_dir}', flush=True)
+            print(f'{story} ({aspect}, {use_fps}fps) rendered {rendered} frame(s) into {seq_dir}', flush=True)
         else:
-            with movie(story, *size, scored=scored, aspect=aspect, clean_only=clean_only) as write:
+            with movie(story, *size, scored=scored, aspect=aspect, clean_only=clean_only, fps=use_fps) as write:
                 for frame in range(total):
-                    write(session.render_rgb_bytes(frame / FPS))
+                    write(session.render_rgb_bytes(frame / use_fps))
                     if (frame + 1) % 300 == 0:
                         print(f'{frame + 1}/{total}', flush=True)
 
     if not preview and use_sequence and not no_encode:
-        encode_frame_sequence(story, seq_dir, size, total, scored=scored, aspect=aspect, clean_only=clean_only)
+        encode_frame_sequence(story, seq_dir, size, total, fps=use_fps, scored=scored, aspect=aspect, clean_only=clean_only)
     if not no_encode or preview:
         record_render(story, preview=preview)
-    print(f'{story} ({aspect}) completed in {perf_counter() - start:.1f}s')
+    print(f'{story} ({aspect}, {use_fps}fps) completed in {perf_counter() - start:.1f}s')
 
 
 if __name__ == '__main__':
@@ -217,8 +227,9 @@ if __name__ == '__main__':
                       help='re-render only frame indices [START, END) into the frame cache')
     args.add_argument('--no-encode', action='store_true', help='write PNG frames only without encoding MP4')
     args.add_argument('--encode-only', action='store_true', help='encode existing PNG frame cache into MP4 without Blender')
+    args.add_argument('--fps', type=int, default=None, help='output frame rate override (e.g. 24 or 30; default STUDIO_FPS or 30)')
     cli = args.parse_args()
     run(cli.story, cli.preview, scored=cli.scored, aspect=cli.aspect,
         no_captions=cli.no_captions, clean_only=cli.clean,
         resume=cli.resume, frames_dir=cli.frames_dir, frame_range=cli.frame_range,
-        no_encode=cli.no_encode, encode_only=cli.encode_only)
+        no_encode=cli.no_encode, encode_only=cli.encode_only, fps=cli.fps)

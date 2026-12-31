@@ -398,6 +398,9 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['gpu_yield_ms'], '60')
             self.assertEqual(daily_loop.normalize_presets({'gpu_yield_ms': '120'})['gpu_yield_ms'], '120')
             self.assertEqual(daily_loop.normalize_presets({'gpu_yield_ms': '999'})['gpu_yield_ms'], '60')
+            self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['render_fps'], '24')
+            self.assertEqual(daily_loop.normalize_presets({'render_fps': '30'})['render_fps'], '30')
+            self.assertEqual(daily_loop.normalize_presets({'render_fps': '99'})['render_fps'], '24')
 
             b_pre = daily_loop.prepare_daily_brief(
                 channels_path=ch_path,

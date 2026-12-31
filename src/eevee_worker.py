@@ -26,7 +26,7 @@ scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = 'PNG'
 scene.render.image_settings.color_mode = 'RGB'
 scene.render.image_settings.color_depth = '8'
-scene.render.image_settings.compression = 1
+scene.render.image_settings.compression = 0
 scene.render.filepath = str(folder / 'frame.png')
 scene.render.use_persistent_data = True
 objects, materials, images, geometry, shared = {}, {}, {}, {}, {}
@@ -157,6 +157,30 @@ def direct(frame):
         obj.hide_render = not data['visible']
 
 
+def _apply_fast_eevee(target_scene, is_native):
+    default_samples = '12' if is_native else '8'
+    try:
+        target_scene.eevee.taa_render_samples = max(1, int(os.environ.get('BLENDER_EEVEE_SAMPLES', default_samples)))
+    except Exception:
+        pass
+    if os.environ.get('STUDIO_EEVEE_MOTION_BLUR') != '1':
+        try:
+            target_scene.render.use_motion_blur = False
+        except Exception:
+            pass
+    try:
+        target_scene.eevee.volumetric_tile_size = '4'
+    except Exception:
+        pass
+    if os.environ.get('STUDIO_EEVEE_FULL_RT') != '1':
+        rt = getattr(target_scene.eevee, 'raytracing_options', None)
+        if rt is not None and hasattr(rt, 'resolution_scale'):
+            try:
+                rt.resolution_scale = '2'
+            except Exception:
+                pass
+
+
 if not native:
     scene.world = bpy.data.worlds.new('Sky')
     scene.camera = link('Camera',bpy.data.cameras.new('Camera'))
@@ -165,14 +189,16 @@ if not native:
     scene.view_settings.view_transform = 'AgX'
     scene.view_settings.look = 'AgX - Medium High Contrast'
     scene.view_settings.exposure = .85
-    scene.eevee.taa_render_samples = max(1, int(os.environ.get('BLENDER_EEVEE_SAMPLES', '8')))
     hook = source.with_suffix('.eevee.py')
     stage = runpy.run_path(str(hook))['setup'](scene) if hook.exists() else None
+_apply_fast_eevee(scene, native)
 
+_default_out = str(folder / 'frame.png')
 _frame_sleep = max(0.0, float(os.environ.get('STUDIO_EEVEE_FRAME_SLEEP_MS', '60') or '60')) / 1000.0
 try:
     for line in sys.stdin:
         frame = json.loads(line)
+        scene.render.filepath = str(frame.get('out') or _default_out)
         if native:
             scene.frame_set(scene.frame_start + round(frame['t'] * scene.render.fps / scene.render.fps_base))
         else:

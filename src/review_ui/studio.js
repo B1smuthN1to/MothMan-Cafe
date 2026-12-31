@@ -59,6 +59,7 @@
     aspect: '9:16',
     monster_mode: 'auto',
     gpu_yield_ms: '60',
+    render_fps: '24',
     direction_note: '',
     idea_seed: '',
   };
@@ -404,6 +405,10 @@
               <option value="120"${ompPresets.gpu_yield_ms === '120' ? ' selected' : ''}>Extra smooth (120ms)</option>
               <option value="200"${ompPresets.gpu_yield_ms === '200' ? ' selected' : ''}>Background gentle (200ms)</option>
               <option value="0"${ompPresets.gpu_yield_ms === '0' ? ' selected' : ''}>Max speed (0ms - may stutter)</option>
+            </select></label>
+            <label>Frame Rate (FPS)<select name="render_fps">
+              <option value="24"${(ompPresets.render_fps || '24') === '24' ? ' selected' : ''}>24 fps (20% faster, cinematic)</option>
+              <option value="30"${ompPresets.render_fps === '30' ? ' selected' : ''}>30 fps (standard)</option>
             </select></label>
             <label style="grid-column:1/-1">Direction note (optional)<input name="direction_note" value="${esc(ompPresets.direction_note || '')}" maxlength="240" placeholder="e.g. crisp lighting, tight pacing, dry delivery..."></label>
             <button class="btn ok" type="submit">Save Presets</button>

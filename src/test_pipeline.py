@@ -687,6 +687,11 @@ def build_idea_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_
         '3. **Twist & Payoff Strength (0-25):** Earned reversal that makes viewers comment, argue, or rewatch?',
         '4. **Originality & Anti-Fatigue (0-25):** Distinct from recent channel posts and every scrapped idea?',
         '',
+        '## Hard Logic & Coherence Kill-Switch (cap score at <= 50/100 if ANY fail)',
+        '- A cold viewer must be able to explain **what is happening, why the threat exists, and how the ending follows from the setup** in 2 plain sentences (no vague spooky vibes or random non-sequiturs).',
+        '- Every character action must make basic human sense (no walking into obvious danger for no reason, no self-contradictory rules).',
+        '- The ending twist must causally pay off a clue explicitly planted in the first 30 seconds.',
+        '',
         '## Ideas to Judge',
     ]
     if ideas:
@@ -766,6 +771,11 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '2. **Causal chain & twist payoff:** Does every beat cause the next, and does the ending pay off an early planted clue?',
         '3. **5-second drop-off risk map:** Flag any flat 5-second stretch with no tension or visual reset.',
         '4. **Spoken prose hygiene (Rule 8 + AI-slop gate):** Natural human speech, straight quotes, zero AI-slop filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), zero `"wasn\'t X, it was Y"` binary contrasts, zero flat monotone sentence cadence, zero summary moral endings, and reject cliche monster-knock premises before storyboarding.',
+        '',
+        '## Hard Logic & Coherence Kill-Switch (cap score at <= 50/100 -> REVISE/SCRAP if ANY fail)',
+        '- A cold viewer must be able to explain **what is happening, why the threat exists, and how the ending follows from the setup** in 2 plain sentences.',
+        '- Every character choice obeys basic human logic with zero self-contradictory rules or unexplained spooky events.',
+        '- The ending twist causally pays off a clue explicitly planted in the first 30 seconds.',
         '',
         'Record the best script scores (pass `--advance-round` on the final score of each edit pass):',
         f'`studio.cmd src/test_pipeline.py score-script --slug {run["slug"]} --variant <ID> --score <0-100> --note "<tight critique>" --advance-round`',

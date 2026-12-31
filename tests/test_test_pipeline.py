@@ -101,6 +101,7 @@ class TestPipelineTests(unittest.TestCase):
             self.assertIn('approve-scripts', sj_prompt)
             self.assertIn('filter verbs', sj_prompt)
             self.assertIn("wasn't X, it was Y", sj_prompt)
+            self.assertIn('Hard Logic & Coherence Kill-Switch', sj_prompt)
 
             shortlisted = test_pipeline.approve_scripts(
                 'pier-test', ['B', 'C', 'H'], note='Sharpest stakes and twists.', pipeline_dir=pdir,
@@ -268,6 +269,7 @@ class TestPipelineTests(unittest.TestCase):
             ij_prompt = test_pipeline.build_idea_judge_prompt('concept-loop', pipeline_dir=pdir)
             self.assertIn('Idea 3', ij_prompt)
             self.assertIn('select-idea', ij_prompt)
+            self.assertIn('Hard Logic & Coherence Kill-Switch', ij_prompt)
 
             picked = test_pipeline.select_idea('concept-loop', 'I3', score=91, note='Strongest twist.', pipeline_dir=pdir)
             self.assertEqual(picked['selected_idea']['id'], 'I3')

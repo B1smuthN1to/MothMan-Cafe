@@ -196,6 +196,26 @@ class PipelineUpgradeTests(unittest.TestCase):
             self.assertEqual(slow.saved, [])
             self.assertEqual(len(slow.rendered), 2)
 
+            s24 = FastSession(captions=None)
+            render.render_frame_sequence(s24, Path(tmp) / 'fps24', 3, fps=24)
+            self.assertEqual(s24.saved, [0.0, round(1 / 24, 4), round(2 / 24, 4)])
+
+    def test_editor_select_video_encoder_hw_and_cpu_fallback(self):
+        import editor
+        from unittest import mock
+        editor.select_video_encoder.cache_clear()
+        self.assertEqual(editor.select_video_encoder('ffmpeg-fake', 'cpu')[0:2], ['-c:v', 'libx264'])
+
+        def fake_run(cmd, **_kw):
+            rc = 0 if 'h264_amf' in cmd else 1
+            return mock.Mock(returncode=rc)
+
+        with mock.patch.object(editor.subprocess, 'run', side_effect=fake_run):
+            editor.select_video_encoder.cache_clear()
+            chosen = editor.select_video_encoder('ffmpeg-probe', 'auto')
+            self.assertEqual(chosen[0:2], ['-c:v', 'h264_amf'])
+        editor.select_video_encoder.cache_clear()
+
 
 if __name__ == '__main__':
     unittest.main()

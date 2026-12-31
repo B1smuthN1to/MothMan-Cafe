@@ -140,6 +140,7 @@ PRESET_CHOICES = {
     'aspect': ('9:16', 'both'),
     'monster_mode': ('auto', 'reuse_vault', 'new_rigged', 'human_cast'),
     'gpu_yield_ms': ('0', '60', '120', '200'),
+    'render_fps': ('24', '30'),
 }
 DEFAULT_AUTO_PRESETS = {
     'genre_primary': 'auto',
@@ -157,6 +158,7 @@ DEFAULT_AUTO_PRESETS = {
     'aspect': '9:16',
     'monster_mode': 'auto',
     'gpu_yield_ms': '60',
+    'render_fps': '24',
     'direction_note': '',
     'idea_seed': '',
 }

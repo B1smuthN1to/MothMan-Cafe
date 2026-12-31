@@ -203,6 +203,7 @@ def start_omp(
     thinking: str = DEFAULT_OMP_THINKING,
     runner: str = DEFAULT_OMP_RUNNER,
     gpu_yield_ms: str | int | None = None,
+    render_fps: str | int | None = None,
     prewalk: bool = True,
     new_console: bool = True,
     log_path: Path = OMP_LOG_FILE,
@@ -223,6 +224,10 @@ def start_omp(
         raw_yield = str(gpu_yield_ms).strip()
         if raw_yield in daily_loop.PRESET_CHOICES['gpu_yield_ms']:
             env['STUDIO_EEVEE_FRAME_SLEEP_MS'] = raw_yield
+    if render_fps is not None:
+        raw_fps = str(render_fps).strip()
+        if raw_fps in daily_loop.PRESET_CHOICES['render_fps']:
+            env['STUDIO_FPS'] = raw_fps
 
     if clean_runner == 'freehand':
         fh_bin = _find_runner_bin('freehand')
@@ -439,6 +444,7 @@ def maybe_auto_start_next(
         thinking=sched.get('omp_thinking') or DEFAULT_OMP_THINKING,
         runner=runner,
         gpu_yield_ms=presets.get('gpu_yield_ms', '60'),
+        render_fps=presets.get('render_fps', '24'),
         prewalk=True,
         new_console=True,
         log_path=loop_dir / 'omp-run.log',
@@ -1211,6 +1217,7 @@ def dispatch(
             thinking=thinking,
             runner=runner,
             gpu_yield_ms=saved_presets.get('gpu_yield_ms', '60'),
+            render_fps=saved_presets.get('render_fps', '24'),
             prewalk=prewalk,
             new_console=new_console,
             log_path=loop_dir / 'omp-run.log',
