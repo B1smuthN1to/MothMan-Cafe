@@ -490,9 +490,12 @@ _STAGE_INSTRUCTIONS = {
         'Reuse approved clips and do not rewrite the scene script.'
     ),
     'render_critic': (
-        'Use the fast native EEVEE budget (`540x960` or `960x540`, `taa_render_samples=5-8`, '
-        '`use_motion_blur=False`, `volumetric_tile_size=\'4\'`, `volumetric_samples=96`, '
-        '`use_persistent_data=True`, PNG `compression=1`; apply `src/vhs_pass.py` only for found-footage or first-person POV episodes, cap concurrent Blender processes at 1-2). Reuse approved `motion-tests/` frames. '
+        'Render clean `1080x1920` native Blender EEVEE via `studio.cmd src/render.py <ID> --resume` '
+        '(use `--range START END` for targeted retakes; `blender_slot` caps concurrent Blender processes at 2 max, 1 for heavy EEVEE/MPFB). '
+        'Use the fast VHS budget (`540x960`, `taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=\'4\'`, '
+        '`volumetric_samples=96`, `use_persistent_data=True`, PNG `compression=1`) + `src/vhs_pass.py` **ONLY** for '
+        'in-world recordings or first-person POV (camcorder, CCTV, dashcam, bodycam); keep third-person / omniscient stories clean. '
+        'Reuse approved `motion-tests/` frames. '
         'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
         '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
         'Aim for 90+ instead of stopping at 81-82: identify and fix at least 3 concrete visual or pacing flaws from video_review.py contact sheets within the 2-retake polish budget. '

@@ -128,16 +128,20 @@ DEFAULT_AUTO_PRESETS = {
     'monster_mode': 'auto',
     'direction_note': '',
 }
-# A new creature stays a draft until the owner approves it, and `gate --monster` rejects drafts.
+# Per Welcome.md: once a new monster passes its model, 3-angle silhouette, and motion gates, mark it approved automatically (episode cuts still require human approval).
 MODEL_GATE_STEPS = {
     'auto': (
-        'Take creative liberty to fit the story: reuse an approved Monster Vault asset (`src/monsters.py`) ONLY when '
-        'it genuinely matches this episode or series. Otherwise build or source a fresh rigged `.glb`/Blender creature '
-        '(register with `--status draft`, run the gate without `--monster`), human cast, or environmental threat '
-        '(never recycle the same monster into unrelated concepts, and never use bare primitive sticks).'
+        'Make a new rigged creature for each new episode (new silhouette, body plan, and real rig - never primitive sticks '
+        'and never a vault monster with a swapped face or prop); reuse an approved Monster Vault asset (`src/monsters.py`) '
+        'only when its own series returns. Register each new monster and mark it `--status approved` automatically once its '
+        '3-angle silhouette (`motion_qa.py --silhouette`) and motion gates pass (episode cuts still need owner approval).'
     ),
     'reuse_vault': 'Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks).',
-    'new_rigged': 'Make a new creature with `.agents/skills/creature-foundry/SKILL.md`: new silhouette, new body plan and a real rig (never primitive sticks, never a vault monster with a new face or prop). Compare it with `src/monsters.py list`, register it with `--status draft`, and run the gate without `--monster`.',
+    'new_rigged': (
+        'Make a new creature with `.agents/skills/creature-foundry/SKILL.md`: new silhouette, new body plan, and a real rig '
+        '(never primitive sticks, never a vault monster with a new face or prop). Compare it with `src/monsters.py list`, '
+        'and register it with `--status approved` once its 3-angle silhouette (`motion_qa.py --silhouette`) and motion gates pass.'
+    ),
     'human_cast': 'Use a human cast only, with no creature. Reuse vetted character rigs.',
 }
 
@@ -708,6 +712,8 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         + disabled_note
         + tier_line
         + '- **Fresh-context judge isolation:** Spawn isolated fresh-context subagents (passing ONLY file paths + rubric, never the writer\'s reasoning) for (a) **Cold Reader** (narration text only), (b) **Screenplay Judge & TikTok Brain Rotter**, and (c) **Post-Render Video Critic**.\n'
+        '- **Creative Bar (90+ STANDOUT):** Aim for `90+` (`STANDOUT_TARGET`) on every cut; treat `81+` as the minimum survival floor only. Record a concrete `--creative-bet` per variant, rotate at least 2 of camera grammar, lighting palette, setting geometry, or reveal mechanic from the last 2 episodes, and self-critique + fix at least 3 concrete visual or pacing flaws before stopping at `review/<slug>/`.\n'
+        '- **RAM & Resumable Render Guard:** Render via `studio.cmd src/render.py <ID> --resume` (and `--range START END` for targeted retakes) so the cross-process `blender_slot` lock enforces max 2 concurrent Blender processes (1 for heavy EEVEE/MPFB) and crashes resume cleanly. Never write ad-hoc multi-Blender chunk scripts.\n'
         '- **TikTok FYP Distribution Guard:** Never repeat the previous post\'s opening 2-3 words or recurring creature back-to-back (check `Recent Published Openers` in the brief), never use graphic gore trigger phrases (e.g. "took off his face") in the 0-5s hook, require a bright high-contrast foreground face/subject on Frame 1 + thumbnail (no pitch-black empty-landscape frames), include 3-4 core niche hashtags in `tiktok-upload.txt`, and remind the creator to space uploads 18-24 hours apart (never burst 3 posts in one day).\n'
         '- **Resumable checkpoints:** Check `studio.cmd src/daily_loop.py resume --slug <slug>` before starting work and skip stages already marked `done` in `work/daily-loop/state-<slug>.json`.\n'
         f"- **Retake circuit breaker:** `daily_loop.py gate` enforces a hard max of `{brief['max_auto_retakes']}` failed retries per stage. If `circuit_breaker: true` is returned, read `work/daily-loop/escalation-<slug>.md`, stop cleanly, and flag for human review.\n\n"
@@ -720,14 +726,14 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         f"3. Execute today's directive (`{brief['directive']['mode']}`): {brief['directive']['summary']}\n"
         f"   - **Experimentation level: `{exp['level']}% ({exp['band']})` for `{exp['niche']}`.** {exp['guidance']}\n"
         + preset_line
-        + f"4a. **Stage 1 Scripts (8 Scripts -> Screenplay Judge Top 3):** Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present, including auto-synced real hits/flops). Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct text-only script angles (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs). Tag every 5-second window with a **5-second drop-off risk map** (`0-5s`, `5-10s`, ...; fix any flat `DROP-OFF RISK` stretch before rendering). Run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug <slug>`) to cut the weakest 5 and approve ONLY the **Top 3 screenplays** (`approve-scripts --variants ...`).\n"
+        + f"4a. **Stage 1 Scripts (8 Scripts -> Screenplay Judge Top 3):** Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present, including auto-synced real hits/flops). Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct text-only script angles (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs) plus a concrete `--creative-bet \"...\"` per variant. Tag every 5-second window with a **5-second drop-off risk map** (`0-5s`, `5-10s`, ...; fix any flat `DROP-OFF RISK` stretch before rendering). Run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug <slug>`) to cut the weakest 5 and approve ONLY the **Top 3 screenplays** (`approve-scripts --variants ...`).\n"
         '4b. **Prose & Hook Doctor (heavy tier, Top 3 before Brain Rotter):** Right after `approve-scripts` and **before** storyboarding, run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the approved Top 3 scripts (~540 words total, reading `.agents/skills/media-researcher/references/prose-craft.md` + `POSTMORTEM` hits). Punch up each opening 10 words, spoken rhythm, subtext, human detail, and cold ending, then save each back with `studio.cmd src/test_pipeline.py update`.\n'
-        '4c. **Storyboards & Brain Rotter (Top 3 -> 81+ floor, 90+ target):** Build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3, score them side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`. Aim for 90+ (treat 81+ as the minimum floor, never the stopping target), include a concrete Creative Bet, and rotate at least 2 of camera grammar, lighting palette, setting geometry, or reveal mechanic from the last 2 episodes.\n'
+        '4c. **Storyboards & Brain Rotter (Top 3 -> 81+ floor, 90+ STANDOUT target):** Build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3, score them side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`. Aim for `90+` (`STANDOUT_TARGET`; treat `81+` as the minimum survival floor, never the stopping target), include a concrete `--creative-bet`, and rotate at least 2 of camera grammar, lighting palette, setting geometry, or reveal mechanic from the last 2 episodes.\n'
         '5. Run a **fresh-context Cold Reader** (narration text only) on the winning script to verify clarity in one plain pass, then validate the 61s+ script with `studio.cmd src/check.py ID --strict-prose`. When `voice=auto` and `voice_source` is `auto` or `kokoro`, run a quick **3-voice `0-5s` hook audition cascade** (`studio.cmd src/audio.py --audition work/auditions/<slug>-hook.txt --voices <v1> <v2> <v3> --opening free`) and pick the voice with the sharpest scroll-stop pacing/WPM before synthesizing full audio (`studio.cmd src/audio.py ID`).\n'
         f"6. **Model Gate:** {MODEL_GATE_STEPS[p['monster_mode']]} "
         'Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
-        '8. **Render & Video Gate:** Render with the fast native EEVEE budget (`taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`; apply `src/vhs_pass.py` ONLY for found-footage / in-world recording or first-person POV episodes; render third-person stories in clean native EEVEE; cap concurrent Blender processes at 1-2 max on 32 GB RAM). Run:\n'
+        '8. **Render & Video Gate (Grounded Native EEVEE):** Render clean `1080x1920` native Blender EEVEE via `studio.cmd src/render.py <ID> --resume` (use `--range START END` for targeted retakes; `blender_slot` caps concurrent Blender processes at 2 max, 1 for heavy EEVEE/MPFB). Apply `src/vhs_pass.py` (`540x960`, `taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`) **ONLY** when the story is an in-world recording or first-person POV (camcorder, CCTV, dashcam, bodycam); keep third-person / omniscient stories clean with no VHS filter or timestamp. Run:\n'
         '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4 --require-release`\n'
         f"   Inspect `video_review.py` contact sheets, identify and fix at least 3 concrete visual or pacing flaws from `video_review.py` contact sheets to push toward 90+, run the post-render Brain Rotter pass (`studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4`), send timestamped edit notes back to the Video Editor (`editor-note`), and apply up to {brief['max_auto_retakes']} targeted polish passes.\n"
         '9. Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup TikTok song matched to this episode\'s theme from the `>= 10`-track researched pool in `work/viral-radar.json` (`sounds` / `ideas`) and `viral-benchmarks.md` (reusing a song is fine if it fits the theme; if `< 10` usable tracks exist for the niche, append 5-8 fresh researched tracks first). Include **3-4 core niche hashtags** in the caption (e.g. `#horror #analoghorror #storytime #3danimation`) and a 1-line posting reminder (`Space uploads 18-24h apart`). Set `tiktok.sound_search_hint` in `upload-package.json`; include title/artist, exact search phrase, theme match, and `8-15%` in-app volume slider in `tiktok-upload.txt`. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
@@ -852,8 +858,13 @@ def run_quality_gate(
             v_errors.append('Missing audio stream')
         if 'silent' in (aud.get('flags') or []):
             v_errors.append('Silent audio track')
-        if len(vis.get('too_dark_timestamps') or []) > max(2, int(vis.get('samples', 1) * 0.2)):
-            v_errors.append(f"Excessive dark frames: {vis['too_dark_timestamps'][:5]}")
+        if any(str(f).startswith('audio_clipping_risk') for f in (aud.get('flags') or [])):
+            v_errors.append('Audio clipping detected (max_volume >= -0.5 dB)')
+        too_dark_ts = vis.get('too_dark_timestamps') or []
+        if any(float(t) <= 0.5 for t in too_dark_ts):
+            v_errors.append('Frame 1 (0.0s) is too dark - brighten foreground face/subject for scroll-stop')
+        if len(too_dark_ts) > max(2, int(vis.get('samples', 1) * 0.2)):
+            v_errors.append(f"Excessive dark frames: {too_dark_ts[:5]}")
         if vis.get('frozen_runs'):
             long_frozen = [r for r in vis['frozen_runs'] if (r[1] - r[0]) > 3.0]
             if long_frozen:

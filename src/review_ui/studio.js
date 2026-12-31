@@ -469,7 +469,7 @@
     const { pipelineRuns } = ctx;
     return `
       <div class="studio-section">
-        <h3><span>8-Variant Storyboard Gate</span><span class="studio-mono">Score A-H with TikTok Brain Rotter (must score &gt;80 / 81+ to promote)</span></h3>
+        <h3><span>8-Variant Storyboard Gate</span><span class="studio-mono">Score A-H with TikTok Brain Rotter (aim 90+ STANDOUT; 81+ minimum floor to promote)</span></h3>
         <div class="studio-list">
           ${pipelineRuns.map(run => `<div class="studio-card" style="gap:10px">
             <div class="studio-card-head">
@@ -490,12 +490,19 @@
             <div class="studio-grid">
               ${(run.variants || []).map(v => {
                 const rev = v.review;
+                const bandLabel = rev
+                  ? (rev.band === 'STANDOUT_TARGET' ? '90+ STANDOUT' : (rev.band === 'PASSABLE_FLOOR' ? '81-89 FLOOR' : rev.verdict))
+                  : '';
+                const bandCls = rev
+                  ? (rev.band === 'STANDOUT_TARGET' ? 'st-done' : (rev.band === 'PASSABLE_FLOOR' ? 'st-waiting' : verdictCls(rev.verdict)))
+                  : '';
                 return `<div class="studio-item" style="flex-direction:column;align-items:stretch;gap:5px">
                   <div class="studio-card-head">
                     <strong>Variant ${esc(v.id)}${v.script_approved ? ' <span class="st-pill st-done">Script OK</span>' : ''}</strong>
-                    ${rev ? `<span class="st-pill ${verdictCls(rev.verdict)}">${esc(rev.total_score)}/100 · ${esc(rev.verdict)}</span>` : '<span class="st-pill">unscored</span>'}
+                    ${rev ? `<span class="st-pill ${bandCls}">${esc(rev.total_score)}/100 · ${esc(bandLabel)}</span>` : '<span class="st-pill">unscored</span>'}
                   </div>
                   <div class="studio-mono">${esc(v.lens || '')}${v.voice_plan ? ' · voice: ' + esc(v.voice_plan) : ''}</div>
+                  ${v.creative_bet ? `<div class="studio-mono">Creative Bet: ${esc(v.creative_bet)}</div>` : ''}
                   <div style="font-size:.83rem">${v.hook ? '"' + esc(v.hook) + '"' : '<span class="muted">Hook pending</span>'}</div>
                   ${rev?.note ? `<div class="muted" style="font-size:.8rem">${esc(rev.note)}</div>` : ''}
                 </div>`;

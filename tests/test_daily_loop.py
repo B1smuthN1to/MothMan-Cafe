@@ -336,7 +336,7 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['opening_policy'], 'free')
             self.assertIn("opening_policy='free'", prompt_text)
             self.assertIn('--require-release', prompt_text)
-            self.assertIn('Take creative liberty to fit the story', prompt_text)
+            self.assertIn('Make a new rigged creature for each new episode', prompt_text)
             self.assertIn('## Approved Monster Vault (reuse ONLY if it genuinely fits the story)', Path(b1['files']['markdown']).read_text(encoding='utf-8'))
             self.assertIn('--voice-plan', prompt_text)
             self.assertIn('Experimentation level: `50% (Balanced)`', prompt_text)
@@ -468,6 +468,13 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('Flop Cut', b3['recent_titles'])
             self.assertIn('TikTok FYP Distribution Guard', p3_text)
             self.assertIn('3-4 core niche hashtags', p3_text)
+            self.assertIn('src/render.py', p3_text)
+            self.assertIn('--resume', p3_text)
+            self.assertIn('STANDOUT', p3_text)
+            self.assertIn('--creative-bet', p3_text)
+            self.assertIn('--status approved', p3_text)
+            self.assertNotIn('--status draft', p3_text)
+            self.assertIn('in-world recording or first-person POV', p3_text)
 
     def test_quality_gate_pass_and_fail(self):
         with TemporaryDirectory() as tmp:
@@ -549,6 +556,27 @@ class DailyLoopTests(unittest.TestCase):
                 self.assertTrue(bad_res['retake_recommended'])
                 self.assertTrue(any('model:' in b for b in bad_res['blockers']))
                 self.assertTrue(any('motion_telemetry:' in b for b in bad_res['blockers']))
+
+                fake_mp4 = root / 'review' / 'Loop-Test' / 'TikTok.mp4'
+                fake_mp4.parent.mkdir(parents=True, exist_ok=True)
+                fake_mp4.write_bytes(b'mp4')
+                fake_vrep = {
+                    'media': {'duration_sec': 65.0, 'audio_stream': 'aac'},
+                    'audio': {'flags': ['audio_clipping_risk (max_volume=0.0 dB)']},
+                    'visual_summary': {'samples': 20, 'too_dark_timestamps': [0.0], 'frozen_runs': []},
+                    'out_dir': str(root / 'vrev'),
+                }
+                with mock.patch('video_review.review_video', return_value=fake_vrep):
+                    vbad = daily_loop.run_quality_gate(
+                        episode_id='loop-test',
+                        video_path=fake_mp4,
+                        monsters_path=vault_path,
+                        loop_dir=root / 'loop',
+                        metrics_path=root / 'metrics.jsonl',
+                    )
+                self.assertFalse(vbad['ok'])
+                self.assertTrue(any('Frame 1 (0.0s) is too dark' in b for b in vbad['blockers']))
+                self.assertTrue(any('Audio clipping detected' in b for b in vbad['blockers']))
 
     def test_schedule_command_preview(self):
         info = daily_loop.schedule_command('07:30', '', apply=False)
