@@ -27,6 +27,8 @@ Read this before writing any Blender `bpy` creature script or running `blender-m
 3. **Organic Geometry & Modifiers (no bare primitives or painted cracks):**
    - Build torsos, ribs, and limbs using Blender `Skin`, `Metaball`, `Subdivision Surface`, multi-scale `Displace` (`MUSGRAVE`/`NOISE`/`VORONOI`), and `Shrinkwrap` chitin plates or stretched tendons instead of bare spheres/cylinders.
    - Carve cracks, fissures, and bone seams into actual geometry/displacement rather than painting black lines onto a smooth dome.
+   - **Retopology & baking (RAM + speed guard):** Decimate or QuadriFlow heavy sculpted or AI-generated meshes down to a clean triangle budget (`<= 40K-65K` tris) while preserving silhouette, and bake high-poly detail into Normal + Ambient Occlusion maps so Blender stays fast within 32 GB RAM.
+   - **Geometry Nodes & SDFs for worlds/organic mass:** Use Blender Geometry Nodes for repeating set dressing (rocks, trees, floorboards, fences) and Metaballs/SDFs for organic forms with exposed parameters for fast retakes.
 4. **Grounded Horror Shaders (zero uniform plastic):**
    - Combine `ShaderNodeAmbientOcclusion` (darkening crevices, eye sockets, and jaw hinges) into `Base Color` / crevice masks.
    - Drive **spatially varied `Roughness`**: `0.22-0.35` on wet mucous, corneal film, or chitin vs `0.78-0.92` on dry bone, ash, or matted fibers. Never leave uniform `0.45-0.55` plastic roughness across an entire creature.

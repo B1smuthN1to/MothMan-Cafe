@@ -44,6 +44,9 @@
   let ompCustomMode = false;
   let ompExperiment = 50;
   let ompPresets = {
+    genre_primary: 'auto',
+    genre_blend: 'none',
+    genre_ratio: '70/30',
     style: 'auto',
     renderer: 'auto',
     opening_policy: 'free',
@@ -57,7 +60,18 @@
     monster_mode: 'auto',
     direction_note: '',
   };
-  const presetSummary = p => `${p.opening_policy || 'free'} open · ${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.renderer || 'auto'} · ${p.audio_mix} · ${p.aspect}`;
+  const genreBlendLabel = p => {
+    const pri = p.genre_primary || 'auto';
+    const bld = p.genre_blend || 'none';
+    const rat = p.genre_ratio || '70/30';
+    if (pri === 'auto' && bld === 'none') return '';
+    const lead = pri === 'auto' ? 'auto' : pri;
+    return (bld !== 'none' && bld !== pri) ? `${lead}+${bld} (${rat})` : lead;
+  };
+  const presetSummary = p => {
+    const g = genreBlendLabel(p);
+    return `${g ? g + ' · ' : ''}${p.opening_policy || 'free'} open · ${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.renderer || 'auto'} · ${p.audio_mix} · ${p.aspect}`;
+  };
 
   const activeSliderNiche = () => {
     if (nicheFilter && nicheFilter !== 'all') return nicheFilter;
@@ -231,6 +245,37 @@
         <details class="st-drawer" id="st-presets-drawer">
           <summary>Automation Presets <span class="studio-mono" id="st-presets-summary" style="margin-left:8px;opacity:.8">${esc(presetSummary(ompPresets))}</span></summary>
           <form class="studio-form" id="st-presets-form" style="margin-top:8px">
+            <label>Primary Genre<select name="genre_primary">
+              <option value="auto"${(ompPresets.genre_primary || 'auto') === 'auto' ? ' selected' : ''}>Auto (from channel)</option>
+              <option value="horror"${ompPresets.genre_primary === 'horror' ? ' selected' : ''}>Horror</option>
+              <option value="comedy"${ompPresets.genre_primary === 'comedy' ? ' selected' : ''}>Comedy</option>
+              <option value="sci-fi"${ompPresets.genre_primary === 'sci-fi' ? ' selected' : ''}>Sci-Fi</option>
+              <option value="mystery"${ompPresets.genre_primary === 'mystery' ? ' selected' : ''}>Mystery</option>
+              <option value="thriller"${ompPresets.genre_primary === 'thriller' ? ' selected' : ''}>Thriller</option>
+              <option value="anime"${ompPresets.genre_primary === 'anime' ? ' selected' : ''}>Anime</option>
+              <option value="litrpg"${ompPresets.genre_primary === 'litrpg' ? ' selected' : ''}>LitRPG</option>
+              <option value="wuxia"${ompPresets.genre_primary === 'wuxia' ? ' selected' : ''}>Wuxia</option>
+              <option value="true-story"${ompPresets.genre_primary === 'true-story' ? ' selected' : ''}>True Story</option>
+            </select></label>
+            <label>Blend Genre<select name="genre_blend">
+              <option value="none"${(ompPresets.genre_blend || 'none') === 'none' ? ' selected' : ''}>None (pure primary)</option>
+              <option value="comedy"${ompPresets.genre_blend === 'comedy' ? ' selected' : ''}>Comedy</option>
+              <option value="horror"${ompPresets.genre_blend === 'horror' ? ' selected' : ''}>Horror</option>
+              <option value="deadpan"${ompPresets.genre_blend === 'deadpan' ? ' selected' : ''}>Deadpan</option>
+              <option value="absurd"${ompPresets.genre_blend === 'absurd' ? ' selected' : ''}>Absurd</option>
+              <option value="sci-fi"${ompPresets.genre_blend === 'sci-fi' ? ' selected' : ''}>Sci-Fi</option>
+              <option value="mystery"${ompPresets.genre_blend === 'mystery' ? ' selected' : ''}>Mystery</option>
+              <option value="thriller"${ompPresets.genre_blend === 'thriller' ? ' selected' : ''}>Thriller</option>
+              <option value="cosmic"${ompPresets.genre_blend === 'cosmic' ? ' selected' : ''}>Cosmic</option>
+              <option value="anime"${ompPresets.genre_blend === 'anime' ? ' selected' : ''}>Anime</option>
+              <option value="wuxia"${ompPresets.genre_blend === 'wuxia' ? ' selected' : ''}>Wuxia</option>
+            </select></label>
+            <label>Blend Ratio<select name="genre_ratio">
+              <option value="70/30"${(ompPresets.genre_ratio || '70/30') === '70/30' ? ' selected' : ''}>70/30 (primary lead)</option>
+              <option value="80/20"${ompPresets.genre_ratio === '80/20' ? ' selected' : ''}>80/20 (subtle blend)</option>
+              <option value="50/50"${ompPresets.genre_ratio === '50/50' ? ' selected' : ''}>50/50 (even hybrid)</option>
+              <option value="30/70"${ompPresets.genre_ratio === '30/70' ? ' selected' : ''}>30/70 (blend lead)</option>
+            </select></label>
             <label>Visual Style<select name="style">
               <option value="auto"${ompPresets.style === 'auto' ? ' selected' : ''}>Auto (pick best fit)</option>
               <option value="roblox"${ompPresets.style === 'roblox' ? ' selected' : ''}>Roblox 3D (EEVEE)</option>

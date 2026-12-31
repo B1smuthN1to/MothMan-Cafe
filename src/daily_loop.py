@@ -102,6 +102,9 @@ def update_pipeline_stage(
     return st
 
 PRESET_CHOICES = {
+    'genre_primary': ('auto', 'horror', 'comedy', 'sci-fi', 'mystery', 'thriller', 'anime', 'litrpg', 'wuxia', 'true-story'),
+    'genre_blend': ('none', 'comedy', 'horror', 'deadpan', 'absurd', 'sci-fi', 'mystery', 'thriller', 'cosmic', 'anime', 'wuxia'),
+    'genre_ratio': ('70/30', '80/20', '50/50', '30/70'),
     'style': ('auto', 'roblox', 'analog', 'lowpoly'),
     'renderer': ('auto', 'eevee', 'three'),
     'opening_policy': ('free', 'default'),
@@ -115,6 +118,9 @@ PRESET_CHOICES = {
     'monster_mode': ('auto', 'reuse_vault', 'new_rigged', 'human_cast'),
 }
 DEFAULT_AUTO_PRESETS = {
+    'genre_primary': 'auto',
+    'genre_blend': 'none',
+    'genre_ratio': '70/30',
     'style': 'auto',
     'renderer': 'auto',
     'opening_policy': 'free',
@@ -128,6 +134,20 @@ DEFAULT_AUTO_PRESETS = {
     'monster_mode': 'auto',
     'direction_note': '',
 }
+
+
+def format_genre_blend(presets: dict | None) -> str:
+    """Return a concise label for the configured manual genre blend, or '' when fully auto."""
+    p = normalize_presets(presets)
+    primary = p.get('genre_primary', 'auto')
+    blend = p.get('genre_blend', 'none')
+    ratio = p.get('genre_ratio', '70/30')
+    if primary == 'auto' and blend == 'none':
+        return ''
+    lead = 'channel niche' if primary == 'auto' else primary
+    if blend != 'none' and blend != primary:
+        return f'{lead} + {blend} ({ratio})'
+    return lead
 # Per Welcome.md: once a new monster passes its model, 3-angle silhouette, and motion gates, mark it approved automatically (episode cuts still require human approval).
 MODEL_GATE_STEPS = {
     'auto': (
@@ -540,8 +560,18 @@ def prepare_daily_brief(
     if not active_niche:
         configured = channel_sync.load_channels(channels_path).get('channels') or []
         active_niche = ', '.join(sorted({str(c.get('niche') or '').strip().lower() for c in configured if str(c.get('niche') or '').strip()}))
-    exp = experiment_profile(sched_cfg.get('experiment_level', 50) if experiment_level is None else experiment_level, niche=active_niche)
     active_presets = normalize_presets(sched_cfg.get('presets') if presets is None else presets)
+    if active_presets['genre_primary'] != 'auto' or active_presets['genre_blend'] != 'none':
+        parts = []
+        if active_presets['genre_primary'] != 'auto':
+            parts.append(active_presets['genre_primary'])
+        elif active_niche:
+            parts.append(active_niche)
+        if active_presets['genre_blend'] != 'none':
+            parts.append(active_presets['genre_blend'])
+        if parts:
+            active_niche = ', '.join(dict.fromkeys(parts))
+    exp = experiment_profile(sched_cfg.get('experiment_level', 50) if experiment_level is None else experiment_level, niche=active_niche)
     vault = _approved_monsters(monsters_path)
     in_review = _scan_review_slugs(rev_root)
     completed = _scan_existing_slugs(ROOT / 'ready-to-publish', ROOT / 'published-videos') if review_root is None else []
@@ -659,12 +689,15 @@ def _render_brief_md(brief: dict) -> str:
         lines.append('- None.')
 
     p = normalize_presets(brief.get('presets'))
+    genre_label = format_genre_blend(p)
     lines.extend([
         '',
         '## Automation Presets',
         f"- Style: `{p['style']}` | Renderer: `{p['renderer']}` | Opening: `{p['opening_policy']}` | Format: `{p['format']}` | Aspect: `{p['aspect']}` | Assets: `{p['monster_mode']}`",
         f"- Voice engine: `{p['voice_source']}` | Voice profile: `{p['voice']}` | Cast: `{p['cast_mode']}` | FX: `{p['voice_fx']}` | Mix: `{p['audio_mix']}`",
     ])
+    if genre_label:
+        lines.append(f'- Genre Blend: `{genre_label}`')
     if p['direction_note']:
         lines.append(f"- Direction note: {p['direction_note']}")
     return '\n'.join(lines) + '\n'
@@ -673,12 +706,18 @@ def _render_brief_md(brief: dict) -> str:
 def _render_agent_prompt(brief: dict, md_path: Path) -> str:
     exp = brief.get('experiment') or experiment_profile(50)
     p = normalize_presets(brief.get('presets'))
+    genre_label = format_genre_blend(p)
     preset_line = (
         f"   - **Production Presets:** style=`{p['style']}`, renderer=`{p['renderer']}`, opening_policy=`{p['opening_policy']}`, format=`{p['format']}`, aspect=`{p['aspect']}`, "
         f"assets=`{p['monster_mode']}`, voice_source=`{p['voice_source']}`, voice=`{p['voice']}`, "
         f"cast_mode=`{p['cast_mode']}`, voice_fx=`{p['voice_fx']}`, audio_mix=`{p['audio_mix']}`. "
         'Respect every locked setting; treat `auto` as freedom to pick the best fit across the 8 variants.\n'
     )
+    if genre_label:
+        preset_line += (
+            f"   - **Genre Blend (manual lock):** `{genre_label}`. Blend the primary and secondary genres directly across "
+            'the 8 variants and Prose & Hook Doctor pass (keep real stakes and payoff, never slapstick that breaks tension).\n'
+        )
     if p['opening_policy'] == 'free':
         preset_line += (
             "   - **Opening Policy (`free`):** Set `opening_policy='free'` on `Episode` so non-rule-horror, cold-open, "

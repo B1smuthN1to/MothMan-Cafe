@@ -477,6 +477,27 @@ class DailyLoopTests(unittest.TestCase):
             self.assertNotIn('--status draft', p3_text)
             self.assertIn('in-world recording or first-person POV', p3_text)
 
+            blend_pre = daily_loop.normalize_presets({
+                'genre_primary': 'horror',
+                'genre_blend': 'comedy',
+                'genre_ratio': '70/30',
+            })
+            self.assertEqual(daily_loop.format_genre_blend(blend_pre), 'horror + comedy (70/30)')
+            b_blend = daily_loop.prepare_daily_brief(
+                channels_path=ch_path,
+                profile_path=prof_path,
+                history_path=hist_path,
+                monsters_path=vault_path,
+                review_root=rev_dir,
+                loop_dir=loop_dir,
+                skip_pull=True,
+                today='2027-01-02',
+                presets=blend_pre,
+            )
+            self.assertIn('horror + comedy (70/30)', Path(b_blend['files']['markdown']).read_text(encoding='utf-8'))
+            self.assertIn('Genre Blend (manual lock):', Path(b_blend['files']['agent_prompt']).read_text(encoding='utf-8'))
+            self.assertIn('horror + comedy (70/30)', Path(b_blend['files']['agent_prompt']).read_text(encoding='utf-8'))
+
     def test_quality_gate_pass_and_fail(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
