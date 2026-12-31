@@ -135,6 +135,15 @@ class PipelineUpgradeTests(unittest.TestCase):
             self.assertEqual(saved['creative_bet'], 'Single sodium lamp reveals silhouette')
             self.assertTrue(saved['standout_target'])
 
+    def test_blender_popen_kwargs_uses_below_normal_on_windows(self):
+        import os
+        import subprocess
+        kw = eevee_render._blender_popen_kwargs()
+        if os.name == 'nt' and hasattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS'):
+            self.assertEqual(kw.get('creationflags'), subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        else:
+            self.assertEqual(kw, {})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -78,6 +78,13 @@ def blender_slot(max_workers: int | None = None, lock_dir: Path | None = None, p
         time.sleep(poll_interval)
 
 
+def _blender_popen_kwargs() -> dict:
+    """Keep headless Blender below normal priority on Windows so the desktop stays responsive."""
+    if os.name == 'nt' and hasattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS'):
+        return {'creationflags': subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+    return {}
+
+
 def blender_binary():
     configured = os.environ.get('BLENDER_BIN') or shutil.which('blender')
     if configured:
@@ -157,12 +164,15 @@ def render_session(scene_module, width, height, *, style='roblox', captions_data
             page = stage._page
         folder = Path(stack.enter_context(TemporaryDirectory()))
         worker = Path(__file__).with_name('eevee_worker.py')
-        command = [blender_binary(), '-b', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1',
-                   '-P', str(worker), '--', str(scene), str(folder), str(width), str(height)]
+        command = [blender_binary(), '-b', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1']
+        raw_threads = str(os.environ.get('STUDIO_BLENDER_THREADS', '')).strip()
+        if raw_threads.isdigit() and int(raw_threads) > 0:
+            command.extend(['-t', str(int(raw_threads))])
+        command.extend(['-P', str(worker), '--', str(scene), str(folder), str(width), str(height)])
         print('Production renderer: Blender EEVEE', flush=True)
         stack.enter_context(blender_slot())
         with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                              text=True,encoding='utf-8',errors='replace') as process:
+                              text=True,encoding='utf-8',errors='replace',**_blender_popen_kwargs()) as process:
             try:
                 yield EeveeFrames(process,folder/'frame.png',page,captions_data)
             finally:
