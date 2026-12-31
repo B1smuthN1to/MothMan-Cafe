@@ -5,6 +5,7 @@ import argparse
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -199,9 +200,32 @@ def normalize_presets(raw: dict | None) -> dict:
     if not isinstance(raw, dict):
         return out
     for key, allowed in PRESET_CHOICES.items():
+        if key == 'voice':
+            continue
         val = str(raw.get(key, '') or '').strip().lower()
         if val in allowed:
             out[key] = val
+    raw_voice = str(raw.get('voice', '') or '').strip()
+    voice_source = out['voice_source']
+    if voice_source == 'none':
+        out['voice'] = 'auto'
+    elif voice_source == 'elevenlabs':
+        if raw_voice.lower() == 'auto' or not raw_voice:
+            out['voice'] = 'auto'
+        elif re.fullmatch(r'[A-Za-z0-9_-]{12,64}', raw_voice):
+            out['voice'] = raw_voice
+        else:
+            out['voice'] = 'auto'
+    elif voice_source == 'provider_speech':
+        if raw_voice.lower() == 'auto' or not raw_voice:
+            out['voice'] = 'auto'
+        elif re.fullmatch(r'[A-Za-z0-9._-]{2,128}', raw_voice) and '..' not in raw_voice:
+            out['voice'] = raw_voice
+        else:
+            out['voice'] = 'auto'
+    else:
+        val = raw_voice.lower()
+        out['voice'] = val if val in PRESET_CHOICES['voice'] else 'auto'
     out['direction_note'] = ' '.join(str(raw.get('direction_note', '') or '').split())[:240]
     out['idea_seed'] = '\n'.join(' '.join(ln.split()) for ln in str(raw.get('idea_seed', '') or '').splitlines()).strip()[:1200]
     return out
@@ -792,7 +816,7 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         + disabled_note
         + tier_line
         + '- **Fresh-context judge isolation:** Spawn isolated fresh-context subagents (passing ONLY file paths + rubric, never the writer\'s reasoning) for (a) **Cold Reader** (narration text only), (b) **Screenplay Judge & TikTok Brain Rotter**, and (c) **Post-Render Video Critic**.\n'
-        '- **Creative Bar (90+ STANDOUT):** Aim for `90+` (`STANDOUT_TARGET`) on every cut; treat `81+` as the minimum survival floor only. Record a concrete `--creative-bet` per variant, rotate at least 2 of camera grammar, lighting palette, setting geometry, or reveal mechanic from the last 2 episodes, and self-critique + fix at least 3 concrete visual or pacing flaws before stopping at `review/<slug>/`.\n'
+        '- **Creative Bar (Blue 95+ Goal):** Score tiers are **95-100 BLUE (`BLUE_ELITE`, Best of the Best - ALWAYS THE GOAL)**, **90-94 GREEN (`GREEN_STRONG`)**, **81-89 AMBER (`AMBER_FLOOR`, minimum floor - NEVER accept or stop on a first cut in Amber)**, and **<81 RED (blocked)**. Record a concrete `--creative-bet` per variant, rotate at least 2 of camera grammar, lighting palette, setting geometry, or reveal mechanic from the last 2 episodes, and self-critique + fix at least 3 concrete visual or pacing flaws within up to 2 polish passes to push toward Blue 95+ before stopping at `review/<slug>/`.\n'
         '- **RAM & Resumable Render Guard:** Render via `studio.cmd src/render.py <ID> --resume` (and `--range START END` for targeted retakes) so the cross-process `blender_slot` lock enforces max 2 concurrent Blender processes (1 for heavy EEVEE/MPFB) and crashes resume cleanly. Never write ad-hoc multi-Blender chunk scripts.\n'
         '- **TikTok FYP Distribution Guard:** Never repeat the previous post\'s opening 2-3 words or recurring creature back-to-back (check `Recent Published Openers` in the brief), never use graphic gore trigger phrases (e.g. "took off his face") in the 0-5s hook, require a bright high-contrast foreground face/subject on Frame 1 + thumbnail (no pitch-black empty-landscape frames), include 3-4 core niche hashtags in `tiktok-upload.txt`, and remind the creator to space uploads 18-24 hours apart (never burst 3 posts in one day).\n'
         '- **Resumable checkpoints:** Check `studio.cmd src/daily_loop.py resume --slug <slug>` before starting work and skip stages already marked `done` in `work/daily-loop/state-<slug>.json`.\n'
@@ -808,14 +832,14 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         + preset_line
         + f"4a. **Stage 1 Scripts (8 Scripts -> Screenplay Judge Top 3):** Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present, including auto-synced real hits/flops). Run `studio.cmd src/test_pipeline.py init --slug <slug>` to draft 8 distinct text-only script angles (A through H), varying tone (include at least one `{exp.get('blend_hint', 'tonal contrast')}` angle matched to `{exp['niche']}`) and voice casting (`--voice-plan` across Kokoro profiles `classic`/`adam`/`mom`/`girl`/`deep`/`gruff`/`soft`, multi-character `Episode.cast`, `voice_fx`, or ElevenLabs) plus a concrete `--creative-bet \"...\"` per variant. Tag every 5-second window with a **5-second drop-off risk map** (`0-5s`, `5-10s`, ...; fix any flat `DROP-OFF RISK` stretch before rendering). Run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug <slug>`) to cut the weakest 5 and approve ONLY the **Top 3 screenplays** (`approve-scripts --variants ...`).\n"
         '4b. **Prose & Hook Doctor (heavy tier, Top 3 before Brain Rotter):** Right after `approve-scripts` and **before** storyboarding, run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the approved Top 3 scripts (~540 words total, reading `.agents/skills/media-researcher/references/prose-craft.md` + `POSTMORTEM` hits). Punch up each opening 10 words, spoken rhythm, subtext, human detail, and cold ending, then save each back with `studio.cmd src/test_pipeline.py update`.\n'
-        '4c. **Storyboards & Brain Rotter (Top 3 -> 81+ floor, 90+ STANDOUT target):** Build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3, score them side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`. Aim for `90+` (`STANDOUT_TARGET`; treat `81+` as the minimum survival floor, never the stopping target), include a concrete `--creative-bet`, and rotate at least 2 of camera grammar, lighting palette, setting geometry, or reveal mechanic from the last 2 episodes.\n'
+        '4c. **Storyboards & Brain Rotter (Top 3 -> 95+ BLUE goal, 90-94 GREEN, 81-89 AMBER floor):** Build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3, score them side-by-side with `.agents/skills/tiktok-scroll-judge/SKILL.md` (`studio.cmd src/test_pipeline.py score ...`), iterate surgical fix notes back to the Script Writer if none clear 80, approve/promote ONLY a winner scoring strictly above 80 (`>= 81/100`), and append 1-2 `WIN`/`SWIPE` lessons to `scroll-judge-playbook.md`. **Goal is ALWAYS `95+` BLUE (`BLUE_ELITE`).** `90-94` is GREEN (`GREEN_STRONG`). `81-89` is AMBER (`AMBER_FLOOR`) and NEVER an acceptable stopping point on a first cut; run targeted punch-up passes toward Blue `95+` (at minimum Green `90+`). Include a concrete `--creative-bet` and rotate at least 2 of camera grammar, lighting palette, setting geometry, or reveal mechanic from the last 2 episodes.\n'
         '5. Run a **fresh-context Cold Reader** (narration text only) on the winning script to verify clarity in one plain pass, then validate the 61s+ script with `studio.cmd src/check.py ID --strict-prose`. When `voice=auto` and `voice_source` is `auto` or `kokoro`, run a quick **3-voice `0-5s` hook audition cascade** (`studio.cmd src/audio.py --audition work/auditions/<slug>-hook.txt --voices <v1> <v2> <v3> --opening free`) and pick the voice with the sharpest scroll-stop pacing/WPM before synthesizing full audio (`studio.cmd src/audio.py ID`).\n'
         f"6. **Model Gate:** {MODEL_GATE_STEPS[p['monster_mode']]} "
         'Verify rig and inspect a clean model frame before animating.\n'
         f"7. **Animation Gate:** Render 2-5s motion tests, run `studio.cmd src/motion_qa.py`, inspect contact sheets, and retake up to {brief['max_auto_retakes']} times on defects.\n"
         '8. **Render & Video Gate (Grounded Native EEVEE):** Render clean `1080x1920` native Blender EEVEE via `studio.cmd src/render.py <ID> --resume` (use `--range START END` for targeted retakes; `blender_slot` caps concurrent Blender processes at 2 max, 1 for heavy EEVEE/MPFB). Apply `src/vhs_pass.py` (`540x960`, `taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=4`) **ONLY** when the story is an in-world recording or first-person POV (camcorder, CCTV, dashcam, bodycam); keep third-person / omniscient stories clean with no VHS filter or timestamp. Run:\n'
         '   `studio.cmd src/daily_loop.py gate --episode ID --video review/<slug>/TikTok.mp4 --require-release`\n'
-        f"   Inspect `video_review.py` contact sheets, identify and fix at least 3 concrete visual or pacing flaws from `video_review.py` contact sheets to push toward 90+, run the post-render Brain Rotter pass (`studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4`), send timestamped edit notes back to the Video Editor (`editor-note`), and apply up to {brief['max_auto_retakes']} targeted polish passes.\n"
+        f"   Inspect `video_review.py` contact sheets, run the post-render Brain Rotter pass (`studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4`), send at least 3 concrete timestamped edit notes back to the Video Editor (`editor-note`), and if the cut lands in AMBER (81-89), DO NOT stop or deliver a first cut: execute up to {brief['max_auto_retakes']} targeted polish retake pass(es) aiming for BLUE (95+, at minimum GREEN 90-94) before stopping at `review/<slug>/`.\n"
         '9. Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup TikTok song matched to this episode\'s theme from the `>= 10`-track researched pool in `work/viral-radar.json` (`sounds` / `ideas`) and `viral-benchmarks.md` (reusing a song is fine if it fits the theme; if `< 10` usable tracks exist for the niche, append 5-8 fresh researched tracks first). Include **3-4 core niche hashtags** in the caption (e.g. `#horror #analoghorror #storytime #3danimation`) and a 1-line posting reminder (`Space uploads 18-24h apart`). Set `tiktok.sound_search_hint` in `upload-package.json`; include title/artist, exact search phrase, theme match, and `8-15%` in-app volume slider in `tiktok-upload.txt`. Record `manifest.json` (`publish.py`) and STOP at `review/<slug>/`. Never auto-approve or auto-publish.\n'
     )
 

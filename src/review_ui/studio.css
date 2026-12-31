@@ -80,6 +80,7 @@ body[data-tab="studio"] #queue-button{display:none!important}
 .st-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:var(--r-pill);font-size:.73rem;font-weight:600;border:1px solid transparent;background:var(--panel3);color:var(--muted)}
 .st-running,.st-queued{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
 .st-done,.st-tested{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
+.st-blue{background:rgba(59,130,246,.16);border-color:rgba(96,165,250,.48);color:#60a5fa}
 .st-blocked{background:var(--bad-soft);border-color:var(--bad-line);color:var(--bad)}
 .st-waiting,.st-watch{background:var(--warn-soft);border-color:var(--warn-line);color:var(--warn)}
 .st-stale{background:var(--warn-soft);border:1px dashed var(--warn-line);color:var(--warn)}

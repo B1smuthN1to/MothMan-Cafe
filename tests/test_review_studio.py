@@ -172,7 +172,7 @@ class ReviewStudioTests(unittest.TestCase):
             js = resp.read().decode('utf-8')
             self.assertEqual(resp.status, 200)
             self.assertIn('StudioHub', js)
-            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"', 'fit story; fresh if needed'):
+            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"', 'fit story; fresh if needed', 'st-voice-select', 'st-blue', 'BLUE_ELITE'):
                 self.assertIn(marker, js)
             conn.close()
 
@@ -187,6 +187,8 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('harnesses', data)
             self.assertIn('routing', data)
             self.assertIn('radar', data)
+            self.assertIn('speech_voices', data)
+            self.assertTrue(any(v['label'] == 'Rachel' for v in data['speech_voices'].get('elevenlabs', [])))
             conn.close()
         finally:
             server.shutdown()

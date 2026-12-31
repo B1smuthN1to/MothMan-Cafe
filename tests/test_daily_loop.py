@@ -389,6 +389,12 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(norm['voice'], 'auto')
             self.assertEqual(norm['direction_note'], 'crisp deadpan')
             self.assertEqual(norm['idea_seed'], 'Laundromat dryer #4 returns warm keys.\nTwist: the keys open your childhood room.')
+            norm_el = daily_loop.normalize_presets({'voice_source': 'elevenlabs', 'voice': '21m00Tcm4TlvDq8ikWAM'})
+            self.assertEqual(norm_el['voice'], '21m00Tcm4TlvDq8ikWAM')
+            norm_el_kokoro = daily_loop.normalize_presets({'voice_source': 'elevenlabs', 'voice': 'classic'})
+            self.assertEqual(norm_el_kokoro['voice'], 'auto')
+            norm_none = daily_loop.normalize_presets({'voice_source': 'none', 'voice': 'classic'})
+            self.assertEqual(norm_none['voice'], 'auto')
 
             b_pre = daily_loop.prepare_daily_brief(
                 channels_path=ch_path,
@@ -484,7 +490,9 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('3-4 core niche hashtags', p3_text)
             self.assertIn('src/render.py', p3_text)
             self.assertIn('--resume', p3_text)
-            self.assertIn('STANDOUT', p3_text)
+            self.assertIn('BLUE_ELITE', p3_text)
+            self.assertIn('GREEN_STRONG', p3_text)
+            self.assertIn('AMBER_FLOOR', p3_text)
             self.assertIn('--creative-bet', p3_text)
             self.assertIn('--status approved', p3_text)
             self.assertIn('Toy vs. Terror', p3_text)

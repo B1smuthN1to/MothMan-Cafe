@@ -29,17 +29,18 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 1. Read `studio/Roblox Studio/research/scroll-judge-playbook.md` first (if present) alongside recent channel stats. That file auto-syncs real channel hits (`>=3x` median) and flops (`<0.5x` median) inside `<!-- OUTCOMES_START --> ... <!-- OUTCOMES_END -->` so scores calibrate against actual viewer behavior, not opinions alone.
 2. Score the **Top 3 Screenplay-Judge-approved variants** side-by-side in a fresh context using the 100-point rubric above (`studio.cmd src/test_pipeline.py score ...`).
 3. **Verdicts and Gate:**
-   - **`90-100` (`STANDOUT_TARGET`):** True goal. Bold visual risk, unmistakable muted Frame-1 hook, sharp pacing resets, and rewatchable payoff. Promote immediately.
-   - **`81-89` (`PASSABLE_FLOOR`, strictly `> 80`):** Clears the minimum promotion gate, not the ambition target. Do not stop at 81-82 out of laziness: if concrete upgrades can push the top variant to `90+`, send one tight punch-up pass first before promoting.
-   - **`60-80` (`REVISE`):** Not strong enough to render yet. Blocked from promotion; send concrete surgical fix notes back to the Script Writer on the top 2 variants (exact weak opening line, dead middle beat, or flat ending) and re-score until one clears `> 80` (`81+`).
-   - **`0-59` (`SWIPE_PAST`):** Dead on arrival. Block promotion and rebuild.
+   - **`95-100` BLUE (`BLUE_ELITE`, Best of the Best):** ALWAYS the goal. Unmistakable muted Frame-1 hook, bold visual bet, tight pacing resets, and rewatchable payoff. Promote immediately.
+   - **`90-94` GREEN (`GREEN_STRONG`):** Strong cut. Promote if polish headroom is exhausted, or take one crisp punch-up pass to hit Blue (`95+`).
+   - **`81-89` AMBER (`AMBER_FLOOR`, strictly `> 80`):** Bare minimum survival floor ONLY, never an acceptable stopping point on a first cut. Do not stop at 81-89 and hand it to the creator: run targeted punch-up / retake passes (up to 2 passes) to push toward **Blue (`95+`)** (at minimum Green `90-94`).
+   - **`60-80` RED (`REVISE`):** Not strong enough to render yet. Blocked from promotion; send concrete surgical fix notes back to the Script Writer on the top 2 variants (exact weak opening line, dead middle beat, or flat ending) and re-score until one clears `> 80` (`81+`).
+   - **`0-59` RED (`SWIPE_PAST`):** Dead on arrival. Block promotion and rebuild.
 4. After each round, append 1-2 durable, concrete `WIN` / `SWIPE` lessons (no generic platitudes) to `studio/Roblox Studio/research/scroll-judge-playbook.md` so both the Script Writer and Judge sharpen over time.
 
 ## Phase 2: Post-Render Review -> Video Editor Notes
 
 Once the `81+` winner is rendered to `review/<slug>/TikTok.mp4`, **do not walk away**. Act as the retention editor:
 1. Run `studio.cmd src/test_pipeline.py prompt-post-judge --slug <slug> --video review/<slug>/TikTok.mp4` alongside `studio.cmd src/video_review.py`.
-2. Inspect the actual rendered `0.0s`, `1.0s`, `3.0s` frames, timeline contact sheets, burned-in captions, pacing, and climax audio timing. Ask bluntly: *would a doomscroller swipe right past the first 2 seconds without a second glance?* Push any `81-88` cut toward `90+` by logging the 3 highest-leverage visual, framing, or pacing upgrades for the editor's polish pass.
+2. Inspect the actual rendered `0.0s`, `1.0s`, `3.0s` frames, timeline contact sheets, burned-in captions, pacing, and climax audio timing. Ask bluntly: *would a doomscroller swipe right past the first 2 seconds without a second glance?* **NEVER stop on an `81-89` AMBER first cut:** log the 3 highest-leverage visual, framing, or pacing upgrades and execute up to 2 polish retake passes to push toward **BLUE (`95+`)** (at minimum GREEN `90-94`).
 3. Log every concrete timestamped edit note back to the Video Editor agent:
    `studio.cmd src/test_pipeline.py editor-note --slug <slug> --time "0.0-2.5s" --issue "<what loses attention>" --fix "<exact cut/camera/caption/audio change>"`
 4. Let the Video Editor apply those fixes (max **2 polish passes**) and re-verify before stopping strictly at `review/<slug>/`. Never approve or publish a final video cut.

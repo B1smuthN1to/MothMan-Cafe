@@ -69,9 +69,66 @@
     const lead = pri === 'auto' ? 'auto' : pri;
     return (bld !== 'none' && bld !== pri) ? `${lead}+${bld} (${rat})` : lead;
   };
+  const DEFAULT_ELEVENLABS_VOICES = [
+    { id: '21m00Tcm4TlvDq8ikWAM', label: 'Rachel' },
+    { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Sarah' },
+    { id: 'ErXwobaYiN019PkySvjV', label: 'Antoni' },
+    { id: 'pNInz6obpgDQGcFmaJgB', label: 'Adam' },
+    { id: 'TxGEqnHWrfWFTfGW9XjX', label: 'Josh' },
+    { id: 'VR6AewLTigWG4xSOukaG', label: 'Arnold' },
+  ];
+  const KOKORO_VOICES = [
+    ['auto', 'Auto (vary per variant)'],
+    ['classic', 'classic (1.3x)'],
+    ['adam', 'adam (1.0x)'],
+    ['deep', 'deep (0.84x)'],
+    ['gruff', 'gruff (1.12x)'],
+    ['soft', 'soft (1.04x)'],
+    ['mom', 'mom (1.12x)'],
+    ['girl', 'girl (1.5x)'],
+  ];
+  let customVoiceMode = false;
+  let presetsDrawerOpen = false;
+  const elevenVoices = () => {
+    const list = state?.speech_voices?.elevenlabs;
+    return Array.isArray(list) && list.length ? list : DEFAULT_ELEVENLABS_VOICES;
+  };
+  const voiceLabel = p => {
+    const v = String(p.voice || 'auto');
+    if (p.voice_source === 'none') return 'no voice';
+    if (p.voice_source === 'elevenlabs') {
+      if (!v || v === 'auto') return 'auto EL';
+      const match = elevenVoices().find(item => item.id === v);
+      return match ? match.label : v.slice(0, 10);
+    }
+    return v || 'auto';
+  };
+  const voiceControlHtml = p => {
+    const src = p.voice_source || 'auto';
+    const cur = String(p.voice || 'auto');
+    if (src === 'none') {
+      return `<label>Voice Profile<select name="voice" id="st-voice-select" disabled><option value="auto" selected>None (diegetic SFX only)</option></select></label>`;
+    }
+    if (src === 'elevenlabs') {
+      const list = elevenVoices();
+      const known = cur === 'auto' || list.some(item => item.id === cur);
+      const useCustom = customVoiceMode || (!known && cur !== 'auto');
+      return `<label>ElevenLabs Voice<select name="voice" id="st-voice-select">
+        <option value="auto"${!useCustom && cur === 'auto' ? ' selected' : ''}>Auto (best ElevenLabs voice)</option>
+        ${list.map(item => `<option value="${esc(item.id)}"${!useCustom && cur === item.id ? ' selected' : ''}>${esc(item.label)} (${esc(item.id.slice(0, 8))})</option>`).join('')}
+        <option value="__custom__"${useCustom ? ' selected' : ''}>Custom Voice ID...</option>
+      </select></label>${useCustom ? `<label>Custom ElevenLabs ID<input id="st-voice-custom" name="voice_custom" value="${esc(cur === 'auto' ? '' : cur)}" maxlength="64" placeholder="Paste Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)"></label>` : ''}`;
+    }
+    if (src === 'provider_speech') {
+      return `<label>Provider Voice ID<input id="st-voice-custom" name="voice" value="${esc(cur || 'auto')}" maxlength="128" placeholder="auto or provider voice ID..."></label>`;
+    }
+    return `<label>Kokoro Voice<select name="voice" id="st-voice-select">
+      ${KOKORO_VOICES.map(([val, lbl]) => `<option value="${esc(val)}"${cur === val ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
+    </select></label>`;
+  };
   const presetSummary = p => {
     const g = genreBlendLabel(p);
-    return `${g ? g + ' · ' : ''}${p.opening_policy || 'free'} open · ${p.voice_source} · ${p.voice} voice · ${p.style} · ${p.renderer || 'auto'} · ${p.audio_mix} · ${p.aspect}`;
+    return `${g ? g + ' · ' : ''}${p.opening_policy || 'free'} open · ${p.voice_source} · ${voiceLabel(p)} voice · ${p.style} · ${p.renderer || 'auto'} · ${p.audio_mix} · ${p.aspect}`;
   };
 
   const activeSliderNiche = () => {
@@ -250,7 +307,7 @@
           </div>
           <textarea id="st-idea-seed" class="studio-prompt" style="min-height:68px" maxlength="1200" placeholder="Enter your idea, premise, twist, character, or notes here. Leave blank to let Viral Radar pick freely.">${esc(ompPresets.idea_seed || '')}</textarea>
         </div>
-        <details class="st-drawer" id="st-presets-drawer">
+        <details class="st-drawer" id="st-presets-drawer"${presetsDrawerOpen ? ' open' : ''}>
           <summary>Automation Presets <span class="studio-mono" id="st-presets-summary" style="margin-left:8px;opacity:.8">${esc(presetSummary(ompPresets))}</span></summary>
           <form class="studio-form" id="st-presets-form" style="margin-top:8px">
             <label>Primary Genre<select name="genre_primary">
@@ -299,23 +356,14 @@
               <option value="free"${(ompPresets.opening_policy || 'free') === 'free' ? ' selected' : ''}>Free cold open (recommended)</option>
               <option value="default"${ompPresets.opening_policy === 'default' ? ' selected' : ''}>Rule-horror default ("In this town,")</option>
             </select></label>
-            <label>Voice Engine<select name="voice_source">
+            <label>Voice Engine<select name="voice_source" id="st-voice-source">
               <option value="auto"${ompPresets.voice_source === 'auto' ? ' selected' : ''}>Auto (best available)</option>
               <option value="kokoro"${ompPresets.voice_source === 'kokoro' ? ' selected' : ''}>Kokoro offline</option>
               <option value="elevenlabs"${ompPresets.voice_source === 'elevenlabs' ? ' selected' : ''}>ElevenLabs</option>
               <option value="provider_speech"${ompPresets.voice_source === 'provider_speech' ? ' selected' : ''}>Speech provider</option>
               <option value="none"${ompPresets.voice_source === 'none' ? ' selected' : ''}>None / Diegetic SFX</option>
             </select></label>
-            <label>Voice Profile<select name="voice">
-              <option value="auto"${ompPresets.voice === 'auto' ? ' selected' : ''}>Auto (vary per variant)</option>
-              <option value="classic"${ompPresets.voice === 'classic' ? ' selected' : ''}>classic (1.3x)</option>
-              <option value="adam"${ompPresets.voice === 'adam' ? ' selected' : ''}>adam (1.0x)</option>
-              <option value="deep"${ompPresets.voice === 'deep' ? ' selected' : ''}>deep (0.84x)</option>
-              <option value="gruff"${ompPresets.voice === 'gruff' ? ' selected' : ''}>gruff (1.12x)</option>
-              <option value="soft"${ompPresets.voice === 'soft' ? ' selected' : ''}>soft (1.04x)</option>
-              <option value="mom"${ompPresets.voice === 'mom' ? ' selected' : ''}>mom (1.12x)</option>
-              <option value="girl"${ompPresets.voice === 'girl' ? ' selected' : ''}>girl (1.5x)</option>
-            </select></label>
+            ${voiceControlHtml(ompPresets)}
             <label>Cast Style<select name="cast_mode">
               <option value="auto"${ompPresets.cast_mode === 'auto' ? ' selected' : ''}>Auto (match script)</option>
               <option value="solo"${ompPresets.cast_mode === 'solo' ? ' selected' : ''}>Solo narrator</option>
@@ -522,7 +570,7 @@
     const { pipelineRuns } = ctx;
     return `
       <div class="studio-section">
-        <h3><span>8-Variant Storyboard Gate</span><span class="studio-mono">Score A-H with TikTok Brain Rotter (aim 90+ STANDOUT; 81+ minimum floor to promote)</span></h3>
+        <h3><span>8-Variant Storyboard Gate</span><span class="studio-mono">Goal: 95+ BLUE (Best of the Best) · 90-94 GREEN · 81-89 AMBER (must polish)</span></h3>
         <div class="studio-list">
           ${pipelineRuns.map(run => `<div class="studio-card" style="gap:10px">
             <div class="studio-card-head">
@@ -543,11 +591,18 @@
             <div class="studio-grid">
               ${(run.variants || []).map(v => {
                 const rev = v.review;
+                const scoreNum = rev ? Number(rev.total_score || 0) : 0;
                 const bandLabel = rev
-                  ? (rev.band === 'STANDOUT_TARGET' ? '90+ STANDOUT' : (rev.band === 'PASSABLE_FLOOR' ? '81-89 FLOOR' : rev.verdict))
+                  ? ((rev.band === 'BLUE_ELITE' || scoreNum >= 95) ? '95+ BLUE · ELITE'
+                    : (rev.band === 'GREEN_STRONG' || rev.band === 'STANDOUT_TARGET' || scoreNum >= 90) ? '90-94 GREEN'
+                    : (rev.band === 'AMBER_FLOOR' || rev.band === 'PASSABLE_FLOOR' || scoreNum >= 81) ? '81-89 AMBER · POLISH'
+                    : rev.verdict)
                   : '';
                 const bandCls = rev
-                  ? (rev.band === 'STANDOUT_TARGET' ? 'st-done' : (rev.band === 'PASSABLE_FLOOR' ? 'st-waiting' : verdictCls(rev.verdict)))
+                  ? ((rev.band === 'BLUE_ELITE' || scoreNum >= 95) ? 'st-blue'
+                    : (rev.band === 'GREEN_STRONG' || rev.band === 'STANDOUT_TARGET' || scoreNum >= 90) ? 'st-done'
+                    : (rev.band === 'AMBER_FLOOR' || rev.band === 'PASSABLE_FLOOR' || scoreNum >= 81) ? 'st-waiting'
+                    : 'st-blocked')
                   : '';
                 return `<div class="studio-item" style="flex-direction:column;align-items:stretch;gap:5px">
                   <div class="studio-card-head">
@@ -885,9 +940,55 @@
         paint(container);
       } catch (ex) { err(ex); }
     });
+    const collectPresetsFromForm = form => {
+      const next = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
+      const customEl = q('#st-voice-custom');
+      const selEl = q('#st-voice-select');
+      if (next.voice_source === 'none') {
+        next.voice = 'auto';
+      } else if (customEl && (!selEl || selEl.value === '__custom__')) {
+        next.voice = customEl.value.trim() || 'auto';
+      } else if (next.voice === '__custom__') {
+        next.voice = customEl?.value.trim() || 'auto';
+      }
+      delete next.voice_custom;
+      next.idea_seed = q('#st-idea-seed')?.value ?? ompPresets.idea_seed ?? '';
+      return next;
+    };
+    const presetsDrawer = q('#st-presets-drawer');
+    if (presetsDrawer) presetsDrawer.ontoggle = () => { presetsDrawerOpen = presetsDrawer.open; };
+    on('#st-voice-source', 'onchange', e => {
+      const prevSrc = ompPresets.voice_source;
+      const form = q('#st-presets-form');
+      if (form) ompPresets = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
+      ompPresets.voice_source = e.target.value;
+      if (prevSrc !== ompPresets.voice_source) {
+        const bothKokoro = ['auto', 'kokoro'].includes(prevSrc) && ['auto', 'kokoro'].includes(ompPresets.voice_source);
+        if (!bothKokoro) {
+          ompPresets.voice = 'auto';
+          customVoiceMode = false;
+        }
+      }
+      presetsDrawerOpen = true;
+      paint(container);
+    });
+    on('#st-voice-select', 'onchange', e => {
+      if (e.target.value === '__custom__') {
+        customVoiceMode = true;
+        presetsDrawerOpen = true;
+        paint(container);
+        q('#st-voice-custom')?.focus();
+      } else {
+        customVoiceMode = false;
+        ompPresets.voice = e.target.value;
+        presetsDrawerOpen = true;
+        paint(container);
+      }
+    });
+    on('#st-voice-custom', 'oninput', e => { ompPresets.voice = e.target.value.trim(); });
     on('#st-presets-form', 'onsubmit', async e => {
       e.preventDefault();
-      const next = { ...Object.fromEntries(new FormData(e.target)), idea_seed: q('#st-idea-seed')?.value ?? ompPresets.idea_seed ?? '' };
+      const next = collectPresetsFromForm(e.target);
       try {
         const res = await call('auto_presets', { presets: next });
         state = res.state;
@@ -902,7 +1003,7 @@
       const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'auto';
       ompModel = selectedModel;
       const form = q('#st-presets-form');
-      if (form) ompPresets = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
+      if (form) ompPresets = collectPresetsFromForm(form);
       const ideaEl = q('#st-idea-seed');
       if (ideaEl) ompPresets.idea_seed = ideaEl.value.trim();
       try {

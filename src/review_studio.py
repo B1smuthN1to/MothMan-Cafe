@@ -504,7 +504,10 @@ _STAGE_INSTRUCTIONS = {
         'Reuse approved `motion-tests/` frames. '
         'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
         '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
-        'Aim for 90+ instead of stopping at 81-82: identify and fix at least 3 concrete visual or pacing flaws from video_review.py contact sheets within the 2-retake polish budget. '
+        'Score tiers: **95-100 BLUE (`BLUE_ELITE`, Best of the Best - ALWAYS THE GOAL)**, **90-94 GREEN (`GREEN_STRONG`)**, '
+        '**81-89 AMBER (`AMBER_FLOOR`, NEVER accept or stop on a first cut in Amber)**, **<81 RED (blocked)**. '
+        'Identify and fix at least 3 concrete visual or pacing flaws from `video_review.py` contact sheets and execute '
+        'up to 2 polish retake passes to push toward BLUE 95+ (at minimum GREEN 90-94) before stopping at `review/<slug>/`. '
         'Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup '
         'TikTok song matched to the episode theme from the `>= 10`-track researched pool in `work/viral-radar.json` '
         '(`sounds` / `ideas`) and `viral-benchmarks.md` (append 5-8 fresh tracks if `< 10` exist; write `tiktok.sound_search_hint` '
@@ -695,6 +698,32 @@ def emit_heartbeat(
         pass
 
 
+def _speech_voices_catalog() -> dict:
+    """Return safe, secret-free voice options per speech engine (including any saved profile voices)."""
+    out: dict[str, list[dict[str, str]]] = {}
+    try:
+        import review_providers
+        speech = review_providers._public_catalog().get('speech') or []
+        for entry in speech:
+            sid = str(entry.get('id') or '').strip()
+            if not sid:
+                continue
+            labels = entry.get('voice_labels') or {}
+            items = [{'id': vid, 'label': str(labels.get(vid) or vid)} for vid in (entry.get('voices') or [])]
+            out[sid] = items
+        for prof in review_providers.profiles():
+            settings = prof.get('settings') or {}
+            if settings.get('purpose') != 'speech':
+                continue
+            prov = str(settings.get('provider') or '').strip()
+            voice_id = str(settings.get('voice') or '').strip()
+            if prov and voice_id and prov in out and not any(v['id'] == voice_id for v in out[prov]):
+                out[prov].insert(0, {'id': voice_id, 'label': f"{prof.get('name') or 'Saved'} ({voice_id[:8]})"})
+    except Exception:
+        pass
+    return out
+
+
 def build_state(
     *,
     channels_path: Path = channel_sync.DEFAULT_CHANNELS,
@@ -762,6 +791,7 @@ def build_state(
         ),
         'omp': omp_info,
         'installed_runners': detect_installed_runners(),
+        'speech_voices': _speech_voices_catalog(),
         'handoff': handoff,
     }
 

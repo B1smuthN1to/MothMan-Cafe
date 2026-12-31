@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PIPELINE_DIR = ROOT / 'work' / 'test-pipeline'
 VIRAL_PASS_SCORE = 81
 STANDOUT_TARGET_SCORE = 90
+BLUE_ELITE_SCORE = 95
 SWIPE_CUTOFF = 60
 DEFAULT_VARIANT_COUNT = 8
 RUBRIC_KEYS = ('scroll_stop', 'hook_punch', 'pacing_resets', 'phone_clarity', 'payoff_rewatch')
@@ -69,11 +70,23 @@ def _verdict(score: int) -> str:
     return 'SWIPE_PAST'
 
 
-def _score_band(score: int) -> str:
+def _tier_color(score: int) -> str:
+    if score >= BLUE_ELITE_SCORE:
+        return 'blue'
     if score >= STANDOUT_TARGET_SCORE:
-        return 'STANDOUT_TARGET'
+        return 'green'
     if score >= VIRAL_PASS_SCORE:
-        return 'PASSABLE_FLOOR'
+        return 'amber'
+    return 'red'
+
+
+def _score_band(score: int) -> str:
+    if score >= BLUE_ELITE_SCORE:
+        return 'BLUE_ELITE'
+    if score >= STANDOUT_TARGET_SCORE:
+        return 'GREEN_STRONG'
+    if score >= VIRAL_PASS_SCORE:
+        return 'AMBER_FLOOR'
     if score >= SWIPE_CUTOFF:
         return 'REVISE'
     return 'SWIPE_PAST'
@@ -263,6 +276,7 @@ def score_variant(
         'total_score': total,
         'verdict': _verdict(total),
         'band': _score_band(total),
+        'tier_color': _tier_color(total),
         'note': _clean_text(verdict_note, 400),
         'reviewed_at': now,
     }
@@ -312,6 +326,8 @@ def promote_winner(
         'promoted_at': now,
         'forced': bool(force and score < VIRAL_PASS_SCORE),
         'band': band,
+        'tier_color': _tier_color(score),
+        'blue_elite': score >= BLUE_ELITE_SCORE,
         'standout_target': score >= STANDOUT_TARGET_SCORE,
         'creative_bet': str(var.get('creative_bet') or ''),
         'variant': var,
@@ -494,11 +510,11 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '',
         '## Score each variant (0-20 per axis, total 0-100)',
         'Axes: `scroll_stop`, `hook_punch`, `pacing_resets`, `phone_clarity`, `payoff_rewatch`.',
-        f'Bands: `90-100 STANDOUT_TARGET (true goal)` | `{VIRAL_PASS_SCORE}-89 PASSABLE_FLOOR (>80 minimum)` | `60-80 REVISE` | `<60 SWIPE_PAST`.',
+        f'Bands: `95-100 BLUE_ELITE (BLUE - Best of the Best, ALWAYS THE GOAL)` | `90-94 GREEN_STRONG (GREEN - strong)` | `{VIRAL_PASS_SCORE}-89 AMBER_FLOOR (AMBER - bare minimum floor, must polish)` | `60-80 REVISE (RED)` | `<60 SWIPE_PAST (RED)`.',
         'Record every variant using:',
         f'`studio.cmd src/test_pipeline.py score --slug {run["slug"]} --variant <{vid_list}> --scroll-stop N --hook-punch N --pacing-resets N --phone-clarity N --payoff-rewatch N --verdict "<brutal 1-line take>"`',
         '',
-        f'Approve and promote a winner ONLY if its score is strictly above 80 (`>= {VIRAL_PASS_SCORE}/100`). Treat 81+ as the minimum floor, never the stopping target. Aim for 90+: if the top variant lands at 81-88 and concrete upgrades can push it to 90+, run one tight punch-up pass before promoting. If none score above 80, send surgical fix notes back to the Script Writer on the top 2 variants and re-score until one clears `81+`.',
+        f'Approve and promote a winner ONLY if its score is strictly above 80 (`>= {VIRAL_PASS_SCORE}/100`). **The goal is ALWAYS BLUE (`95+`).** `90-94` is GREEN (strong; push toward Blue 95+ if polish headroom exists). `81-89` is AMBER (minimum survival floor only, NEVER an acceptable stopping point on a first cut): if the top variant lands in AMBER, send one tight punch-up pass with concrete upgrades before promoting. If none score above 80, send surgical fix notes back to the Script Writer on the top 2 variants and re-score until one clears `81+`.',
         'After scoring, append 1-2 concrete `WIN` / `SWIPE` lessons (no generic advice) to `studio/Roblox Studio/research/scroll-judge-playbook.md` so the Script Writer improves on future runs.',
     ])
     return '\n'.join(lines)
@@ -520,9 +536,10 @@ def build_post_render_judge_prompt(
         f'Inspect the actual rendered cut `{target}` (especially `0.0s`, `1.0s`, `3.0s`, `video_review.py` contact sheets, burned-in captions, pacing, and audio climax timing).',
         '',
         '## Check',
+        '- **Score tiers:** `95-100` BLUE (`BLUE_ELITE` - Best of the Best, ALWAYS THE GOAL) | `90-94` GREEN (`GREEN_STRONG`) | `81-89` AMBER (`AMBER_FLOOR` - bare minimum floor, NEVER stop here on a first cut) | `<81` RED (blocked).',
         '- Would an impatient viewer scroll right past the opening 0-3s without a second glance?',
         '- Are there slow pauses, flat camera holds, muddy dark frames, late reveals, or mismatched captions?',
-        '- Never self-pass an 81-88 cut as good enough: list at least 3 concrete timestamped visual, framing, or pacing upgrades to push the cut toward 90+ within the 2-pass polish budget.',
+        '- **Mandatory polish if AMBER (`81-89`):** NEVER treat an `81-89` first cut as done and hand it to the creator. Log at least 3 concrete timestamped visual, framing, or pacing upgrades and run the polish retake pass(es) (up to 2 passes) aiming for **BLUE (`95+`)** (at minimum GREEN `90-94`).',
         '- Send concrete, timestamped edit notes back to the Video Editor agent (max 2 polish passes):',
         f'  `studio.cmd src/test_pipeline.py editor-note --slug {run["slug"]} --time "0.0-2.5s" --issue "..." --fix "..."`',
         '- Append 1-2 durable `WIN` / `SWIPE` lessons comparing this rendered cut to `studio/Roblox Studio/research/scroll-judge-playbook.md`.',
@@ -717,9 +734,10 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == 'promote':
         res = promote_winner(args.slug, args.variant, force=args.force, pipeline_dir=args.dir)
         print(f"Promoted {res['run']['slug']} winner: Variant {res['run']['winner_id']} -> winner.json")
-        if not res['winner']['standout_target']:
+        if not res['winner']['blue_elite']:
             score = res['winner']['variant']['review']['total_score']
-            print(f"NOTE: Winner scored {score}/100 ({res['winner']['band']}, below 90+ standout target).")
+            tier = res['winner']['tier_color'].upper()
+            print(f"NOTE: Winner scored {score}/100 ({tier} - {res['winner']['band']}; goal is 95+ BLUE / BLUE_ELITE).")
         return 0
     if cmd == 'prompt-variants':
         print(build_variants_prompt(args.slug, pipeline_dir=args.dir))
