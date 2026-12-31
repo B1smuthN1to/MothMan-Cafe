@@ -138,6 +138,7 @@ PRESET_CHOICES = {
     'format': ('standalone', 'series'),
     'aspect': ('9:16', 'both'),
     'monster_mode': ('auto', 'reuse_vault', 'new_rigged', 'human_cast'),
+    'gpu_yield_ms': ('0', '60', '120', '200'),
 }
 DEFAULT_AUTO_PRESETS = {
     'genre_primary': 'auto',
@@ -154,6 +155,7 @@ DEFAULT_AUTO_PRESETS = {
     'format': 'standalone',
     'aspect': '9:16',
     'monster_mode': 'auto',
+    'gpu_yield_ms': '60',
     'direction_note': '',
     'idea_seed': '',
 }

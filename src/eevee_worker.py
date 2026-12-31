@@ -169,7 +169,7 @@ if not native:
     hook = source.with_suffix('.eevee.py')
     stage = runpy.run_path(str(hook))['setup'](scene) if hook.exists() else None
 
-_frame_sleep = max(0.0, float(os.environ.get('STUDIO_EEVEE_FRAME_SLEEP_MS', '0') or '0')) / 1000.0
+_frame_sleep = max(0.0, float(os.environ.get('STUDIO_EEVEE_FRAME_SLEEP_MS', '60') or '60')) / 1000.0
 try:
     for line in sys.stdin:
         frame = json.loads(line)

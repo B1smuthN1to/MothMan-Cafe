@@ -202,6 +202,7 @@ def start_omp(
     model: str = DEFAULT_OMP_MODEL,
     thinking: str = DEFAULT_OMP_THINKING,
     runner: str = DEFAULT_OMP_RUNNER,
+    gpu_yield_ms: str | int | None = None,
     prewalk: bool = True,
     new_console: bool = True,
     log_path: Path = OMP_LOG_FILE,
@@ -218,6 +219,10 @@ def start_omp(
     if clean_thinking not in VALID_OMP_THINKING:
         raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
     env = _user_env()
+    if gpu_yield_ms is not None:
+        raw_yield = str(gpu_yield_ms).strip()
+        if raw_yield in daily_loop.PRESET_CHOICES['gpu_yield_ms']:
+            env['STUDIO_EEVEE_FRAME_SLEEP_MS'] = raw_yield
 
     if clean_runner == 'freehand':
         fh_bin = _find_runner_bin('freehand')
@@ -427,11 +432,13 @@ def maybe_auto_start_next(
         previous_approved=approved_slug,
     )
     prompt_path = Path(brief['files']['agent_prompt'])
+    presets = daily_loop.normalize_presets(sched.get('presets'))
     omp_info = start_omp(
         prompt_path,
         model=sched.get('omp_model') or DEFAULT_OMP_MODEL,
         thinking=sched.get('omp_thinking') or DEFAULT_OMP_THINKING,
         runner=runner,
+        gpu_yield_ms=presets.get('gpu_yield_ms', '60'),
         prewalk=True,
         new_console=True,
         log_path=loop_dir / 'omp-run.log',
@@ -1196,11 +1203,13 @@ def dispatch(
         thinking = _clean_text(body.get('thinking', DEFAULT_OMP_THINKING), 20) or DEFAULT_OMP_THINKING
         prewalk = bool(body.get('prewalk', True))
         new_console = bool(body.get('new_console', True))
+        saved_presets = daily_loop.normalize_presets(daily_loop.load_schedule(loop_dir).get('presets'))
         omp_info = start_omp(
             prompt_path,
             model=model,
             thinking=thinking,
             runner=runner,
+            gpu_yield_ms=saved_presets.get('gpu_yield_ms', '60'),
             prewalk=prewalk,
             new_console=new_console,
             log_path=loop_dir / 'omp-run.log',

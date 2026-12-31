@@ -395,6 +395,9 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(norm_el_kokoro['voice'], 'auto')
             norm_none = daily_loop.normalize_presets({'voice_source': 'none', 'voice': 'classic'})
             self.assertEqual(norm_none['voice'], 'auto')
+            self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['gpu_yield_ms'], '60')
+            self.assertEqual(daily_loop.normalize_presets({'gpu_yield_ms': '120'})['gpu_yield_ms'], '120')
+            self.assertEqual(daily_loop.normalize_presets({'gpu_yield_ms': '999'})['gpu_yield_ms'], '60')
 
             b_pre = daily_loop.prepare_daily_brief(
                 channels_path=ch_path,

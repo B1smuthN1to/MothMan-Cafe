@@ -58,6 +58,7 @@
     format: 'standalone',
     aspect: '9:16',
     monster_mode: 'auto',
+    gpu_yield_ms: '60',
     direction_note: '',
     idea_seed: '',
   };
@@ -397,6 +398,12 @@
               <option value="reuse_vault"${ompPresets.monster_mode === 'reuse_vault' ? ' selected' : ''}>Reuse Monster Vault</option>
               <option value="new_rigged"${ompPresets.monster_mode === 'new_rigged' ? ' selected' : ''}>New rigged creature</option>
               <option value="human_cast"${ompPresets.monster_mode === 'human_cast' ? ' selected' : ''}>Human cast</option>
+            </select></label>
+            <label>PC Smoothness (GPU Yield)<select name="gpu_yield_ms">
+              <option value="60"${(ompPresets.gpu_yield_ms || '60') === '60' ? ' selected' : ''}>Balanced smooth (60ms - recommended)</option>
+              <option value="120"${ompPresets.gpu_yield_ms === '120' ? ' selected' : ''}>Extra smooth (120ms)</option>
+              <option value="200"${ompPresets.gpu_yield_ms === '200' ? ' selected' : ''}>Background gentle (200ms)</option>
+              <option value="0"${ompPresets.gpu_yield_ms === '0' ? ' selected' : ''}>Max speed (0ms - may stutter)</option>
             </select></label>
             <label style="grid-column:1/-1">Direction note (optional)<input name="direction_note" value="${esc(ompPresets.direction_note || '')}" maxlength="240" placeholder="e.g. crisp lighting, tight pacing, dry delivery..."></label>
             <button class="btn ok" type="submit">Save Presets</button>
