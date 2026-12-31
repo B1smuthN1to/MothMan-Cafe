@@ -50,7 +50,7 @@ studio.cmd src/monsters.py list
 ```
 
 - Local vault files live in `work/monsters/catalog.json` and `studio/Roblox Studio/monsters/<slug>.md` (kept private and Git-ignored).
-- Per `Welcome.md`, make a **new rigged creature for each new episode** (new silhouette, body plan, and rig). Reuse a vault monster only when its own series returns.
+- Per `Welcome.md`, skip this step for creature-free stories. When a story requires a creature, make a **new rigged creature** (new silhouette, body plan, and rig). Reuse a vault monster only when its own series returns.
 
 ### Tier 1: Optional 2D Concept-First Gate (recommended for new hero monsters)
 

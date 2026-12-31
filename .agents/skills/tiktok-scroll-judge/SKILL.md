@@ -19,10 +19,10 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
 ## 100-Point Rubric (0-20 per axis)
 
 1. **`scroll_stop` (0-20):** Does Frame 1 (`0.0s`) stop the thumb with the sound OFF? Strong focal silhouette, bright high-contrast foreground face or subject, obvious danger/curiosity/joke, zero dead space. Heavily penalize pitch-black or empty-landscape Frame 1s (TikTok's quality filter suppresses dark/static frames).
-2. **`hook_punch` (0-20):** Do the first 3 seconds promise a clear stake, rule, or payoff worth waiting for? Reward sharp deadpan humor, absurd mundane rules, or ironic understatement that lowers the viewer's guard before the scare, not just grim dread. Penalize duplicate back-to-back opening phrases and graphic gore words that trigger slow review queues. Also check that each variant's `voice_plan` matches its tone instead of repeating the same default voice on every variant.
+2. **`hook_punch` (0-20):** Do the first 3 seconds promise a clear stake, rule, or payoff worth waiting for? Score how quickly the audience can identify the stakes. Give no bonus for tone, family roles, or resemblance to a previous winner. Penalize duplicate back-to-back opening phrases and graphic gore words that trigger slow review queues. Also check that each variant's `voice_plan` matches its tone instead of repeating the same default voice on every variant.
 3. **`pacing_resets` (0-20):** Does the storyboard visibly shift shot size, lighting, prop state, or tension every 10-15 seconds? Flag any 5-second window with no visual or stake change as `DROP-OFF RISK`. No identical 3-second dead holds.
 4. **`phone_clarity` (0-20):** Readable on a tiny vertical screen? Bright enough contrast, clear foreground faces/creatures (no pitch-black empty-landscape shots), no text/UI overlap, no primitive stick-figure slop.
-5. **`payoff_rewatch` (0-20):** Does the ending pay off an early planted clue and trigger comments, shares, or a rewatch loop? Dark irony or a sharp deadpan twist that makes viewers comment counts as strong payoff.
+5. **`payoff_rewatch` (0-20):** Does the outcome follow from the action and reward watching to the end? Name the decisive beat. Score direct consequences and reversals equally.
 
 ## Phase 1: Pre-Render Self-Iteration (Script Writer <-> Brain Rotter)
 
@@ -34,7 +34,7 @@ Judge like a bored, fast-thumb viewer doomscrolling TikTok, Instagram Reels, and
    - **`81-89` AMBER (`AMBER_FLOOR`, strictly `> 80`):** Bare minimum survival floor ONLY, never an acceptable stopping point on a first cut. Do not stop at 81-89 and hand it to the creator: run targeted punch-up / retake passes (up to 2 passes) to push toward **Blue (`95+`)** (at minimum Green `90-94`).
    - **`60-80` RED (`REVISE`):** Not strong enough to render yet. Blocked from promotion; send concrete surgical fix notes back to the Script Writer on the top 2 variants (exact weak opening line, dead middle beat, or flat ending) and re-score until one clears `> 80` (`81+`).
    - **`0-59` RED (`SWIPE_PAST`):** Dead on arrival. Block promotion and rebuild.
-4. After each round, append 1-2 durable, concrete `WIN` / `SWIPE` lessons (no generic platitudes) to `studio/Roblox Studio/research/scroll-judge-playbook.md` so both the Script Writer and Judge sharpen over time.
+4. After each round, append 1-2 `WIN` / `SWIPE` hypotheses with a timestamp and observed mechanism. Keep audience results separate. Add these notes to `studio/Roblox Studio/research/scroll-judge-playbook.md` so both the Script Writer and Judge sharpen over time.
 
 ## Phase 2: Post-Render Review -> Video Editor Notes
 

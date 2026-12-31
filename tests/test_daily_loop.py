@@ -294,6 +294,15 @@ class ChannelSyncTests(unittest.TestCase):
 
 
 class DailyLoopTests(unittest.TestCase):
+    def test_playbook_keeps_hits_beyond_the_top_series(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'outcomes.md'
+            series = [{'title': f'Part {i}', 'ratio': 10, 'views': 100} for i in range(6)]
+            other = {'title': 'Different format', 'ratio': 4, 'views': 40}
+            report = {'platforms': {'tiktok': {'recent': series + [other]}}}
+            daily_loop.sync_playbook_outcomes(report, playbook_path=path)
+            self.assertIn('Different format', path.read_text(encoding='utf-8'))
+
     def test_prepare_brief_experiment_and_streak_modes(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -336,7 +345,9 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['opening_policy'], 'free')
             self.assertIn("opening_policy='free'", prompt_text)
             self.assertIn('--require-release', prompt_text)
-            self.assertIn('Make a new rigged creature for each new episode', prompt_text)
+            self.assertIn('Skip all creature work for creature-free stories', prompt_text)
+            self.assertIn('at least six of eight pitches', prompt_text)
+            self.assertNotIn('Make a new rigged creature for each new episode', prompt_text)
             self.assertIn('## Approved Monster Vault (reuse ONLY if it genuinely fits the story)', Path(b1['files']['markdown']).read_text(encoding='utf-8'))
             self.assertIn('--voice-plan', prompt_text)
             self.assertIn('Experimentation level: `50% (Balanced)`', prompt_text)
@@ -344,7 +355,7 @@ class DailyLoopTests(unittest.TestCase):
 
             self.assertEqual(daily_loop.experiment_profile(-10)['level'], 0)
             self.assertEqual(daily_loop.experiment_profile(15)['band'], 'Safe / Proven')
-            self.assertEqual(daily_loop.experiment_profile(75, niche='horror')['blend_hint'], 'deadpan/dark-comedy contrast')
+            self.assertNotIn('comedy', daily_loop.experiment_profile(75, niche='horror')['blend_hint'])
             comedy_exp = daily_loop.experiment_profile(75, niche='comedy')
             self.assertEqual(comedy_exp['band'], 'Bold')
             self.assertEqual(comedy_exp['niche'], 'comedy')
@@ -401,6 +412,47 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['render_fps'], '24')
             self.assertEqual(daily_loop.normalize_presets({'render_fps': '30'})['render_fps'], '30')
             self.assertEqual(daily_loop.normalize_presets({'render_fps': '99'})['render_fps'], '24')
+            self.assertEqual(daily_loop.DEFAULT_AUTO_PRESETS['recurring_cast'], 'auto')
+            self.assertEqual(daily_loop.normalize_presets({'recurring_cast': 'on'})['recurring_cast'], 'on')
+            self.assertEqual(daily_loop.normalize_presets({'recurring_cast': 'off'})['recurring_cast'], 'off')
+            self.assertEqual(daily_loop.normalize_presets({'recurring_cast': 'bogus'})['recurring_cast'], 'auto')
+
+            # Verify recurring_cast='on' injects cast block and 'off' suppresses it
+            fake_cast_root = root / 'fake_cast'
+            (fake_cast_root / 'src' / 'productions').mkdir(parents=True, exist_ok=True)
+            (fake_cast_root / 'src' / 'productions' / 'recurring_cast.py').write_text(
+                "CAST_SPECS = {'Alpha': {'role': 'Lead'}}\nNPC_SPECS = {'NPC_One': {}}\n",
+                encoding='utf-8',
+            )
+            with mock.patch.object(daily_loop, 'ROOT', fake_cast_root):
+                b_on = daily_loop.prepare_daily_brief(
+                    channels_path=ch_path, profile_path=prof_path, history_path=hist_path,
+                    monsters_path=vault_path, review_root=rev_dir, loop_dir=loop_dir,
+                    skip_pull=True, today='2027-01-02', presets={'recurring_cast': 'on'},
+                )
+                on_prompt = Path(b_on['files']['agent_prompt']).read_text(encoding='utf-8')
+                on_md = Path(b_on['files']['markdown']).read_text(encoding='utf-8')
+                self.assertIn('Recurring Stylized R6 Cast', on_prompt)
+                self.assertIn('Alpha (Lead)', on_prompt)
+                self.assertIn('NPC_One', on_md)
+                b_auto = daily_loop.prepare_daily_brief(
+                    channels_path=ch_path, profile_path=prof_path, history_path=hist_path,
+                    monsters_path=vault_path, review_root=rev_dir, loop_dir=loop_dir,
+                    skip_pull=True, today='2027-01-04', presets={'recurring_cast': 'auto'},
+                )
+                for key in ('agent_prompt', 'markdown'):
+                    auto = Path(b_auto['files'][key]).read_text(encoding='utf-8')
+                    self.assertIn('Prefer fitting recurring rigs', auto)
+                    self.assertNotIn('Alpha', auto)
+                    self.assertIn('only when the creator requests it', auto)
+                b_off = daily_loop.prepare_daily_brief(
+                    channels_path=ch_path, profile_path=prof_path, history_path=hist_path,
+                    monsters_path=vault_path, review_root=rev_dir, loop_dir=loop_dir,
+                    skip_pull=True, today='2027-01-03', presets={'recurring_cast': 'off'},
+                )
+                off_prompt = Path(b_off['files']['agent_prompt']).read_text(encoding='utf-8')
+                self.assertNotIn('recurring_cast.py', off_prompt)
+                self.assertIn('Recurring R6 Cast (`off`)', off_prompt)
 
             b_pre = daily_loop.prepare_daily_brief(
                 channels_path=ch_path,
@@ -459,6 +511,21 @@ class DailyLoopTests(unittest.TestCase):
             pb_text = pb_path.read_text(encoding='utf-8')
             self.assertIn('REAL HITS (>=3x median)', pb_text)
             self.assertIn('Ep 3', pb_text)
+
+            # A custom profile without a review override must never replace live outcomes.
+            daily_loop.save_schedule({'presets': {'idea_seed': 'One episode only', 'recurring_cast': 'off'}}, loop_dir)
+            with mock.patch.object(daily_loop, 'DEFAULT_PLAYBOOK', root / 'live.md'):
+                chained = daily_loop.prepare_daily_brief(
+                    channels_path=ch_path, profile_path=prof_path, history_path=hist_path,
+                    monsters_path=vault_path, loop_dir=loop_dir, skip_pull=True,
+                    previous_approved='previous', today='2027-01-05',
+                )
+                self.assertEqual(Path(chained['files']['playbook']), pb_path)
+                self.assertFalse((root / 'live.md').exists())
+                self.assertEqual(chained['presets']['idea_seed'], '')
+                self.assertEqual(chained['presets']['recurring_cast'], 'off')
+                self.assertEqual(daily_loop.load_schedule(loop_dir)['presets']['idea_seed'], 'One episode only')
+            daily_loop.save_schedule({}, loop_dir)
 
             # Re-sync preserves manual WIN/SWIPE lessons outside the marker block
             pb_path.write_text(pb_text + '- WIN: Close-up timer on 0.0s held viewers.\n', encoding='utf-8')

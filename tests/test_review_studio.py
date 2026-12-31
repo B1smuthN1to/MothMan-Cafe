@@ -172,7 +172,7 @@ class ReviewStudioTests(unittest.TestCase):
             js = resp.read().decode('utf-8')
             self.assertEqual(resp.status, 200)
             self.assertIn('StudioHub', js)
-            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"', 'name="gpu_yield_ms"', 'name="render_fps"', 'fit story; fresh if needed', 'st-voice-select', 'st-blue', 'BLUE_ELITE'):
+            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"', 'name="recurring_cast"', 'name="gpu_yield_ms"', 'name="render_fps"', 'fit story; fresh if needed', 'st-voice-select', 'st-blue', 'BLUE_ELITE'):
                 self.assertIn(marker, js)
             conn.close()
 
@@ -437,6 +437,69 @@ class ReviewStudioTests(unittest.TestCase):
         with_home = dict(base, STUDIO_ORIG_HOME=r'C:\Users\custom-home')
         env2 = review_studio._user_env(with_home)
         self.assertEqual(env2['HOME'], r'C:\Users\custom-home')
+
+    def test_t3_team_launch_and_completion(self):
+        team = {'lead': 'codex/gpt-6.3-astra', 'script': 'claudeAgent/claude-sonnet-5-6',
+                'render_critic': 'antigravity/gemini-4-neon'}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(loop_dir=root, activity_path=root / 'activity.json',
+                      channels_path=root / 'channels.json', profile_path=root / 'profile.json',
+                      history_path=root / 'history.jsonl', pipeline_dir=root / 'pipeline',
+                      radar_path=root / 'radar.json', routing_path=root / 'routing.json',
+                      handoff_path=root / 'handoff.json')
+            proc = mock.Mock(pid=991)
+            proc.poll.return_value = None
+            calls = []
+
+            def launch(cmd, **opts):
+                calls.append((cmd, opts['stdin'].read().decode(), opts['env']))
+                return proc
+
+            with mock.patch.object(review_studio, '_find_runner_bin', return_value='t3.cmd'), \
+                 mock.patch.multiple(review_studio, _OMP_PROC=None, _OMP_LOG_FH=None, _OMP_LAST_EXIT=None,
+                                     _OMP_RUNNER='omp', _OMP_MODEL='auto', _OMP_MODE='console',
+                                     _OMP_THINKING='medium', _T3_ACTIVITY=kw['activity_path']):
+                for invalid in ['model', 'codex/--x & echo bad', 'codex/model%PATH%', 'x/a\nb']:
+                    with self.assertRaises(ValueError):
+                        review_studio.dispatch('t3_save', {'t3_team': {'lead': invalid}}, **kw)
+                state = review_studio.dispatch('t3_save', {'t3_team': team}, **kw)
+                self.assertEqual(state['schedule']['omp_runner'], 't3')
+                self.assertEqual(state['schedule']['t3_team'], team)
+                self.assertFalse(state['schedule']['auto_next_on_approve'])
+                res = review_studio.dispatch('omp_start', {
+                    'runner': 't3', 'skip_pull': True, '_popen': launch, 'auto_next_on_approve': True,
+                }, **kw)
+                self.assertTrue(res['omp']['running'])
+                cmd, message, env = calls[0]
+                self.assertEqual(cmd, ['t3.cmd', 'thread', 'start', '--wait', '--json', '--title',
+                                       'Studio production', '--provider', 'codex', '--model',
+                                       'gpt-6.3-astra', '.', '-'])
+                self.assertIn('Daily Autonomous Production Prompt', message)
+                self.assertNotIn('Per-stage model/effort routing:', message)
+                self.assertIn('delegate_task', message)
+                self.assertIn(team['script'], message)
+                self.assertIn(team['render_critic'], message)
+                self.assertIn('inherit lead', message)
+                self.assertIn(env['STUDIO_FPS'], message)
+                with self.assertRaisesRegex(ValueError, 'T3 Code'):
+                    review_studio.dispatch('omp_stop', {}, **kw)
+                proc.poll.return_value = 2
+                self.assertEqual(review_studio.dispatch('omp_log', {}, **kw)['omp']['exit_code'], 2)
+                activity = json.loads(kw['activity_path'].read_text())['harnesses']
+                self.assertEqual(activity['T3 Code']['status'], 'waiting')
+                proc.poll.return_value = 0
+                res = review_studio.maybe_auto_start_next(popen=launch, **{
+                    k: kw[k] for k in ('loop_dir', 'channels_path', 'profile_path', 'history_path', 'activity_path')
+                })
+                self.assertTrue(res['triggered'])
+                self.assertEqual(calls[1][0], cmd)
+                self.assertIn(team['script'], calls[1][1])
+                review_studio.dispatch('omp_start', {
+                    'runner': 't3', 't3_team': {}, 'skip_pull': True, '_popen': launch,
+                }, **kw)
+                self.assertNotIn('--provider', calls[2][0])
+                self.assertNotIn('--model', calls[2][0])
 
     def test_omp_start_log_stop_lifecycle(self):
         class FakeProc:
@@ -703,11 +766,11 @@ class ReviewStudioTests(unittest.TestCase):
                 handoff_path=root / 'handoff.json',
                 pipeline_dir=root / 'test-pipeline',
             )
-            fake_bins = {'omp': r'C:\bin\omp.exe', 'codex': r'C:\bin\codex.cmd', 'freehand': r'C:\bin\Freehand.exe'}
+            fake_bins = {'omp': r'C:\bin\omp.exe', 'codex': r'C:\bin\codex.cmd', 'freehand': r'C:\bin\Freehand.exe', 't3': r'C:\bin\t3.cmd'}
             with mock.patch.object(review_studio, '_find_runner_bin', side_effect=lambda r: fake_bins.get(r)):
                 runners = review_studio.detect_installed_runners()
                 ids = [r['id'] for r in runners]
-                self.assertEqual(ids, ['omp', 'codex', 'freehand'])
+                self.assertEqual(ids, ['omp', 'codex', 'freehand', 't3'])
                 self.assertTrue(all(r['installed'] for r in runners))
 
                 # Freehand GUI launch returns prompt and does not lock _OMP_PROC

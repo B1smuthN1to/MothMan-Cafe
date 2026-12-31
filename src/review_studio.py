@@ -10,9 +10,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from uuid import uuid4
 
+import creative_guidance
 import channel_metrics
 import channel_sync
 import daily_loop
@@ -30,7 +32,7 @@ METRICS_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'run-metrics.jsonl'
 STALE_HEARTBEAT_MINUTES = 20
 
 DEFAULT_OMP_RUNNER = 'omp'
-VALID_RUNNERS = ('omp', 'codex', 'freehand')
+VALID_RUNNERS = ('omp', 'codex', 'freehand', 't3')
 DEFAULT_OMP_MODEL = 'auto'
 DEFAULT_OMP_THINKING = 'medium'
 VALID_OMP_THINKING = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
@@ -44,8 +46,9 @@ _OMP_MODE: str = 'console'
 _OMP_RUNNER: str = DEFAULT_OMP_RUNNER
 _OMP_MODEL: str = DEFAULT_OMP_MODEL
 _OMP_THINKING: str = DEFAULT_OMP_THINKING
+_T3_ACTIVITY = ACTIVITY_FILE
 
-KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand')
+KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand', 'T3 Code')
 VALID_STATUSES = ('idle', 'running', 'waiting', 'blocked', 'done')
 VALID_TIERS = ('lightweight', 'balanced', 'heavy')
 IDEA_STATUSES = ('watch', 'queued', 'tested')
@@ -124,6 +127,15 @@ def _find_runner_bin(runner: str) -> str | None:
         return shutil.which('omp')
     if key == 'codex':
         return shutil.which('codex.cmd') or shutil.which('codex')
+    if key == 't3':
+        found = shutil.which('t3') or shutil.which('t3.cmd')
+        if found:
+            return found
+        home = _user_env().get('USERPROFILE') or _user_env().get('HOME')
+        if home:
+            launcher = Path(home) / '.t3' / 'bin' / ('t3.cmd' if os.name == 'nt' else 't3')
+            if launcher.is_file():
+                return str(launcher)
     if key == 'freehand':
         found = shutil.which('freehand')
         if found:
@@ -142,6 +154,7 @@ def detect_installed_runners() -> list[dict]:
         ('omp', 'OMP (CLI)', 'cli', 'auto'),
         ('codex', 'Codex CLI (Astra/Sol)', 'cli', 'gpt-6.3-astra'),
         ('freehand', 'Freehand Desktop (Astra)', 'gui', 'gpt-6.3-astra'),
+        ('t3', 'T3 Code (multi-agent)', 'cli', 'auto'),
     )
     out = []
     for rid, label, kind, default_model in specs:
@@ -173,6 +186,13 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
                 exit_code = rc
                 _OMP_LAST_EXIT = rc
                 _OMP_PROC = None
+                if _OMP_RUNNER == 't3':
+                    status, note = {
+                        0: ('done', 'T3 Code returned a result'),
+                        2: ('waiting', 'Answer the question in T3 Code'),
+                    }.get(rc, ('blocked', 'Check the T3 Code log'))
+                    _update_harness(_T3_ACTIVITY, harness='T3 Code', stage='autonomous_loop',
+                                    status=status, note=note)
                 if _OMP_LOG_FH is not None:
                     try:
                         _OMP_LOG_FH.close()
@@ -196,12 +216,50 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
     }
 
 
+def _t3_team(raw) -> dict[str, str]:
+    """Validate provider/model pairs before passing any IDs to a Windows command shim."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or set(raw) - {'lead', *_STAGE_ORDER}:
+        raise ValueError('Invalid T3 Code team or stage.')
+    team = {}
+    for stage, value in raw.items():
+        if not isinstance(value, str):
+            raise ValueError(f'Invalid T3 Code model for {stage}.')
+        target = value.strip()
+        if target:
+            if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,79}/[a-zA-Z0-9_][a-zA-Z0-9_.:/-]{0,127}', target):
+                raise ValueError(f'Use provider/model for {stage}, for example codex/gpt-6.3-astra.')
+            team[stage] = target
+    return team
+
+
+def _t3_prompt(prompt: str, team: dict, env: dict) -> str:
+    routes = '\n'.join(f'- {stage} ({_STAGE_LABELS[stage]}): {team.get(stage, "inherit lead")}'
+                       for stage in _STAGE_ORDER)
+    # A server-side thread does not inherit the CLI client's render environment.
+    render_env = {k: env[k] for k in ('STUDIO_EEVEE_FRAME_SLEEP_MS', 'STUDIO_FPS') if k in env}
+    header = (
+        'Coordinate this run in T3 Code. Check orchestrator_capabilities first. '
+        'Use delegate_task for each stage in the shared project, respecting dependencies. '
+        'For explicit provider/model pairs set target.providerInstanceId and target.model '
+        'by splitting on the first slash. Leave inherited targets unset. '
+        'If a target is unavailable, report the blocked stage without switching models. '
+        'Use fresh readers and critics, separate from the makers. Wait for results before advancing. '
+        'Report each stage via studio.cmd src/review_studio.py heartbeat --harness "T3 Code" '
+        '--stage STAGE --status running|done|blocked --episode ID.\n'
+        f'Render environment for the agents: {json.dumps(render_env)}\n{routes}\n\n'
+    )
+    return header + re.sub(r'^- \*\*Per-stage model/effort routing:\*\*.*\n?', '', prompt, flags=re.M)
+
+
 def start_omp(
     prompt_file: Path,
     *,
     model: str = DEFAULT_OMP_MODEL,
     thinking: str = DEFAULT_OMP_THINKING,
     runner: str = DEFAULT_OMP_RUNNER,
+    t3_team: dict | None = None,
     gpu_yield_ms: str | int | None = None,
     render_fps: str | int | None = None,
     prewalk: bool = True,
@@ -210,8 +268,9 @@ def start_omp(
     activity_path: Path = ACTIVITY_FILE,
     popen=subprocess.Popen,
 ) -> dict:
-    """Launch the selected automation harness (OMP, Codex CLI, or Freehand Desktop) on prompt_file."""
+    """Launch the selected automation harness on prompt_file."""
     global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT, _OMP_MODE, _OMP_RUNNER, _OMP_MODEL, _OMP_THINKING
+    global _T3_ACTIVITY
     clean_runner = _clean_text(runner, 20).lower() or DEFAULT_OMP_RUNNER
     if clean_runner not in VALID_RUNNERS:
         raise ValueError(f"Runner must be one of: {', '.join(VALID_RUNNERS)}")
@@ -255,7 +314,21 @@ def start_omp(
     if status['running']:
         raise ValueError(f"{status.get('runner', 'omp').upper()} is already running (PID {status['pid']}). Stop it before starting another run.")
 
-    if clean_runner == 'codex':
+    if clean_runner == 't3':
+        launcher = _find_runner_bin('t3')
+        if not launcher:
+            raise ValueError('T3 Code CLI not found. Enable the t3 command in T3 Code and reopen Review.')
+        team = _t3_team(t3_team)
+        clean_model = team.get('lead', 'auto')
+        clean_thinking = 'auto'
+        harness_label = 'T3 Code'
+        cmd = [launcher, 'thread', 'start', '--wait', '--json', '--title', 'Studio production']
+        if clean_model != 'auto':
+            provider, slug = clean_model.split('/', 1)
+            cmd.extend(['--provider', provider, '--model', slug])
+        cmd.extend(['.', '-'])
+        new_console = False
+    elif clean_runner == 'codex':
         codex_bin = _find_runner_bin('codex')
         if not codex_bin:
             raise ValueError('codex.cmd was not found on PATH. Install Codex CLI or add it to PATH first.')
@@ -291,14 +364,14 @@ def start_omp(
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_fh = log_path.open('w', encoding='utf-8', errors='replace')
         try:
-            proc = popen(
-                cmd,
-                cwd=str(ROOT),
-                env=env,
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-            )
+            kwargs = dict(cwd=str(ROOT), env=env, stdout=log_fh, stderr=subprocess.STDOUT)
+            if clean_runner == 't3':
+                with tempfile.TemporaryFile() as message:
+                    message.write(_t3_prompt(prompt_file.read_text(encoding='utf-8'), team, env).encode())
+                    message.seek(0)
+                    proc = popen(cmd, stdin=message, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), **kwargs)
+            else:
+                proc = popen(cmd, stdin=subprocess.DEVNULL, **kwargs)
         except Exception:
             log_fh.close()
             raise
@@ -308,6 +381,8 @@ def start_omp(
         _OMP_LAST_EXIT = None
         _OMP_MODE = mode
         _OMP_RUNNER = clean_runner
+        if clean_runner == 't3':
+            _T3_ACTIVITY = activity_path
         _OMP_MODEL = clean_model
         _OMP_THINKING = clean_thinking
     _update_harness(
@@ -326,6 +401,8 @@ def stop_omp(*, log_path: Path = OMP_LOG_FILE, activity_path: Path = ACTIVITY_FI
     global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
     with _OMP_LOCK:
         proc = _OMP_PROC
+        if _OMP_RUNNER == 't3' and proc is not None and proc.poll() is None:
+            raise ValueError('Stop the active thread in T3 Code. Closing its CLI would leave the agents running.')
         fh = _OMP_LOG_FH
         _OMP_PROC = None
         _OMP_LOG_FH = None
@@ -356,6 +433,7 @@ def set_auto_chain(
     enabled: bool,
     *,
     runner: str | None = None,
+    t3_team: dict | None = None,
     model: str | None = None,
     thinking: str | None = None,
     experiment_level: int | None = None,
@@ -368,6 +446,8 @@ def set_auto_chain(
         clean_runner = _clean_text(runner, 20).lower() or DEFAULT_OMP_RUNNER
         if clean_runner in VALID_RUNNERS:
             sched['omp_runner'] = clean_runner
+            if clean_runner == 't3' and t3_team is not None:
+                sched['t3_team'] = _t3_team(t3_team)
     if model is not None:
         sched['omp_model'] = _clean_text(model, 80) or DEFAULT_OMP_MODEL
     if thinking is not None:
@@ -443,6 +523,7 @@ def maybe_auto_start_next(
         model=sched.get('omp_model') or DEFAULT_OMP_MODEL,
         thinking=sched.get('omp_thinking') or DEFAULT_OMP_THINKING,
         runner=runner,
+        t3_team=sched.get('t3_team'),
         gpu_yield_ms=presets.get('gpu_yield_ms', '60'),
         render_fps=presets.get('render_fps', '24'),
         prewalk=True,
@@ -494,9 +575,9 @@ _STAGE_INSTRUCTIONS = {
         'Do not touch eliminated variants, scenes, or renders.'
     ),
     'model_rig': (
-        'Check `studio.cmd src/monsters.py list` first, reusing an existing asset ONLY when its own series returns. '
+        'For creature-free stories, verify the human rigs, props and environment and skip creature steps. For a creature, check `studio.cmd src/monsters.py list` first, reusing an existing asset ONLY when its own series returns. '
         'Otherwise follow `.agents/skills/creature-foundry/SKILL.md` ("Anti-Plushie / Uncanny Anatomy" + Recipe F) to build '
-        'a fresh rigged Blender 5.x creature (or human cast / environmental threat). Never ship primitive sticks, Funko/doll '
+        'a fresh rigged Blender 5.x creature. Never ship primitive sticks, Funko/doll '
         'proportions, oversized round glossy eyes, or uniform plastic roughness. Render a 3-angle turnaround (front, 3/4, '
         'dim rim-lit) and pass the fresh-context **Toy vs. Terror** audit plus `motion_qa.py --silhouette` before rigging or animating. '
         'Include a concrete Creative Bet (silhouette, prop, or staging risk) and avoid recycling the camera or visual formula of the last 2 episodes. '
@@ -796,6 +877,7 @@ def build_state(
         'tier_models': daily_loop.resolve_tier_models(sched_saved.get('omp_model', 'auto')),
         'scorecard': build_scorecard(loop_dir / 'run-metrics.jsonl'),
         'stage_order': list(_STAGE_ORDER),
+        'stage_labels': _STAGE_LABELS,
         'known_harnesses': list(KNOWN_HARNESSES),
         'schedule': daily_loop.schedule_command(
             sched_saved.get('time', '08:00'),
@@ -859,20 +941,25 @@ def build_stage_prompt(
             "Token budget: lightweight. Return concise findings only (<=20 lines). Do not script or render.\n\n"
             f"1. Hunt specifically for **up-and-coming creators with `10k+` followers** (sweet spot `10k-500k`, active in the last 30 days, recent `>= 3x` breakout videos) on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}` (skip giant 5M+ legacy brands).\n"
             "2. For each channel record: platform, handle/URL, approximate follower count (`10k+`), and why it performs (hook speed, visual style, series format).\n"
-            "3. For each breakout video/idea record: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), **story engine** (psychological/premise hook like taboo moral question, domestic betrayal, rule-with-a-loophole, ironic twist, or serialized cliffhanger), **comment bait** (why people commented/rewatched), and source URL.\n"
+            "3. For each breakout video/idea record: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), **story engine** (what the viewer learns first and what remains unresolved), **comment bait** (why people commented/rewatched), and source URL.\n"
             "4. Auto-cache 1-3 channels and 2-4 breakout videos directly into `work/viral-radar.json`:\n"
             f"   - `studio.cmd src/review_studio.py add-radar-channel --platform tiktok --handle \"@creator\" --niche \"{clean_niche}\" --followers \"45K\" --url \"https://...\" --why \"...\"`\n"
             f"   - `studio.cmd src/review_studio.py add-radar-idea --platform tiktok --niche \"{clean_niche}\" --title \"...\" --hook \"...\" --views \"320K\" --sound \"Track - Artist\" --story-engine \"...\" --comment-bait \"...\" --url \"https://...\"`\n"
-            "5. Return the compact summary list when finished."
+            "5. Return the compact summary list when finished.\n"
+            + creative_guidance.EVIDENCE
         )
         return {'stage': stage, 'harness': 'Antigravity', 'tier': 'lightweight', 'text': text}
 
     if stage not in _STAGE_ORDER:
         raise ValueError(f'Unknown stage {stage!r}.')
     routing = _load_routing(routing_path)[stage]
-    selected_model = daily_loop.load_schedule(loop_dir).get('omp_model', 'auto')
+    schedule = daily_loop.load_schedule(loop_dir)
+    selected_model = schedule.get('omp_model', 'auto')
     tier_map = daily_loop.resolve_tier_models(selected_model)
     tier_cfg = tier_map.get(routing['tier'], tier_map['balanced'])
+    if routing['harness'] == 'T3 Code':
+        team = _t3_team(schedule.get('t3_team'))
+        tier_cfg = {'model': team.get(stage, team.get('lead', 'project default')), 'thinking': 'auto'}
     clean_niche = _clean_niche(niche)
     ep = _clean_text(episode_id, 80) or '<ID>'
     brief = _latest_brief(loop_dir)
@@ -887,6 +974,12 @@ def build_stage_prompt(
         '## Scope',
         _STAGE_INSTRUCTIONS[stage].replace('<ID>', ep),
     ]
+    if stage in ('research_radar', 'script'):
+        lines.extend([creative_guidance.IDEATION, creative_guidance.EVIDENCE])
+        if stage == 'script':
+            lines.append(creative_guidance.IDEA_REPAIR)
+    elif stage == 'render_critic':
+        lines.append(creative_guidance.JUDGING)
     try:
         disabled = review_skills.disabled_skill_ids()
         if disabled:
@@ -1184,7 +1277,19 @@ def dispatch(
         )
         return {'brief': brief, 'state': _state()}
 
+    if action == 't3_save':
+        sched = daily_loop.load_schedule(loop_dir)
+        set_auto_chain(sched.get('auto_next_on_approve', False), runner='t3',
+                       t3_team=_t3_team(body.get('t3_team')), loop_dir=loop_dir)
+        return _state()
+
     if action == 'omp_start':
+        runner = _clean_text(body.get('runner', DEFAULT_OMP_RUNNER), 20).lower() or DEFAULT_OMP_RUNNER
+        team = None
+        if runner == 't3':
+            team = _t3_team(body.get('t3_team', daily_loop.load_schedule(loop_dir).get('t3_team')))
+            if not _find_runner_bin('t3'):
+                raise ValueError('T3 Code CLI not found. Enable the t3 command and reopen Review.')
         if body.get('experiment_level') is not None:
             set_experiment_level(body.get('experiment_level'), niche=str(body.get('niche') or ''), loop_dir=loop_dir)
         if isinstance(body.get('presets'), dict):
@@ -1205,7 +1310,6 @@ def dispatch(
             niche=str(body.get('niche') or ''),
         )
         prompt_path = Path(brief['files']['agent_prompt'])
-        runner = _clean_text(body.get('runner', DEFAULT_OMP_RUNNER), 20).lower() or DEFAULT_OMP_RUNNER
         model = _clean_text(body.get('model', DEFAULT_OMP_MODEL), 80) or DEFAULT_OMP_MODEL
         thinking = _clean_text(body.get('thinking', DEFAULT_OMP_THINKING), 20) or DEFAULT_OMP_THINKING
         prewalk = bool(body.get('prewalk', True))
@@ -1216,6 +1320,7 @@ def dispatch(
             model=model,
             thinking=thinking,
             runner=runner,
+            t3_team=team,
             gpu_yield_ms=saved_presets.get('gpu_yield_ms', '60'),
             render_fps=saved_presets.get('render_fps', '24'),
             prewalk=prewalk,
@@ -1224,7 +1329,10 @@ def dispatch(
             activity_path=activity_path,
             popen=body.get('_popen', subprocess.Popen),
         )
-        if body.get('auto_next_on_approve', True) and runner != 'freehand':
+        if runner == 't3':
+            set_auto_chain(bool(body.get('auto_next_on_approve', False)), runner=runner,
+                           t3_team=team, loop_dir=loop_dir)
+        elif body.get('auto_next_on_approve', True) and runner != 'freehand':
             set_auto_chain(True, runner=runner, model=model, thinking=thinking, loop_dir=loop_dir)
         prompt_text = prompt_path.read_text(encoding='utf-8') if prompt_path.is_file() else ''
         return {'omp': omp_info, 'brief': brief, 'prompt': prompt_text, 'state': _state()}
@@ -1238,6 +1346,7 @@ def dispatch(
         sched = set_auto_chain(
             bool(body.get('enabled', False)),
             runner=body.get('runner'),
+            t3_team=body.get('t3_team'),
             model=body.get('model'),
             thinking=body.get('thinking'),
             loop_dir=loop_dir,
@@ -1258,7 +1367,8 @@ def dispatch(
         return {'presets': saved, 'state': _state()}
 
     if action == 'omp_log':
-        return {'omp': _omp_status(loop_dir / 'omp-run.log')}
+        info = _omp_status(loop_dir / 'omp-run.log')
+        return {'omp': info, 'harnesses': _harness_snapshot(activity_path, omp_running=info['running'])}
 
     if action == 'loop_run_now':
         if isinstance(body.get('presets'), dict):

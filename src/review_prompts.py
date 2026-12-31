@@ -3,6 +3,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
+import creative_guidance
 from review_skills import expand, render, timecode
 from stories import spoken_prefix, validate_opening
 
@@ -232,7 +233,7 @@ def creator_prompts(pc, handoff, research, *, selected=None):
     research_text = compile_prompt('brainstorm', info, gates=auto_gates, template=(
         'Read AGENTS.md and STATUS.md. Run studio.cmd src/review_app.py --inbox and studio.cmd src/channel_metrics.py report. '
         'Use channel-growth A1 then media-researcher.\n{{creator.request}}'
-        + extra_block + '\n'
+        + extra_block + '\n' + creative_guidance.IDEATION + '\n' + creative_guidance.EVIDENCE + '\n'
         '{{#if intro.seed}}Concept seed (inspiration only): {{intro.seed}}\n{{/if}}'
         'Research once. Save cited findings privately. Append new cards to work/pitch-options.json with id, title, '
         'genre, source_mode, media_refs, intro_seed, opening_policy, opening_prefix, style, hook, one_sentence_rule, '

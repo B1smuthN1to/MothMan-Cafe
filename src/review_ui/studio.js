@@ -39,6 +39,29 @@
   let loading = false;
   let pollTimer = null;
   let ompRunner = 'omp';
+  let t3Team = {};
+  const t3Suggestions = [
+    'codex/gpt-6.3-astra', 'codex/gpt-6.2-sol', 'codex/gpt-6.1-terra', 'codex/gpt-6-luna',
+    'claudeAgent/claude-opus-5-6', 'claudeAgent/claude-sonnet-5-6', 'claudeAgent/claude-haiku-5-5',
+    'antigravity/gemini-4-neon', 'antigravity/gemini-4-carbon', 'antigravity/gemini-helium',
+  ];
+
+  function t3Panel(installed) {
+    const fields = ['lead', ...state.stage_order].map(key => {
+      const label = key === 'lead' ? 'Lead agent' : state.stage_labels[key];
+      return `<label>${esc(label)}
+        <input class="st-input-mono" list="st-t3-targets" data-t3-stage="${esc(key)}"
+          value="${esc(t3Team[key] || '')}" placeholder="${key === 'lead' ? 'Project default' : 'Inherit lead'}"
+          autocomplete="off" spellcheck="false"></label>`;
+    });
+    return `<section class="studio-card" aria-label="T3 Code team">
+      <div class="studio-card-head"><strong>T3 Code team</strong>
+        <button class="btn ghost" type="button" id="st-t3-save">Save T3 settings</button></div>
+      <div class="studio-mono">${installed ? 'Open this project in T3 Code. Choose a suggestion or enter provider/model. Each stage gets a separate agent. Blank stages inherit the lead model.' : 'T3 CLI missing. Enable the t3 command in T3 Code and reopen Review.'}</div>
+      <datalist id="st-t3-targets">${t3Suggestions.map(id => `<option value="${esc(id)}">`).join('')}</datalist>
+      <div class="studio-grid st-t3-team">${fields.join('')}</div>
+    </section>`;
+  }
   let ompModel = 'auto';
   let ompThinking = 'medium';
   let ompCustomMode = false;
@@ -58,6 +81,7 @@
     format: 'standalone',
     aspect: '9:16',
     monster_mode: 'auto',
+    recurring_cast: 'auto',
     gpu_yield_ms: '60',
     render_fps: '24',
     direction_note: '',
@@ -133,10 +157,16 @@
     return `${g ? g + ' · ' : ''}${p.opening_policy || 'free'} open · ${p.voice_source} · ${voiceLabel(p)} voice · ${p.style} · ${p.renderer || 'auto'} · ${p.audio_mix} · ${p.aspect}`;
   };
 
-  const activeSliderNiche = () => {
-    if (nicheFilter && nicheFilter !== 'all') return nicheFilter;
-    const chNiches = [...new Set((state?.channels || []).map(c => String(c.niche || '').trim().toLowerCase()).filter(Boolean))].sort();
-    return chNiches.join(', ') || 'your niche';
+  const activeSliderNiche = (presets = ompPresets) => {
+    const base = (nicheFilter && nicheFilter !== 'all')
+      ? nicheFilter
+      : ([...new Set((state?.channels || []).map(c => String(c.niche || '').trim().toLowerCase()).filter(Boolean))].sort().join(', ') || 'your niche');
+    const pri = presets?.genre_primary || 'auto';
+    const bld = presets?.genre_blend || 'none';
+    const rat = presets?.genre_ratio || '70/30';
+    if (pri === 'auto' && bld === 'none') return base;
+    const lead = pri === 'auto' ? base : pri;
+    return (bld !== 'none' && bld !== pri) ? `${lead}+${bld} (${rat})` : lead;
   };
   const expInfo = (raw, niche) => {
     const val = Math.max(0, Math.min(100, Math.round(Number(raw ?? 50))));
@@ -169,6 +199,7 @@
       state = await call('state');
       if (state.schedule && !scheduleInfo) {
         scheduleInfo = state.schedule;
+        t3Team = { ...state.schedule.t3_team };
         if (state.schedule.omp_runner) ompRunner = state.schedule.omp_runner;
         if (state.schedule.omp_model) ompModel = state.schedule.omp_model;
         if (state.schedule.omp_thinking) ompThinking = state.schedule.omp_thinking;
@@ -234,8 +265,11 @@
     const runnerOptionsHtml = runners.map(r =>
       `<option value="${esc(r.id)}"${ompRunner === r.id ? ' selected' : ''}>${esc(r.label)}${r.installed ? '' : ' (not found)'}</option>`
     ).join('');
-    const activeRunnerLabel = ompRunner.toUpperCase();
-    const startBtnLabel = ompRunner === 'freehand'
+    const isT3 = ompRunner === 't3';
+    const t3Installed = runners.some(r => r.id === 't3' && r.installed);
+    const currentRunner = ompRunning ? omp.runner : ompRunner;
+    const activeRunnerLabel = currentRunner === 't3' ? 'T3 Code' : currentRunner.toUpperCase();
+    const startBtnLabel = isT3 ? 'Start T3 Code' : ompRunner === 'freehand'
       ? 'Open Freehand + Copy Prompt'
       : (ompRunner === 'codex' ? 'Start Codex' : 'Start OMP');
 
@@ -253,11 +287,12 @@
           </div>
           <div class="studio-bar-group">
             ${ompRunning
-              ? `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop ${esc((omp.runner || ompRunner).toUpperCase())}</button>`
+              ? omp.runner === 't3' ? '<span class="studio-mono">Follow progress, answer questions or stop the thread in T3 Code.</span>'
+                : `<button class="btn ghost-bad" id="st-omp-stop" type="button">Stop ${esc((omp.runner || ompRunner).toUpperCase())}</button>`
               : `<select id="st-omp-runner" class="st-select" aria-label="Automation harness">
                   ${runnerOptionsHtml}
                 </select>
-                <select id="st-omp-model" class="st-select" aria-label="OMP model">
+                ${isT3 ? '' : `<select id="st-omp-model" class="st-select" aria-label="OMP model">
                   ${modelOptionsHtml}
                 </select>
                 ${isCustomModel ? `<input id="st-omp-model-custom" class="st-input-mono" type="text" aria-label="Custom OMP model ID" value="${esc(ompModel)}" placeholder="e.g. openai/gpt-6.3-astra">` : ''}
@@ -267,25 +302,26 @@
                   <option value="high"${ompThinking === 'high' ? ' selected' : ''}>High</option>
                   <option value="xhigh"${ompThinking === 'xhigh' ? ' selected' : ''}>XHigh</option>
                   <option value="max"${ompThinking === 'max' ? ' selected' : ''}>Max</option>
-                </select>`}
-                <button class="btn primary" id="st-omp-start" type="button">${esc(startBtnLabel)}</button>`}
-            <button class="btn ${autoChainOn ? 'ok' : 'ghost'}" id="st-auto-chain" type="button" title="When ON, approving a video automatically launches the next run in OMP">Auto-next on approve: ${autoChainOn ? 'ON' : 'OFF'}</button>
+                </select>`}`}
+                <button class="btn primary" id="st-omp-start" type="button"${isT3 && !t3Installed ? ' disabled' : ''}>${esc(startBtnLabel)}</button>`}
+            <button class="btn ${autoChainOn ? 'ok' : 'ghost'}" id="st-auto-chain" type="button" title="When ON, approving a video automatically launches the next run in the selected harness">Auto-next on approve: ${autoChainOn ? 'ON' : 'OFF'}</button>
             <button class="btn ghost" id="st-run-now" type="button">Prepare Brief Only</button>
             <button class="btn ghost" id="st-pull" type="button">Pull Stats Only</button>
           </div>
         </div>
+        ${isT3 && !ompRunning ? t3Panel(t3Installed) : ''}
         ${ompRunning && omp.mode === 'console' ? `<div class="studio-card" style="gap:4px">
           <div class="studio-card-head">
             <span class="studio-mono"><strong>OMP Terminal Active</strong> · ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)} · PID ${esc(omp.pid || '?')}</span>
           </div>
           <div class="studio-mono">OMP is open in a separate terminal window (PID ${esc(omp.pid || '?')}, ${esc(omp.model || ompModel)} · ${esc(omp.thinking || ompThinking)}). Watch or interact in that window, or click Stop OMP to close it.</div>
         </div>` : ''}
-        ${((ompRunning && omp.mode !== 'console') || (omp && omp.log_tail)) ? `<div class="studio-card" style="gap:6px">
+        ${((ompRunning && omp.mode !== 'console') || omp?.log_tail || (omp?.runner === 't3' && omp.exit_code != null)) ? `<div class="studio-card" style="gap:6px">
           <div class="studio-card-head">
-            <span class="studio-mono"><strong>Live OMP Log</strong>${omp.exit_code != null && !ompRunning ? ` · exited (${esc(omp.exit_code)})` : ''}</span>
+            <span class="studio-mono"><strong>${omp.runner === 't3' ? (omp.exit_code === 2 ? 'Answer in T3 Code' : omp.exit_code ? 'T3 Code run failed' : 'T3 Code result') : 'Live OMP Log'}</strong>${omp.exit_code != null && !ompRunning ? ` · exited (${esc(omp.exit_code)})` : ''}</span>
             <button class="btn ghost" id="st-omp-refresh" type="button" style="padding:2px 8px;font-size:.74rem">Refresh Log</button>
           </div>
-          <textarea class="studio-prompt" id="st-omp-log" readonly style="min-height:130px">${esc(omp.log_tail || 'Starting OMP...')}</textarea>
+          <textarea class="studio-prompt" id="st-omp-log" readonly style="min-height:130px">${esc(omp.log_tail || (omp.runner === 't3' ? (ompRunning ? 'Waiting for the T3 Code thread to finish...' : 'Open T3 Code to review this run.') : 'Starting OMP...'))}</textarea>
         </div>` : ''}
         ${(() => {
           const sNiche = activeSliderNiche();
@@ -399,6 +435,11 @@
               <option value="reuse_vault"${ompPresets.monster_mode === 'reuse_vault' ? ' selected' : ''}>Reuse Monster Vault</option>
               <option value="new_rigged"${ompPresets.monster_mode === 'new_rigged' ? ' selected' : ''}>New rigged creature</option>
               <option value="human_cast"${ompPresets.monster_mode === 'human_cast' ? ' selected' : ''}>Human cast</option>
+            </select></label>
+            <label>Recurring R6 Cast<select name="recurring_cast">
+              <option value="auto"${(ompPresets.recurring_cast || 'auto') === 'auto' ? ' selected' : ''}>Auto (reuse fitting characters after story selection)</option>
+              <option value="on"${ompPresets.recurring_cast === 'on' ? ' selected' : ''}>On (always use R6 cast + NPCs)</option>
+              <option value="off"${ompPresets.recurring_cast === 'off' ? ' selected' : ''}>Off (fresh characters per video)</option>
             </select></label>
             <label>PC Smoothness (GPU Yield)<select name="gpu_yield_ms">
               <option value="60"${(ompPresets.gpu_yield_ms || '60') === '60' ? ' selected' : ''}>Balanced smooth (60ms - recommended)</option>
@@ -787,6 +828,7 @@
         </h3>
         <div style="overflow:auto">
           <table class="studio-table">
+            <caption class="studio-mono">These assignments control copied prompts. Set the T3 Code team under Sources &amp; Loop for automated runs.</caption>
             <thead><tr><th>Stage</th><th>Harness</th><th>Tier</th><th>Action</th></tr></thead>
             <tbody>
               ${stageOrder.map(st => {
@@ -884,11 +926,25 @@
         if (!container.isConnected || S.tab !== 'studio') return;
         try {
           const res = await call('omp_log', {});
-          if (state) state.omp = res.omp;
+          if (state) {
+            state.omp = res.omp;
+            state.harnesses = res.harnesses;
+          }
           paint(container);
         } catch {}
       }, 3000);
     }
+    container.querySelectorAll('[data-t3-stage]').forEach(input => {
+      input.oninput = () => { t3Team[input.dataset.t3Stage] = input.value.trim(); };
+    });
+    on('#st-t3-save', 'onclick', async () => {
+      try {
+        state = await call('t3_save', { t3_team: t3Team });
+        scheduleInfo = state.schedule;
+        toast('T3 Code runner and team saved');
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
     on('#st-omp-runner', 'onchange', e => {
       ompRunner = e.target.value;
       if ((ompRunner === 'codex' || ompRunner === 'freehand') && !ompCustomMode && !ompModel.startsWith('gpt-')) {
@@ -999,7 +1055,25 @@
         paint(container);
       }
     });
+    const syncExpDisplay = (presets = ompPresets) => {
+      const sNiche = activeSliderNiche(presets);
+      const info = expInfo(ompExperiment, sNiche);
+      const lbl = q('#st-exp-label');
+      const hint = q('#st-exp-hint');
+      const sum = q('#st-presets-summary');
+      if (lbl) lbl.textContent = `Experimentation: ${info.level}% (${info.band}) · ${sNiche}`;
+      if (hint) hint.textContent = info.hint;
+      if (sum) sum.textContent = presetSummary(presets);
+    };
     on('#st-voice-custom', 'oninput', e => { ompPresets.voice = e.target.value.trim(); });
+    on('#st-presets-form', 'onchange', e => {
+      const t = e.target;
+      if (t && (t.id === 'st-voice-source' || t.id === 'st-voice-select')) return;
+      const form = q('#st-presets-form');
+      if (!form) return;
+      ompPresets = collectPresetsFromForm(form);
+      syncExpDisplay(ompPresets);
+    });
     on('#st-presets-form', 'onsubmit', async e => {
       e.preventDefault();
       const next = collectPresetsFromForm(e.target);
@@ -1008,12 +1082,13 @@
         state = res.state;
         ompPresets = { ...ompPresets, ...(res.presets || next) };
         scheduleInfo = state.schedule;
-        const sum = q('#st-presets-summary');
-        if (sum) sum.textContent = presetSummary(ompPresets);
+        syncExpDisplay(ompPresets);
         toast('Automation presets saved');
       } catch (ex) { err(ex); }
     });
-    on('#st-omp-start', 'onclick', async () => {
+    on('#st-omp-start', 'onclick', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
       const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'auto';
       ompModel = selectedModel;
       const form = q('#st-presets-form');
@@ -1021,9 +1096,12 @@
       const ideaEl = q('#st-idea-seed');
       if (ideaEl) ompPresets.idea_seed = ideaEl.value.trim();
       try {
-        const res = await call('omp_start', { runner: ompRunner, model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, idea_seed: ompPresets.idea_seed, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: ompRunner !== 'freehand' });
+        const res = await call('omp_start', { runner: ompRunner, model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, idea_seed: ompPresets.idea_seed, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, t3_team: t3Team, auto_next_on_approve: ompRunner === 't3' ? Boolean(state.schedule.auto_next_on_approve) : ompRunner !== 'freehand' });
         state = res.state;
-        if (ompRunner === 'freehand') {
+        scheduleInfo = state.schedule;
+        if (ompRunner === 't3') {
+          toast(res.omp?.running ? 'Submitted to T3 Code. Follow the thread there.' : 'Check the T3 Code result below.');
+        } else if (ompRunner === 'freehand') {
           promptOut = res.prompt || '';
           promptMeta = 'Freehand Desktop prompt (copied - press Ctrl+V in Freehand)';
           if (promptOut) await copy(promptOut, 'Opened Freehand Desktop & copied prompt (Ctrl+V in Freehand to run)');
@@ -1033,13 +1111,14 @@
         }
         paint(container);
       } catch (e) { err(e); }
+      finally { button.disabled = false; }
     });
     on('#st-auto-chain', 'onclick', async () => {
       const nextVal = !Boolean(state?.schedule?.auto_next_on_approve);
       const selectedModel = (q('#st-omp-model-custom')?.value ?? ompModel).trim() || 'auto';
       ompModel = selectedModel;
       try {
-        const res = await call('auto_chain', { enabled: nextVal, runner: ompRunner, model: selectedModel, thinking: ompThinking });
+        const res = await call('auto_chain', { enabled: nextVal, runner: ompRunner, model: selectedModel, thinking: ompThinking, t3_team: t3Team });
         state = res.state;
         scheduleInfo = state.schedule;
         toast(`Auto-next on approve: ${nextVal ? 'ON' : 'OFF'}`);

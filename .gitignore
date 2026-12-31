@@ -101,6 +101,7 @@
 !/src/check.py
 !/src/compile_longform.py
 !/src/daily_loop.py
+!/src/creative_guidance.py
 !/src/data_sync.py
 !/src/editor.py
 !/src/eevee_render.py

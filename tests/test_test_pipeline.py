@@ -252,10 +252,43 @@ class TestPipelineTests(unittest.TestCase):
             test_pipeline.promote_winner('pier-test', 'A', **kw)
             self.assertEqual([c.args[1:3] for c in stage.call_args_list], [('scripts_top3', 'done'), ('winner_81', 'done')])
 
+    def test_logic_check_precedes_blind_judging(self):
+        with TemporaryDirectory() as tmp:
+            kw = {'pipeline_dir': Path(tmp)}
+            test_pipeline.create_run('logic', **kw)
+            for build in (test_pipeline.build_idea_test_prompt, test_pipeline.build_variants_prompt,
+                          test_pipeline.build_prose_doctor_prompt):
+                self.assertIn('simplest safe alternative', build('logic', **kw))
+            judge = test_pipeline.build_idea_judge_prompt('logic', **kw)
+            self.assertIn('cap score at <= 50', judge)
+            self.assertIn('Never select a capped idea', judge)
+            draft = test_pipeline.build_idea_test_prompt('logic', **kw)
+            self.assertIn('Keep passing ideas unchanged', draft)
+            self.assertIn('competent decision', draft)
+            self.assertIn('on one rule', draft)
+            self.assertNotIn('1-2 lines', draft)
+            self.assertNotIn('competent decision', judge)
+            self.assertNotIn('simplest safe alternative', judge)
+
+    def test_full_idea_survives_judging_and_script_handoff(self):
+        with TemporaryDirectory() as tmp:
+            kw = {'pipeline_dir': Path(tmp)}
+            test_pipeline.create_run('long-idea', **kw)
+            idea = {field: 'detail ' * 90 + field + ' ending.'
+                    for field in ('title', 'premise', 'twist', 'frame1_hook')}
+            test_pipeline.record_ideas('long-idea', [idea], **kw)
+            packet = test_pipeline.build_idea_judge_prompt('long-idea', **kw)
+            for value in idea.values():
+                self.assertIn(value, packet)
+            test_pipeline.select_idea('long-idea', 'I1', **kw)
+            script = test_pipeline.build_variants_prompt('long-idea', **kw)
+            self.assertIn(idea['premise'], script)
+            self.assertIn(idea['twist'], script)
+
     def test_idea_tournament_and_script_95_scrap_loop(self):
         with TemporaryDirectory() as tmp:
             pdir = Path(tmp) / 'test-pipeline'
-            test_pipeline.create_run('concept-loop', niche='horror', pipeline_dir=pdir)
+            test_pipeline.create_run('concept-loop', niche='horror', concept='An explicit relationship', pipeline_dir=pdir)
             ideas = [
                 {'title': f'Idea {i}', 'premise': f'Premise {i}', 'twist': f'Twist {i}', 'frame1_hook': f'Hook image {i}'}
                 for i in range(1, 9)
@@ -297,6 +330,10 @@ class TestPipelineTests(unittest.TestCase):
             self.assertEqual(scr['run']['scrapped_ideas'][0]['best_script_score'], 91)
             self.assertEqual(scr['run']['script_edit_round'], 0)
             it_prompt_c2 = test_pipeline.build_idea_test_prompt('concept-loop', pipeline_dir=pdir)
+            self.assertIn('Creator seed / direction: An explicit relationship', it_prompt_c2)
+            self.assertIn('Judge scores are predictions', it_prompt_c2)
+            self.assertIn('Give no bonus', ij_prompt)
+            self.assertNotIn('domestic betrayal', it_prompt_c2)
             self.assertIn('Idea 3', it_prompt_c2)
             self.assertIn('DO NOT REPEAT', it_prompt_c2)
 

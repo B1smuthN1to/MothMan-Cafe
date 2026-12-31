@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 
+import creative_guidance
 from review_store import read_json, write_json
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,7 +59,7 @@ def _clean_niche(raw: str | None) -> str:
     return val or 'horror'
 
 
-def _clean_text(raw: str | None, limit: int = 360) -> str:
+def _clean_text(raw: str | None, limit: int | None = 360) -> str:
     return ' '.join(str(raw or '').split())[:limit]
 
 
@@ -164,7 +165,8 @@ def create_run(
     run = {
         'slug': clean_slug,
         'niche': _clean_niche(niche),
-        'concept': _clean_text(concept, 400),
+        'creator_seed': _clean_text(concept, 1200),
+        'concept': _clean_text(concept, 1200),
         'status': 'drafting',
         'pass_score': VIRAL_PASS_SCORE,
         'idea_cycle': 1,
@@ -442,8 +444,8 @@ def record_ideas(
     for idx, raw in enumerate(ideas[:12], start=1):
         if not isinstance(raw, dict):
             raise ValueError(f'Idea #{idx} must be a JSON object.')
-        title = _clean_text(raw.get('title', ''), 120)
-        premise = _clean_text(raw.get('premise', ''), 360)
+        title = _clean_text(raw.get('title', ''), None)
+        premise = _clean_text(raw.get('premise', ''), None)
         if not title and not premise:
             raise ValueError(f'Idea #{idx} needs at least a title or premise.')
         raw_score = raw.get('score')
@@ -456,8 +458,8 @@ def record_ideas(
             'id': _clean_text(raw.get('id') or f'I{idx}', 8).upper(),
             'title': title or premise[:60],
             'premise': premise,
-            'twist': _clean_text(raw.get('twist', ''), 240),
-            'frame1_hook': _clean_text(raw.get('frame1_hook', ''), 240),
+            'twist': _clean_text(raw.get('twist', ''), None),
+            'frame1_hook': _clean_text(raw.get('frame1_hook', ''), None),
             'score': score_val,
             'note': _clean_text(raw.get('note', ''), 240),
             'selected': False,
@@ -500,7 +502,9 @@ def select_idea(
         i['selected'] = (i is match)
     run['ideas'] = ideas
     run['selected_idea'] = dict(match)
-    run['concept'] = _clean_text(f"{match['title']}: {match['premise']}" if match.get('premise') else match['title'], 400)
+    run['concept'] = ': '.join(filter(None, (match['title'], match.get('premise'))))
+    if match.get('twist'):
+        run['concept'] += f" | Outcome: {match['twist']}"
     run['script_edit_round'] = 0
     run['script_gate_passed'] = False
     run['script_shortlist'] = []
@@ -612,7 +616,7 @@ def scrap_idea(
     run['idea_cycle'] = next_cycle
     run['ideas'] = []
     run['selected_idea'] = None
-    run['concept'] = ''
+    run['concept'] = run.get('creator_seed', '')
     run['script_shortlist'] = []
     run['script_edit_round'] = 0
     run['script_gate_passed'] = False
@@ -650,6 +654,7 @@ def build_idea_test_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_D
     lines = [
         f"# Stage 0: 8-Idea Concept Tournament ({run['slug']} | niche: {run['niche']} | cycle {cycle}/{MAX_IDEA_CYCLES})",
         'Generate **8 genuinely distinct story IDEAS** (`I1` through `I8`), NOT 8 hooks for the same premise.',
+        creative_guidance.IDEATION,
         'Start from raw evidence first: `studio/Roblox Studio/research/scroll-judge-playbook.md` (`POSTMORTEM`, `REAL HITS`, `REAL FLOPS`) and cached `work/viral-radar.json` (`story_engine` + `comment_bait`).',
     ]
     if run.get('concept'):
@@ -662,15 +667,17 @@ def build_idea_test_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_D
     lines.extend([
         '',
         '## Requirements for each of the 8 ideas (I1-I8)',
-        '- **Title + Premise (1-2 lines):** A concrete mechanism, taboo question, ironic loophole, or domestic betrayal (skip generic "monster knocks on door / creepy rule in town").',
-        '- **Twist Payoff:** How the ending flips an early planted clue so viewers comment or rewatch.',
+        '- **Title + Premise:** Give the lead a goal, show the constraint in action and establish the resource or fact that matters later. Use enough short sentences to make the setup self-contained.',
+        '- **Outcome (JSON field `twist`):** Show the decisive action, its immediate result and a final image. Keep the causal links in premise and twist even when the spoken hook or cast list is omitted. A reversal is optional.',
         '- **Frame-1 Muted Hook:** One bright, high-contrast visual image at `0.0s` that stops a doomscroller with sound OFF.',
-        '- Make every idea structurally different in setting, threat mechanism, emotional register, or reveal.',
+        '- Compare the causal sequence across pitches. Replace duplicates even if props, cast or location differ.',
         '',
         'Save all 8 ideas to a JSON file and register them with:',
         f'`studio.cmd src/test_pipeline.py record-ideas --slug {run["slug"]} --file work/test-pipeline/{run["slug"]}/ideas-c{cycle}.json`',
+        creative_guidance.IDEA_REPAIR,
         f'Then run the blind Concept Judge: `studio.cmd src/test_pipeline.py prompt-idea-judge --slug {run["slug"]}`',
     ])
+    lines.extend(['', creative_guidance.EVIDENCE])
     return '\n'.join(lines)
 
 
@@ -680,17 +687,18 @@ def build_idea_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_
     ideas = list(run.get('ideas') or [])
     lines = [
         f"# Blind Concept Judge - 8-Idea Tournament ({run['slug']} | niche: {run['niche']})",
+        creative_guidance.JUDGING,
         '**Isolation rule:** Run in a **fresh context** seeing only the raw ideas and playbook below (no writer pitch or rationale).',
         'Score all candidates ruthlessly on 4 criteria (25 pts each, total 0-100):',
         '1. **Curiosity / Stake Gap (0-25):** Does the premise force "wait, what happens?" in one sentence?',
         '2. **Frame-1 Visual Hook (0-25):** Can `0.0s` read brightly and unmistakably on a muted phone screen?',
-        '3. **Twist & Payoff Strength (0-25):** Earned reversal that makes viewers comment, argue, or rewatch?',
+        '3. **Payoff Strength (0-25):** Earned outcome that makes viewers comment, argue, or rewatch?',
         '4. **Originality & Anti-Fatigue (0-25):** Distinct from recent channel posts and every scrapped idea?',
         '',
         '## Hard Logic & Coherence Kill-Switch (cap score at <= 50/100 if ANY fail)',
         '- A cold viewer must be able to explain **what is happening, why the threat exists, and how the ending follows from the setup** in 2 plain sentences (no vague spooky vibes or random non-sequiturs).',
         '- Every character action must make basic human sense (no walking into obvious danger for no reason, no self-contradictory rules).',
-        '- The ending twist must causally pay off a clue explicitly planted in the first 30 seconds.',
+        '- The outcome must follow from established actions or conditions. Require an earlier clue only for a hidden reveal.',
         '',
         '## Ideas to Judge',
     ]
@@ -698,13 +706,15 @@ def build_idea_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_
         for i in ideas:
             lines.append(
                 f"- **{i['id']} - {i['title']}**: {i.get('premise', '')} | "
-                f"twist={i.get('twist', '')} | frame1={i.get('frame1_hook', '')}"
+                f"outcome={i.get('twist', '')} | frame1={i.get('frame1_hook', '')}"
             )
     else:
         lines.append('- (No ideas recorded yet. Run `test_pipeline.py record-ideas` first.)')
     lines.extend([
         '',
-        'Pick ONLY the #1 winning idea and lock it with:',
+        'For any logic cap, report the idea ID and exact contradiction or simpler safe action to the producer. '
+        'Return the scores before selection so the producer can repair and rejudge. Never select a capped idea.',
+        'Once the repair rounds are complete or no caps remain, pick ONLY the #1 winning idea and lock it with:',
         f'`studio.cmd src/test_pipeline.py select-idea --slug {run["slug"]} --idea <I1..I8> --score <N> --note "<why #1 beat the other 7>"`',
         f'Next, write multiple script/screenplay versions of ONLY that winning idea via `studio.cmd src/test_pipeline.py prompt-variants --slug {run["slug"]}` and grade them aiming for **`95+` BLUE (`BLUE_ELITE`)** (max {MAX_SCRIPT_EDITS} edits before auto-scrapping back to a fresh 8-Idea Test).',
     ])
@@ -720,15 +730,15 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         f"Concept: {run['concept'] or '(fill from daily brief)'}",
         '',
         'Read `.agents/skills/media-researcher/references/prose-craft.md` first for spoken-word voice, active verbs, and cadence.',
-        'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` (`POSTMORTEM`, `REAL HITS`, `REAL FLOPS`, and `WIN`/`SWIPE`) and cached `work/viral-radar.json` (`story_engine` and `comment_bait` entries) before drafting so every hook mirrors real audience psychology.',
+        'Read `studio/Roblox Studio/research/scroll-judge-playbook.md` (`POSTMORTEM`, `REAL HITS`, `REAL FLOPS`, and `WIN`/`SWIPE`) and cached `work/viral-radar.json` (`story_engine` and `comment_bait` entries) before drafting to identify hook mechanics worth testing.',
         '',
         '**Stage 1 (text-only, NO visual storyboards or renders yet):** Draft distinct script hooks, outlines, and a compact **5-second drop-off risk map** (`0-5s`, `5-10s`, ... visual/tension reset per window) for each variant:',
     ]
     for v in run['variants']:
         lines.append(
             f"- **Variant {v['id']} ({v['lens']}):** distinct opening shot, hook line, **story engine** "
-            '(taboo moral question, domestic betrayal, rule-with-a-loophole, ironic twist, or serialized cliffhanger - '
-            'never recycle generic "creature knocks on door / weird rule in town" setups), and twist payoff.'
+            '(what changes, who acts and what the choice costs - '
+            'never recycle generic "creature knocks on door / weird rule in town" setups), and earned payoff.'
         )
     lines.extend([
         '',
@@ -740,8 +750,9 @@ def build_variants_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELINE_DI
         '',
         f'Then run the **text-only Screenplay Judge** (`studio.cmd src/test_pipeline.py prompt-script-judge --slug {run["slug"]}`) to approve ONLY the **Top 3 screenplays** (`approve-scripts`), run the heavy-tier **Prose & Hook Doctor** (`studio.cmd src/test_pipeline.py prompt-prose-doctor --slug {run["slug"]}`) on those Top 3 **before** storyboarding, and build lightweight `frame1-hook.png` + `storyboard.jpg` previews ONLY for those polished Top 3 for the Brain Rotter.',
         '',
-        'Creative & token rules: keep each variant materially different (not paraphrases), never repeat the previous published post\'s opening 2-3 words or recurring creature back-to-back, avoid graphic gore trigger phrases (e.g. "took off his face") in the 0-5s hook that stall TikTok review queues (imply dread clinically instead), take creative liberty on fresh monsters/casts/settings instead of recycling the same Monster Vault creature when it does not fit, and stop before full audio/rendering.',
+        'Creative & token rules: keep each variant materially different (not paraphrases), never repeat the previous published post\'s opening 2-3 words or recurring creature back-to-back, avoid graphic gore trigger phrases (e.g. "took off his face") in the 0-5s hook that stall TikTok review queues (imply dread clinically instead), preserve the selected threat across all variants and keep creature-free stories creature-free, and stop before full audio/rendering.',
     ])
+    lines.extend(['', creative_guidance.LOGIC_CHECK, creative_guidance.EVIDENCE])
     return '\n'.join(lines)
 
 
@@ -752,6 +763,7 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
     cycle = int(run.get('idea_cycle', 1))
     lines = [
         f"# Screenplay Judge - Stage 1 Text Gate ({run['slug']} | niche: {run['niche']} | idea cycle {cycle}/{MAX_IDEA_CYCLES} | edit {rounds}/{MAX_SCRIPT_EDITS})",
+        creative_guidance.JUDGING,
         '**Isolation rule:** Run in a **fresh context** with zero writer reasoning or prior draft chat. Judge only the text below.',
         f'**Target:** Grade every script version 0-100 aiming for **`{SCRIPT_BLUE_TARGET}+` BLUE (`BLUE_ELITE`)**. Do NOT pass weak `80-89` scripts into storyboards or Blender.',
         f'**Auto-Scrap Rule (no permission prompts):** If the best script scores `< {SCRIPT_BLUE_TARGET}` and edits `< {MAX_SCRIPT_EDITS}`, apply Prose & Hook Doctor + surgical edits and re-score (`--advance-round`). If it STILL cannot reach `{SCRIPT_BLUE_TARGET}+` after **{MAX_SCRIPT_EDITS} edits**, run `scrap-idea` immediately and loop straight back to a fresh **8-Idea Concept Tournament**.',
@@ -768,14 +780,14 @@ def build_script_judge_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         '',
         '## Check each script on 4 gates',
         '1. **5-second clarity:** Can a first-time viewer repeat the rule or stake in one plain breath?',
-        '2. **Causal chain & twist payoff:** Does every beat cause the next, and does the ending pay off an early planted clue?',
+        '2. **Causal chain & payoff:** Does every beat cause the next, and does the ending resolve the central tension?',
         '3. **5-second drop-off risk map:** Flag any flat 5-second stretch with no tension or visual reset.',
         '4. **Spoken prose hygiene (Rule 8 + AI-slop gate):** Natural human speech, straight quotes, zero AI-slop filter verbs (`noticed`, `realized`, `seemed`, `suddenly`), zero `"wasn\'t X, it was Y"` binary contrasts, zero flat monotone sentence cadence, zero summary moral endings, and reject cliche monster-knock premises before storyboarding.',
         '',
         '## Hard Logic & Coherence Kill-Switch (cap score at <= 50/100 -> REVISE/SCRAP if ANY fail)',
         '- A cold viewer must be able to explain **what is happening, why the threat exists, and how the ending follows from the setup** in 2 plain sentences.',
         '- Every character choice obeys basic human logic with zero self-contradictory rules or unexplained spooky events.',
-        '- The ending twist causally pays off a clue explicitly planted in the first 30 seconds.',
+        '- The outcome follows from established actions or conditions. A hidden reveal needs prior setup.',
         '',
         'Record the best script scores (pass `--advance-round` on the final score of each edit pass):',
         f'`studio.cmd src/test_pipeline.py score-script --slug {run["slug"]} --variant <ID> --score <0-100> --note "<tight critique>" --advance-round`',
@@ -799,6 +811,7 @@ def build_brain_rotter_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
     )
     lines = [
         f"# TikTok Brain Rotter Storyboard Judge ({run['slug']} | niche: {run['niche']})",
+        creative_guidance.JUDGING,
         '**Isolation rule:** Run in a **fresh context** seeing only the images, hooks, and playbook below (never the writer\'s intent or rationale).',
         stage_note,
         'Follow `.agents/skills/tiktok-scroll-judge/SKILL.md`.',
@@ -839,6 +852,7 @@ def build_post_render_judge_prompt(
     target = video_path or f'review/{run["slug"]}/TikTok.mp4'
     lines = [
         f"# Post-Render TikTok Brain Rotter -> Video Editor Notes ({run['slug']} | niche: {run['niche']})",
+        creative_guidance.JUDGING,
         '**Isolation rule:** Run in a **fresh context** inspecting only the decoded MP4 frames, contact sheets, and burned-in captions.',
         'Follow Phase 2 of `.agents/skills/tiktok-scroll-judge/SKILL.md` alongside `.agents/skills/video-critic/SKILL.md`.',
         f'Inspect the actual rendered cut `{target}` (especially `0.0s`, `1.0s`, `3.0s`, `video_review.py` contact sheets, burned-in captions, pacing, and audio climax timing).',
@@ -909,6 +923,7 @@ def build_prose_doctor_prompt(slug: str, *, pipeline_dir: Path = DEFAULT_PIPELIN
         f'Then build the 3 lightweight storyboards and run `studio.cmd src/test_pipeline.py prompt-judge --slug {run["slug"]}` for the TikTok Brain Rotter (`81+`).',
         'Once the winning script is registered as an episode, verify with `studio.cmd src/check.py <ID> --strict-prose` (zero Rule 8 errors and zero prose warnings) before `studio.cmd src/audio.py <ID>`.',
     ])
+    lines.extend(['', creative_guidance.LOGIC_CHECK, creative_guidance.EVIDENCE])
     return '\n'.join(lines)
 
 

@@ -111,6 +111,34 @@ class BrowserReview(unittest.TestCase):
           .filter(n=>n.clientWidth && n.scrollWidth > n.clientWidth+2).map(n=>[n.id||n.className,n.clientWidth,n.scrollWidth])''')
         self.assertEqual(bad,[])
 
+    def test_t3_runner_settings(self):
+        self.start()
+        dispatch = app.review_studio.dispatch
+        loop = Path.cwd() / 'loop'
+        self.enterContext(patch.object(app.review_studio, '_find_runner_bin', return_value='t3.cmd'))
+        self.enterContext(patch.object(app.review_studio, 'dispatch',
+                                      lambda action, body: dispatch(action, body, loop_dir=loop)))
+        page = self.page()
+        self.tab(page, 'studio')
+        runner = page.locator('#st-omp-runner')
+        runner.select_option('t3')
+        expect(page.locator('[data-t3-stage]')).to_have_count(7)
+        expect(page.locator('#st-omp-model')).to_have_count(0)
+        expect(page.locator('#st-omp-start')).to_have_text('Start T3 Code')
+        page.locator('[data-t3-stage=lead]').fill('codex/gpt-6.3-astra')
+        script = page.locator('[data-t3-stage=script]')
+        script.fill('claudeAgent/claude-sonnet-5-6')
+        with page.expect_response('**/api/studio/t3_save') as saved:
+            page.locator('#st-t3-save').click()
+        self.assertTrue(saved.value.ok)
+        page.reload()
+        self.tab(page, 'studio')
+        expect(runner).to_have_value('t3')
+        expect(script).to_have_value('claudeAgent/claude-sonnet-5-6')
+        runner.select_option('omp')
+        expect(page.locator('[data-t3-stage]')).to_have_count(0)
+        expect(page.locator('#st-omp-model')).to_be_visible()
+
     def test_layout_switch_keyboard_touch_and_large_text(self):
         self.start()
         for width in (360,768,1440):
