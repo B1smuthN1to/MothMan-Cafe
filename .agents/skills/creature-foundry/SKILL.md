@@ -33,6 +33,7 @@ Read this before writing any Blender `bpy` creature script or running `blender-m
    - Combine `ShaderNodeAmbientOcclusion` (darkening crevices, eye sockets, and jaw hinges) into `Base Color` / crevice masks.
    - Drive **spatially varied `Roughness`**: `0.22-0.35` on wet mucous, corneal film, or chitin vs `0.78-0.92` on dry bone, ash, or matted fibers. Never leave uniform `0.45-0.55` plastic roughness across an entire creature.
    - Add multi-scale `Bump`/normal detail and subtle `Subsurface` on translucent skin, wings, or lure sacs.
+   - Apply **Life in the Eyes** (off-white sclera, wet clearcoat, single upper catchlight, upper-lid shadow), **Backlit SSS** (thin wings/ears/membranes glow warm while bones/veins stay dark), and **Blender Rigid Body + `cell_fracture`** for physical destruction beats; see [../directing-craft/references/lookdev-realism-20.md](../directing-craft/references/lookdev-realism-20.md).
 5. **Mandatory 3-Pass Sculpt + Fresh-Context "Toy vs. Terror" Gate (before rigging or animating):**
    - **Pass 1 (Silhouette & proportions):** Block out the bare untextured mass and render a 3-angle turnaround (`front`, `3/4`, and `dim sodium/rim-lit`).
    - **Fresh-Context "Toy vs. Terror" Audit:** Inspect the turnaround with zero build rationale and ask bluntly: *"Does this read like a plushie, Funko Pop, Spirit Halloween mask, or cartoon doll? Are the eyes too large/round, the head too spherical, or the fur collar too cozy?"* If **YES**, redesign proportions/geometry from scratch before rigging.
