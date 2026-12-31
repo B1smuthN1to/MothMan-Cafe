@@ -154,6 +154,7 @@ DEFAULT_AUTO_PRESETS = {
     'aspect': '9:16',
     'monster_mode': 'auto',
     'direction_note': '',
+    'idea_seed': '',
 }
 
 
@@ -202,6 +203,7 @@ def normalize_presets(raw: dict | None) -> dict:
         if val in allowed:
             out[key] = val
     out['direction_note'] = ' '.join(str(raw.get('direction_note', '') or '').split())[:240]
+    out['idea_seed'] = '\n'.join(' '.join(ln.split()) for ln in str(raw.get('idea_seed', '') or '').splitlines()).strip()[:1200]
     return out
 
 
@@ -722,6 +724,8 @@ def _render_brief_md(brief: dict) -> str:
         lines.append(f'- Genre Blend: `{genre_label}`')
     if p['direction_note']:
         lines.append(f"- Direction note: {p['direction_note']}")
+    if p['idea_seed']:
+        lines.extend(['', '## Creator Idea & Notes (Priority Seed)', p['idea_seed']])
     return '\n'.join(lines) + '\n'
 
 
@@ -752,6 +756,15 @@ def _render_agent_prompt(brief: dict, md_path: Path) -> str:
         )
     if p['direction_note']:
         preset_line += f"   - **Direction note:** {p['direction_note']}\n"
+    if p['idea_seed']:
+        preset_line += (
+            '   - **Creator Idea & Notes (PRIORITY SEED):** Base ALL 8 script variants (A-H), hooks, '
+            "story engines, and visual beats directly on the creator's idea/notes below instead of inventing "
+            'an unrelated topic (keep the core premise, twist direction, and constraints intact while testing '
+            '8 distinct angles, openings, and tonal variations):\n'
+            + '\n'.join(f'     > {ln}' for ln in p['idea_seed'].splitlines())
+            + '\n'
+        )
     prev = brief.get('previous_approved', '').strip()
     chain_note = (
         f"Previous video `{prev}` was just approved by the creator; pick a fresh concept that does not duplicate any slug in `review/`, `ready-to-publish/`, or `published-videos/`.\n\n"

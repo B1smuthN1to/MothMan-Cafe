@@ -1144,7 +1144,13 @@ def dispatch(
         if body.get('experiment_level') is not None:
             set_experiment_level(body.get('experiment_level'), niche=str(body.get('niche') or ''), loop_dir=loop_dir)
         if isinstance(body.get('presets'), dict):
-            set_auto_presets(body.get('presets'), loop_dir=loop_dir)
+            incoming = dict(body.get('presets'))
+            if body.get('idea_seed') is not None and 'idea_seed' not in incoming:
+                incoming['idea_seed'] = body.get('idea_seed', '')
+            set_auto_presets(incoming, loop_dir=loop_dir)
+        elif body.get('idea_seed') is not None:
+            cur_presets = daily_loop.load_schedule(loop_dir).get('presets') or {}
+            set_auto_presets({**cur_presets, 'idea_seed': body.get('idea_seed', '')}, loop_dir=loop_dir)
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
             profile_path=profile_path,
@@ -1208,6 +1214,14 @@ def dispatch(
         return {'omp': _omp_status(loop_dir / 'omp-run.log')}
 
     if action == 'loop_run_now':
+        if isinstance(body.get('presets'), dict):
+            incoming = dict(body.get('presets'))
+            if body.get('idea_seed') is not None and 'idea_seed' not in incoming:
+                incoming['idea_seed'] = body.get('idea_seed', '')
+            set_auto_presets(incoming, loop_dir=loop_dir)
+        elif body.get('idea_seed') is not None:
+            cur_presets = daily_loop.load_schedule(loop_dir).get('presets') or {}
+            set_auto_presets({**cur_presets, 'idea_seed': body.get('idea_seed', '')}, loop_dir=loop_dir)
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
             profile_path=profile_path,

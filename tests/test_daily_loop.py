@@ -375,12 +375,20 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('Blender EEVEE vs. Three.js', Path(b_wild['files']['agent_prompt']).read_text(encoding='utf-8'))
             self.assertIn('95% (Wild Lab)', Path(b_wild['files']['markdown']).read_text(encoding='utf-8'))
 
-            norm = daily_loop.normalize_presets({'style': 'analog', 'renderer': 'three', 'voice_source': 'elevenlabs', 'voice': 'invalid', 'direction_note': '  crisp   deadpan  '})
+            norm = daily_loop.normalize_presets({
+                'style': 'analog',
+                'renderer': 'three',
+                'voice_source': 'elevenlabs',
+                'voice': 'invalid',
+                'direction_note': '  crisp   deadpan  ',
+                'idea_seed': '  Laundromat dryer #4   returns warm keys. \n Twist: the keys open your childhood room. ',
+            })
             self.assertEqual(norm['style'], 'analog')
             self.assertEqual(norm['renderer'], 'three')
             self.assertEqual(norm['voice_source'], 'elevenlabs')
             self.assertEqual(norm['voice'], 'auto')
             self.assertEqual(norm['direction_note'], 'crisp deadpan')
+            self.assertEqual(norm['idea_seed'], 'Laundromat dryer #4 returns warm keys.\nTwist: the keys open your childhood room.')
 
             b_pre = daily_loop.prepare_daily_brief(
                 channels_path=ch_path,
@@ -397,7 +405,13 @@ class DailyLoopTests(unittest.TestCase):
             self.assertEqual(b_pre['presets']['voice_source'], 'elevenlabs')
             self.assertEqual(b_pre['presets']['renderer'], 'three')
             pre_prompt = Path(b_pre['files']['agent_prompt']).read_text(encoding='utf-8')
+            pre_md = Path(b_pre['files']['markdown']).read_text(encoding='utf-8')
             self.assertIn('voice_source=`elevenlabs`', pre_prompt)
+            self.assertIn('Creator Idea & Notes', pre_md)
+            self.assertIn('Laundromat dryer #4 returns warm keys.', pre_md)
+            self.assertIn('Creator Idea & Notes (PRIORITY SEED)', pre_prompt)
+            self.assertIn('Laundromat dryer #4 returns warm keys.', pre_prompt)
+            self.assertIn('Twist: the keys open your childhood room.', pre_prompt)
             self.assertIn('style=`analog`', pre_prompt)
             self.assertIn('renderer=`three`', pre_prompt)
             self.assertNotIn('Blender EEVEE vs. Three.js', pre_prompt)

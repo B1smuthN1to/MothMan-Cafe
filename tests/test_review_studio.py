@@ -368,8 +368,16 @@ class ReviewStudioTests(unittest.TestCase):
 <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
   <entry><yt:videoId>v1</yt:videoId><title>Pier Signal</title><link rel="alternate" href="https://www.youtube.com/shorts/v1"/><published>2026-12-29T08:00:00+00:00</published><media:group><media:community><media:statistics views="9900"/></media:community></media:group></entry>
 </feed>'''
-            res = review_studio.dispatch('loop_run_now', {'skip_pull': False}, fetcher=lambda _u: rss, **kw)
+            res = review_studio.dispatch(
+                'loop_run_now',
+                {'skip_pull': False, 'idea_seed': 'Haunted vending machine charges memories.'},
+                fetcher=lambda _u: rss,
+                **kw,
+            )
             self.assertIn('Daily Autonomous Production Prompt', res['prompt'])
+            self.assertIn('Creator Idea & Notes (PRIORITY SEED)', res['prompt'])
+            self.assertIn('Haunted vending machine charges memories.', res['prompt'])
+            self.assertEqual(res['state']['schedule']['presets']['idea_seed'], 'Haunted vending machine charges memories.')
             ch = res['state']['channels'][0]
             self.assertEqual(ch['last_status'], 'ok')
             self.assertEqual(ch['last_count'], 1)

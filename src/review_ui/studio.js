@@ -59,6 +59,7 @@
     aspect: '9:16',
     monster_mode: 'auto',
     direction_note: '',
+    idea_seed: '',
   };
   const genreBlendLabel = p => {
     const pri = p.genre_primary || 'auto';
@@ -242,6 +243,13 @@
             </div>
           </div>`;
         })()}
+        <div class="studio-card" style="gap:6px;padding:10px 12px">
+          <div class="studio-card-head">
+            <span class="studio-mono"><strong>Creator Idea / Story Notes (optional)</strong></span>
+            ${ompPresets.idea_seed ? '<button class="btn ghost" id="st-idea-clear" type="button" style="padding:2px 8px;font-size:.74rem">Clear</button>' : '<span class="studio-mono">Seeds all 8 script variants when filled</span>'}
+          </div>
+          <textarea id="st-idea-seed" class="studio-prompt" style="min-height:68px" maxlength="1200" placeholder="Enter your idea, premise, twist, character, or notes here. Leave blank to let Viral Radar pick freely.">${esc(ompPresets.idea_seed || '')}</textarea>
+        </div>
         <details class="st-drawer" id="st-presets-drawer">
           <summary>Automation Presets <span class="studio-mono" id="st-presets-summary" style="margin-left:8px;opacity:.8">${esc(presetSummary(ompPresets))}</span></summary>
           <form class="studio-form" id="st-presets-form" style="margin-top:8px">
@@ -852,9 +860,34 @@
         toast(`Experimentation set to ${info.level}% (${info.band}) for ${res.experiment?.niche || sNiche}`);
       } catch (ex) { err(ex); }
     });
+    on('#st-idea-seed', 'oninput', e => {
+      ompPresets.idea_seed = e.target.value;
+    });
+    on('#st-idea-seed', 'onchange', async e => {
+      ompPresets.idea_seed = e.target.value.trim();
+      try {
+        const res = await call('auto_presets', { presets: ompPresets });
+        state = res.state;
+        ompPresets = { ...ompPresets, ...(res.presets || {}) };
+        scheduleInfo = state.schedule;
+        toast(ompPresets.idea_seed ? 'Idea / story notes saved' : 'Idea notes cleared');
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
+    on('#st-idea-clear', 'onclick', async () => {
+      ompPresets.idea_seed = '';
+      try {
+        const res = await call('auto_presets', { presets: ompPresets });
+        state = res.state;
+        ompPresets = { ...ompPresets, ...(res.presets || {}) };
+        scheduleInfo = state.schedule;
+        toast('Idea notes cleared');
+        paint(container);
+      } catch (ex) { err(ex); }
+    });
     on('#st-presets-form', 'onsubmit', async e => {
       e.preventDefault();
-      const next = Object.fromEntries(new FormData(e.target));
+      const next = { ...Object.fromEntries(new FormData(e.target)), idea_seed: q('#st-idea-seed')?.value ?? ompPresets.idea_seed ?? '' };
       try {
         const res = await call('auto_presets', { presets: next });
         state = res.state;
@@ -870,8 +903,10 @@
       ompModel = selectedModel;
       const form = q('#st-presets-form');
       if (form) ompPresets = { ...ompPresets, ...Object.fromEntries(new FormData(form)) };
+      const ideaEl = q('#st-idea-seed');
+      if (ideaEl) ompPresets.idea_seed = ideaEl.value.trim();
       try {
-        const res = await call('omp_start', { runner: ompRunner, model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: ompRunner !== 'freehand' });
+        const res = await call('omp_start', { runner: ompRunner, model: selectedModel, thinking: ompThinking, experiment_level: ompExperiment, presets: ompPresets, idea_seed: ompPresets.idea_seed, niche: nicheFilter === 'all' ? '' : nicheFilter, prewalk: true, new_console: true, auto_next_on_approve: ompRunner !== 'freehand' });
         state = res.state;
         if (ompRunner === 'freehand') {
           promptOut = res.prompt || '';
@@ -912,8 +947,10 @@
       } catch (e) { err(e); }
     });
     on('#st-run-now', 'onclick', async () => {
+      const ideaEl = q('#st-idea-seed');
+      if (ideaEl) ompPresets.idea_seed = ideaEl.value.trim();
       try {
-        const res = await call('loop_run_now', { skip_pull: false });
+        const res = await call('loop_run_now', { skip_pull: false, idea_seed: ompPresets.idea_seed });
         state = res.state;
         promptOut = res.prompt || '';
         promptMeta = `Autonomous run ready (${res.brief?.date || 'today'})`;
