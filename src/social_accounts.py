@@ -390,6 +390,8 @@ def save_account(body: dict) -> dict:
         if old and old.binding() == acc.binding():
             acc.secrets = dict(old.secrets)
             acc.ref = old.ref
+            if old.ref and not any(acc.secrets.values()):
+                acc.secrets = _read_vault_secrets(old)
         elif old and old.ref:
             raise ValueError('Forget remembered credentials before changing platform or client ID.')
 
@@ -621,6 +623,11 @@ def _apply_token_response(acc: _Account, data: dict) -> None:
             detail = f'{err}: {desc}' if (err and desc) else (desc or err)
             raise ValueError(f'OAuth token error ({detail}).')
         raise ValueError('OAuth token response did not include an access_token.')
+    if acc.ref and not acc.secrets.get('client_secret'):
+        vault = _read_vault_secrets(acc)
+        for k in _SECRET_KEYS:
+            if not acc.secrets.get(k) and vault.get(k):
+                acc.secrets[k] = vault[k]
     acc.secrets['access_token'] = access_token
     refresh = str(data.get('refresh_token') or '').strip()
     if refresh:
@@ -673,6 +680,11 @@ def finish_oauth(
         client_secret = sec.get('client_secret', '')
 
     allow_local = endpoints is not None
+    if platform == 'tiktok' and not client_secret:
+        raise ValueError(
+            'TikTok requires a Client Secret. Re-enter your Client Secret on this account card, '
+            'click Save, then Connect again.'
+        )
     token_url = (endpoints or {}).get('token') or PLATFORM_HOSTS[platform]['token']
     if platform == 'tiktok':
         form = {
@@ -740,6 +752,11 @@ def refresh_token(account_id: str, *, endpoints: dict | None = None) -> dict:
         client_secret = sec.get('client_secret', '')
 
     allow_local = endpoints is not None
+    if platform == 'tiktok' and not client_secret:
+        raise ValueError(
+            'TikTok requires a Client Secret. Re-enter your Client Secret on this account card, '
+            'click Save, then Connect again.'
+        )
     token_url = (endpoints or {}).get('token') or PLATFORM_HOSTS[platform]['token']
     if platform == 'tiktok':
         form = {'client_key': client_id, 'grant_type': 'refresh_token', 'refresh_token': rt}
