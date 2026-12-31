@@ -40,26 +40,48 @@
   let pollTimer = null;
   let ompRunner = 'omp';
   let t3Team = {};
-  const t3Suggestions = [
-    'codex/gpt-6.3-astra', 'codex/gpt-6.2-sol', 'codex/gpt-6.1-terra', 'codex/gpt-6-luna',
-    'claudeAgent/claude-opus-5-6', 'claudeAgent/claude-sonnet-5-6', 'claudeAgent/claude-haiku-5-5',
-    'antigravity/gemini-4-neon', 'antigravity/gemini-4-carbon', 'antigravity/gemini-helium',
+  const T3_MODELS = [
+    ['Claude', 'claudeAgent', ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5']],
+    ['Codex (ChatGPT)', 'codex', ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']],
+    ['Antigravity (Gemini)', 'antigravity', ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen']],
   ];
+  // [primary, backup]. Each backup uses another provider, since a usage limit covers the whole account.
+  const T3_RECOMMENDED = {
+    lead: ['claudeAgent/claude-sonnet-5-6'],
+    research_radar: ['claudeAgent/claude-sonnet-5-6', 'antigravity/gemini-4-carbon'],
+    script: ['claudeAgent/claude-opus-5-6', 'codex/gpt-6.3-astra'],
+    prose_doctor: ['claudeAgent/claude-opus-5-6', 'codex/gpt-6.3-astra'],
+    model_rig: ['claudeAgent/claude-opus-5-6', 'codex/gpt-6.3-astra'],
+    animation_qa: ['claudeAgent/claude-opus-5-6', 'codex/gpt-6.3-astra'],
+    render_critic: ['antigravity/gemini-4-neon', 'codex/gpt-6.3-astra'],
+  };
+
+  function t3Select(key, label, blank, recommended) {
+    const current = t3Team[key] || '';
+    const known = T3_MODELS.some(([, provider, ids]) => ids.some(id => `${provider}/${id}` === current));
+    const option = (value, text) => `<option value="${esc(value)}"${current === value ? ' selected' : ''}>${esc(text)}${value && value === recommended ? ' (recommended)' : ''}</option>`;
+    return `<label>${esc(label)}
+      <select class="st-select" style="width:100%;min-width:0" data-t3-stage="${esc(key)}">
+        ${option('', blank)}
+        ${current && !known ? option(current, current) : ''}
+        ${T3_MODELS.map(([group, provider, ids]) => `<optgroup label="${esc(group)}">${ids.map(id => option(`${provider}/${id}`, id)).join('')}</optgroup>`).join('')}
+      </select></label>`;
+  }
 
   function t3Panel(installed) {
-    const fields = ['lead', ...state.stage_order].map(key => {
+    const rows = ['lead', ...state.stage_order].map(key => {
+      const [primary, backup] = T3_RECOMMENDED[key] || [];
       const label = key === 'lead' ? 'Lead agent' : state.stage_labels[key];
-      return `<label>${esc(label)}
-        <input class="st-input-mono" list="st-t3-targets" data-t3-stage="${esc(key)}"
-          value="${esc(t3Team[key] || '')}" placeholder="${key === 'lead' ? 'Project default' : 'Inherit lead'}"
-          autocomplete="off" spellcheck="false"></label>`;
+      return t3Select(key, label, key === 'lead' ? 'Project default' : 'Same as lead', primary)
+        + (key === 'lead' ? '<span></span>' : t3Select(`backup_${key}`, `${label}: backup`, 'No backup', backup));
     });
     return `<section class="studio-card" aria-label="T3 Code team">
       <div class="studio-card-head"><strong>T3 Code team</strong>
-        <button class="btn ghost" type="button" id="st-t3-save">Save T3 settings</button></div>
-      <div class="studio-mono">${installed ? 'Open this project in T3 Code. Choose a suggestion or enter provider/model. Each stage gets a separate agent. Blank stages inherit the lead model.' : 'T3 CLI missing. Enable the t3 command in T3 Code and reopen Review.'}</div>
-      <datalist id="st-t3-targets">${t3Suggestions.map(id => `<option value="${esc(id)}">`).join('')}</datalist>
-      <div class="studio-grid st-t3-team">${fields.join('')}</div>
+        <span class="studio-bar-group">
+          <button class="btn ghost" type="button" id="st-t3-recommended">Fill recommended</button>
+          <button class="btn ghost" type="button" id="st-t3-save">Save T3 settings</button></span></div>
+      <div class="studio-mono">${installed ? 'Used by Start T3 Code. If a model is out of usage, pick another here before starting. The lead switches a stage to its backup if it hits a limit mid-run. The lead itself has no backup, so change it by hand.' : 'T3 CLI missing. Enable the t3 command in T3 Code and reopen Review.'}</div>
+      <div class="studio-grid st-t3-team" style="grid-template-columns:repeat(2,minmax(0,1fr))">${rows.join('')}</div>
     </section>`;
   }
   let ompModel = 'auto';
@@ -828,7 +850,7 @@
         </h3>
         <div style="overflow:auto">
           <table class="studio-table">
-            <caption class="studio-mono">These assignments control copied prompts. Set the T3 Code team under Sources &amp; Loop for automated runs.</caption>
+            <caption class="studio-mono">These assignments control copied prompts. Models for T3 Code runs are set in the team panel below.</caption>
             <thead><tr><th>Stage</th><th>Harness</th><th>Tier</th><th>Action</th></tr></thead>
             <tbody>
               ${stageOrder.map(st => {
@@ -843,7 +865,8 @@
             </tbody>
           </table>
         </div>
-      </div>`;
+      </div>
+      <div class="studio-section">${t3Panel((state.installed_runners || []).some(r => r.id === 't3' && r.installed))}</div>`;
   }
 
   function paint(container) {
@@ -935,7 +958,14 @@
       }, 3000);
     }
     container.querySelectorAll('[data-t3-stage]').forEach(input => {
-      input.oninput = () => { t3Team[input.dataset.t3Stage] = input.value.trim(); };
+      input.onchange = () => { t3Team[input.dataset.t3Stage] = input.value; };
+    });
+    on('#st-t3-recommended', 'onclick', () => {
+      Object.entries(T3_RECOMMENDED).forEach(([key, [primary, backup]]) => {
+        t3Team[key] = primary;
+        if (backup) t3Team[`backup_${key}`] = backup;
+      });
+      paint(container);
     });
     on('#st-t3-save', 'onclick', async () => {
       try {

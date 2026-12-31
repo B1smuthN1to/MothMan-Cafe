@@ -440,7 +440,7 @@ class ReviewStudioTests(unittest.TestCase):
 
     def test_t3_team_launch_and_completion(self):
         team = {'lead': 'codex/gpt-6.3-astra', 'script': 'claudeAgent/claude-sonnet-5-6',
-                'render_critic': 'antigravity/gemini-4-neon'}
+                'render_critic': 'antigravity/gemini-4-neon', 'backup_script': 'codex/gpt-6.2-sol'}
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             kw = dict(loop_dir=root, activity_path=root / 'activity.json',
@@ -480,6 +480,7 @@ class ReviewStudioTests(unittest.TestCase):
                 self.assertIn('delegate_task', message)
                 self.assertIn(team['script'], message)
                 self.assertIn(team['render_critic'], message)
+                self.assertIn(f"backup: {team['backup_script']}", message)
                 self.assertIn('inherit lead', message)
                 self.assertIn(env['STUDIO_FPS'], message)
                 with self.assertRaisesRegex(ValueError, 'T3 Code'):

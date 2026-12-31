@@ -220,7 +220,8 @@ def _t3_team(raw) -> dict[str, str]:
     """Validate provider/model pairs before passing any IDs to a Windows command shim."""
     if raw is None:
         return {}
-    if not isinstance(raw, dict) or set(raw) - {'lead', *_STAGE_ORDER}:
+    allowed = {'lead', *_STAGE_ORDER, *(f'backup_{s}' for s in _STAGE_ORDER)}
+    if not isinstance(raw, dict) or set(raw) - allowed:
         raise ValueError('Invalid T3 Code team or stage.')
     team = {}
     for stage, value in raw.items():
@@ -235,8 +236,10 @@ def _t3_team(raw) -> dict[str, str]:
 
 
 def _t3_prompt(prompt: str, team: dict, env: dict) -> str:
-    routes = '\n'.join(f'- {stage} ({_STAGE_LABELS[stage]}): {team.get(stage, "inherit lead")}'
-                       for stage in _STAGE_ORDER)
+    routes = '\n'.join(
+        f'- {stage} ({_STAGE_LABELS[stage]}): {team.get(stage, "inherit lead")}'
+        + (f' | backup: {team["backup_" + stage]}' if f'backup_{stage}' in team else '')
+        for stage in _STAGE_ORDER)
     # A server-side thread does not inherit the CLI client's render environment.
     render_env = {k: env[k] for k in ('STUDIO_EEVEE_FRAME_SLEEP_MS', 'STUDIO_FPS') if k in env}
     header = (
@@ -244,7 +247,10 @@ def _t3_prompt(prompt: str, team: dict, env: dict) -> str:
         'Use delegate_task for each stage in the shared project, respecting dependencies. '
         'For explicit provider/model pairs set target.providerInstanceId and target.model '
         'by splitting on the first slash. Leave inherited targets unset. '
-        'If a target is unavailable, report the blocked stage without switching models. '
+        'If a stage fails or stalls on a usage limit, rate limit or unavailable model and lists a backup, '
+        'task_cancel the first task so it cannot resume later, then delegate that stage once to the backup, '
+        'continuing from any files already written, and say in your reply which model ran it. '
+        'If it has no backup or the backup also fails, report the blocked stage. Never pick any other model. '
         'Use fresh readers and critics, separate from the makers. Wait for results before advancing. '
         'Report each stage via studio.cmd src/review_studio.py heartbeat --harness "T3 Code" '
         '--stage STAGE --status running|done|blocked --episode ID.\n'
@@ -959,7 +965,10 @@ def build_stage_prompt(
     tier_cfg = tier_map.get(routing['tier'], tier_map['balanced'])
     if routing['harness'] == 'T3 Code':
         team = _t3_team(schedule.get('t3_team'))
-        tier_cfg = {'model': team.get(stage, team.get('lead', 'project default')), 'thinking': 'auto'}
+        model = team.get(stage, team.get('lead', 'project default'))
+        if f'backup_{stage}' in team:
+            model += f' (backup if out of usage: {team["backup_" + stage]})'
+        tier_cfg = {'model': model, 'thinking': 'auto'}
     clean_niche = _clean_niche(niche)
     ep = _clean_text(episode_id, 80) or '<ID>'
     brief = _latest_brief(loop_dir)
