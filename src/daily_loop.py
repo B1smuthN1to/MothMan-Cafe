@@ -133,14 +133,19 @@ MODEL_GATE_STEPS = {
     'auto': (
         'Make a new rigged creature for each new episode (new silhouette, body plan, and real rig - never primitive sticks '
         'and never a vault monster with a swapped face or prop); reuse an approved Monster Vault asset (`src/monsters.py`) '
-        'only when its own series returns. Register each new monster and mark it `--status approved` automatically once its '
-        '3-angle silhouette (`motion_qa.py --silhouette`) and motion gates pass (episode cuts still need owner approval).'
+        'only when its own series returns. Follow `.agents/skills/creature-foundry/SKILL.md` (Anti-Plushie / Uncanny Anatomy + Recipe F): '
+        'pass the fresh-context **Toy vs. Terror** audit on the 3-angle turnaround (front, 3/4, dim rim-lit; reject plushie/Funko/doll '
+        'proportions, oversized round eyes, and uniform plastic roughness before rigging). Register each new monster and mark it '
+        '`--status approved` automatically once its 3-angle silhouette (`motion_qa.py --silhouette`), Toy vs. Terror, and motion gates pass '
+        '(episode cuts still need owner approval).'
     ),
     'reuse_vault': 'Reuse an approved Monster Vault asset (`src/monsters.py`) or rigged `.glb`/Blender model (never primitive sticks).',
     'new_rigged': (
-        'Make a new creature with `.agents/skills/creature-foundry/SKILL.md`: new silhouette, new body plan, and a real rig '
-        '(never primitive sticks, never a vault monster with a new face or prop). Compare it with `src/monsters.py list`, '
-        'and register it with `--status approved` once its 3-angle silhouette (`motion_qa.py --silhouette`) and motion gates pass.'
+        'Make a new creature with `.agents/skills/creature-foundry/SKILL.md` (Anti-Plushie / Uncanny Anatomy + Recipe F): '
+        'new silhouette, new body plan, and a real rig (never primitive sticks, never a vault monster with a new face or prop). '
+        'Pass the fresh-context **Toy vs. Terror** audit on the 3-angle turnaround (front, 3/4, dim rim-lit; reject plushie/Funko/doll '
+        'proportions, oversized round eyes, and uniform plastic roughness). Compare it with `src/monsters.py list`, '
+        'and register it with `--status approved` once its 3-angle silhouette (`motion_qa.py --silhouette`), Toy vs. Terror, and motion gates pass.'
     ),
     'human_cast': 'Use a human cast only, with no creature. Reuse vetted character rigs.',
 }

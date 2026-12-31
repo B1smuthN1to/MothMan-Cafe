@@ -474,11 +474,11 @@ _STAGE_INSTRUCTIONS = {
         'Do not touch eliminated variants, scenes, or renders.'
     ),
     'model_rig': (
-        'Check `studio.cmd src/monsters.py list` first, but reuse an existing asset ONLY when it genuinely fits '
-        'this story or series. Otherwise take creative liberty to design or source a fresh rigged `.glb`/Blender '
-        'creature, human cast, or environmental threat (never force the same recurring monster into unrelated stories, '
-        'and never build hero creatures from bare stick blocks). Verify rig capability (`Rig.inspect` or Blender '
-        'armature/shape keys), keep silhouette contrast readable on phone screens, and produce ONE clean test still. '
+        'Check `studio.cmd src/monsters.py list` first, reusing an existing asset ONLY when its own series returns. '
+        'Otherwise follow `.agents/skills/creature-foundry/SKILL.md` ("Anti-Plushie / Uncanny Anatomy" + Recipe F) to build '
+        'a fresh rigged Blender 5.x creature (or human cast / environmental threat). Never ship primitive sticks, Funko/doll '
+        'proportions, oversized round glossy eyes, or uniform plastic roughness. Render a 3-angle turnaround (front, 3/4, '
+        'dim rim-lit) and pass the fresh-context **Toy vs. Terror** audit plus `motion_qa.py --silhouette` before rigging or animating. '
         'Include a concrete Creative Bet (silhouette, prop, or staging risk) and avoid recycling the camera or visual formula of the last 2 episodes. '
         'Stop before full animation.'
     ),

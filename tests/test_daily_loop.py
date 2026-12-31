@@ -473,6 +473,7 @@ class DailyLoopTests(unittest.TestCase):
             self.assertIn('STANDOUT', p3_text)
             self.assertIn('--creative-bet', p3_text)
             self.assertIn('--status approved', p3_text)
+            self.assertIn('Toy vs. Terror', p3_text)
             self.assertNotIn('--status draft', p3_text)
             self.assertIn('in-world recording or first-person POV', p3_text)
 

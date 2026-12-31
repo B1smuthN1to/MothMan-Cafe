@@ -315,6 +315,9 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('prompt-prose-doctor', dp['text'])
             self.assertIn('Domestic betrayal loop', dp['text'])
             self.assertIn('Part 2 cliffhanger', dp['text'])
+            mp = review_studio.build_stage_prompt('model_rig', niche='horror', routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertIn('creature-foundry', mp['text'])
+            self.assertIn('Toy vs. Terror', mp['text'])
 
     def test_skills_one_click_toggle(self):
         with TemporaryDirectory() as tmp:

@@ -61,3 +61,28 @@ After generation, attach `Motor6D` joints at each shoulder, hip, and neck seam (
 - **Design brief for agent:**
 
 > Build a faceted PS1-era low-poly horror entity (`400-1,200` triangles total, flat shading, crisp silhouette). Proportions: asymmetrical hunched shoulders, elongated forearm silhouette, sharp angular jaw, and two stark pale eyes (`#e6ecff`) set in deep dark charcoal (`#1a1d24`) facial planes. Rig to a clean minimal bone hierarchy (`Root`, `Spine`, `Head`, `Arm.L/R`, `Leg.L/R`) and verify weight separation before exporting.
+
+---
+
+## Recipe F: Grounded Native Blender 5.x Horror Creature (Anti-Plushie Blueprint)
+
+Use this blueprint whenever building a hero horror monster in headless Blender `bpy` or `blender-mcp` so the result looks like a real nightmare instead of a round toy or plushie (`Last-Roll-Call` lesson):
+
+- **Proportions & cranium (kill the cute schema):**
+  - Head ratio: narrow, elongated, or slightly skewed (`height >= 1.4x width`, never a round sphere or Funko/baby dome).
+  - Eye rule: recessed hollow sockets (`eye_width <= 12%` of head width) with tiny pinhole pupils, veiled membranes, or completely faceless bone-slate crowns. Never glossy oversized oval/round eyes.
+  - Nose/jaw: gaunt concave cheeks, pronounced zygomatic ridge, stretched or hinged lower mandible (no cute button nose).
+  - Limbs & stance: hunched asymmetrical clavicles, long thin forearm-to-upper-arm ratio (`>= 1.25x`), crooked multi-segment fingers/claws or stilt appendages.
+- **Modifier stack (no bare primitives):**
+  1. `Skin` (or `Metaball` remeshed) over an organic spine/rib/limb wireframe.
+  2. `Subdivision Surface` (level 1-2 viewport/render) for continuous tension across joints.
+  3. Multi-scale `Displace` (`MUSGRAVE`/`NOISE` macro warp + fine `VORONOI` pore/crack relief) so cracks and ridges are real silhouette geometry, not flat painted black lines.
+  4. Separate `Shrinkwrap`/extruded chitin plates, torn membrane wings, or sparse clumped matted hair cards (never a fluffy symmetrical teddy-bear collar).
+- **Grounded shader graph (zero uniform plastic):**
+  - `ShaderNodeAmbientOcclusion` (Distance `0.25-0.6`, Samples `16`) -> `ColorRamp` multiplying `Base Color` to darken sockets, ribs, and creases naturally.
+  - **Wet-vs-dry `Roughness` map** driven by `Noise` + AO cavity mask: `0.22-0.35` on wet inner jaws, eyes, or chitin ridges vs `0.78-0.92` on dry ash, bone, and dusty membrane (never uniform `0.45-0.55`).
+  - Subtle `Subsurface Weight` (`0.08-0.25`) only on translucent skin, ears, wing membranes, or lure sacs.
+- **Mandatory 3-angle turnaround stress-test:**
+  - Render `front`, `3/4`, and **dim sodium/flashlight rim-lit** views (never trust flat gray studio lighting alone).
+  - Run a fresh-context **Toy vs. Terror** check: if it resembles a plushie, mask, Funko Pop, or cartoon doll in ANY angle, scrap and rebuild the base proportions before rigging or animating.
+
