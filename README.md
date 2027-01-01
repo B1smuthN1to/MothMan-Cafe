@@ -262,7 +262,6 @@ Git ignores everything by default (`*` in `.gitignore`) and allowlists only reus
 | `.agents/skills/voice-direction/` | Directs one speaker on a selected cue at matched loudness while keeping script, captions, and recorded takes separate. |
 | `.agents/skills/impeccable/` | Apache-2.0 UI craft, Operate-mode layout, contrast, and anti-slop review checks. *(maintainer)* |
 | `.agents/skills/ui-ux-pro-max/` | MIT offline Python design-system search tool (`studio.cmd .agents/skills/ui-ux-pro-max/scripts/search.py`). *(maintainer)* |
-| `.agents/skills/ponytail/` | MIT scoping discipline for shared toolkit code (`src/*.py`, `src/three_engine/`, `templates`). *(maintainer)* |
 
 ### What stays local and private
 
@@ -371,6 +370,12 @@ studio.cmd src/daily_loop.py schedule --time 08:00
 - `daily_loop.py prepare` pulls daily stats into `work/channel-profile.json`, detects `>=3x` median hit streaks, lists approved Monster Vault rigs, and writes `work/daily-loop/brief-YYYY-MM-DD.md` plus `agent-prompt.md`.
 - `daily_loop.py gate` runs script/pacing, model/Monster Vault, `motion_qa.py`, and `video_review.py` checks and writes `review/<slug>/loop-qa.json`. Add `--apply` to `schedule` to register the Windows Task Scheduler job, or use `/schedule` with the printed prompt. Autonomous runs stop strictly at `review/<slug>/` and never auto-publish.
 - Manage all of this from the **Channels & Agents** tab inside `Open-Review-App.cmd` (`src/review_studio.py`): add channels tagged by niche (`horror`, `comedy`, or any custom genre), pull stats and prepare daily briefs, track viral competitor channels/ideas in the **Viral Niche Radar**, screen 3-variant storyboards with the **TikTok Brain Rotter** judge (`src/test_pipeline.py`), view live heartbeats across `OMP`, `Antigravity`, `Claude`, and `Freehand`, and copy token-efficient single-stage delegated prompts.
+
+### T3 Code teams
+
+Open the project in T3 Code with the `t3` command available. In **Automated Hub > Sources & Loop**, select **T3 Code (multi-agent)**. Choose a lead and any stage overrides using `provider/model` IDs from your installation. A blank lead uses the project default. Blank stages inherit the lead. The suggestions are examples and availability depends on your T3 providers.
+
+**Save T3 settings** remembers the runner and team locally without starting a job. **Start T3 Code** sends the brief to one project thread and instructs the lead to delegate the six stages. Review tracks the CLI result. Follow progress, answer questions and stop the thread in T3 Code. Auto-next uses the saved team when enabled. The Windows daily schedule keeps its separate command.
 
 ## Optional script handoff (split writer mode)
 

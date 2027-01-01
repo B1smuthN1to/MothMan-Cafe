@@ -19,6 +19,7 @@ For a selected excerpt, inspect only the supplied range, frame, marks and audio.
 
 2. **Inspect every generated sheet and flagged key still:**
    - Open every `sheet_*.jpg`, `frame1_0.0s.png`, `hook_1.0s.png`, and any auto-flagged `worst_*.png` / `ending_*.png` printed by `video_review.py`.
+   - When running inside the automated pipeline, pair this technical check with Phase 2 of `.agents/skills/tiktok-scroll-judge/SKILL.md` and log retention/scroll-stop fixes via `studio.cmd src/test_pipeline.py editor-note --slug <slug> --time "..." --issue "..." --fix "..."` so the Video Editor polishes pacing and hooks alongside visual defects.
    - Never assume an unseen shot looks right. If a second looks suspicious on the thumbnail grid, re-run `--inspect-times <sec>` and inspect the full-resolution PNG before writing feedback.
 
 3. **Check the video across all 6 defect dimensions** (see [references/defect-rubric.md](references/defect-rubric.md)):
@@ -40,4 +41,4 @@ Always structure your review into these exact four sections:
    - Explicit instruction: *"Do NOT redo the whole video from scratch. Keep [working items at timestamps]. Fix ONLY these ranked defects:"*
    - Numbered, concrete spatial/lighting/animation fixes tied to exact timestamps.
    - **One-Shot Scope isolation:** Keep beat-specific retake directives turn-local to the listed timestamps; do not overwrite studio-wide rules unless the creator explicitly approves updating `studio/Roblox Studio/Welcome.md`.
-   - Explicit **stills checkpoint before video render**: ask the production agent to render **1 compact 4-6 panel contact sheet at ONLY the repaired timestamps** and **STOP for owner approval** before retaking affected frame ranges and re-muxing the MP4.
+   - Explicit **stills checkpoint before video render** (mode split): in manual mode, ask the production agent to render **1 compact 4-6 panel contact sheet at ONLY the repaired timestamps** and **STOP for owner approval** before retaking affected frame ranges and re-muxing the MP4. In Autonomous-to-Review / daily-loop mode, apply up to 2 targeted self-critique polish passes, re-verify with `video_review.py`, and stop strictly at `review/<slug>/`.

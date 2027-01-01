@@ -19,10 +19,13 @@ export function createSampler({ scene, camera, mod, ctx }) {
       const map = m.map;
       if (map && !seen.has(map.uuid)) {
         let canvas = map.image;
-        if (!canvas.toDataURL) {
+        if (!canvas.toDataURL || !map.flipY) {
           canvas = document.createElement('canvas');
           canvas.width = map.image.width; canvas.height = map.image.height;
-          canvas.getContext('2d').drawImage(map.image, 0, 0);
+          const draw = canvas.getContext('2d');
+          // Blender reads images bottom-up; glTF maps are stored top-down.
+          if (!map.flipY) { draw.translate(0, canvas.height); draw.scale(1, -1); }
+          draw.drawImage(map.image, 0, 0);
         }
         frame.images[map.uuid] = canvas.toDataURL().split(',')[1];
         seen.add(map.uuid);
@@ -39,7 +42,11 @@ export function createSampler({ scene, camera, mod, ctx }) {
       if (o.isLight) {
         if (o.isAmbientLight || o.isHemisphereLight) {
           o.color.toArray().forEach((v,i)=>frame.fill[i]+=v*o.intensity);
-        } else frame.lights.push({id:o.uuid, type:o.type, rgb:o.color.toArray(), power:o.intensity,
+          return;
+        }
+        let lit = true;
+        for (let a = o; a; a = a.parent) if (!a.visible) lit = false;
+        frame.lights.push({id:o.uuid, type:o.type, visible:lit, rgb:o.color.toArray(), power:o.intensity,
           position:o.matrixWorld.elements.slice(12,15), target:o.target?.matrixWorld.elements.slice(12,15),
           angle:o.angle, penumbra:o.penumbra, shadow:o.castShadow});
         return;

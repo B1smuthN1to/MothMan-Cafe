@@ -29,7 +29,6 @@ PATHS = (
     'work/ref-hkc/city/screen_windows.json',
     'work/*.md',
     'work/pitch-options.json',
-    'work/channel-profile.json',
 )
 EXCLUDE = (':(exclude,glob)**/__pycache__/**', ':(exclude,glob)**/.obsidian/**',
            ':(exclude,glob)**/*.mp4', ':(exclude,glob)**/*.blend1')

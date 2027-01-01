@@ -214,7 +214,7 @@ def setup_channels_interactive(
     print_fn('Private channel setup (saved locally to work/channels.json, never committed to Git).')
     print_fn('Enter a handle (e.g. @yourchannel) or https:// URL. Press Enter to skip a platform.')
     default_niche = (input_fn('Default content niche [horror]: ') or '').strip().lower() or 'horror'
-    default_fmt = (input_fn('Default series format lane [analog-kaiju]: ') or '').strip() or 'analog-kaiju'
+    default_fmt = (input_fn('Default series format lane [default]: ') or '').strip() or 'default'
     added = []
     for plat, prompt in (
         ('youtube', 'YouTube channel URL or @handle (optional): '),
@@ -599,6 +599,193 @@ def _default_fetch(url: str) -> str:
     return resp.text
 
 
+def _pull_tiktok_api(
+    handle: str,
+    *,
+    requester=None,
+    account_lookup=None,
+    profile_path: Path | None = None,
+    dry_run: bool = False,
+) -> tuple[list[dict], str, str] | None:
+    """Pull TikTok post stats via the official Display API (`video.list`) when an account is connected."""
+    try:
+        import social_accounts
+    except Exception:
+        return None
+    lookup = account_lookup or social_accounts.find_connected_account
+    conn = lookup('tiktok', handle)
+    if not conn:
+        return None
+    summary, sec = conn
+    token = sec.get('access_token', '')
+    if not token:
+        return None
+    req = requester or social_accounts.api_request
+    url = (
+        'https://open.tiktokapis.com/v2/video/list/'
+        '?fields=id,title,create_time,duration,view_count,like_count,comment_count,share_count'
+    )
+    status, _, raw = req(
+        'POST',
+        url,
+        'tiktok',
+        headers={
+            'Authorization': f'Bearer {token}',
+            'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body=json.dumps({'max_count': 20}).encode('utf-8'),
+    )
+    if status == 401 and sec.get('refresh_token') and account_lookup is None:
+        try:
+            social_accounts.refresh_token(summary['id'])
+            conn = lookup('tiktok', handle)
+            if conn and conn[1].get('access_token'):
+                status, _, raw = req(
+                    'POST',
+                    url,
+                    'tiktok',
+                    headers={
+                        'Authorization': f"Bearer {conn[1]['access_token']}",
+                        'Content-Type': 'application/json; charset=UTF-8',
+                    },
+                    body=json.dumps({'max_count': 20}).encode('utf-8'),
+                )
+        except ValueError:
+            pass
+    if not 200 <= status < 300:
+        return [], 'api_error', (
+            f'TikTok Display API returned HTTP {status}. Confirm the `video.list` scope is enabled '
+            'and reconnect the account in Social Accounts.'
+        )
+    try:
+        payload = json.loads(raw.decode('utf-8', errors='replace')) if isinstance(raw, (bytes, bytearray)) else json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return [], 'api_error', 'TikTok Display API returned invalid JSON.'
+    videos = (payload.get('data') or {}).get('videos') or []
+    posts: list[dict] = []
+    for item in videos:
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get('id') or '')
+        title = str(item.get('title') or item.get('video_description') or vid).strip()[:160]
+        if not title:
+            continue
+        posts.append({
+            'title': title,
+            'views': _parse_compact_count(item.get('view_count', 0)),
+            'likes': _parse_compact_count(item.get('like_count', 0)),
+            'comments': _parse_compact_count(item.get('comment_count', 0)),
+            'shares': _parse_compact_count(item.get('share_count', 0)),
+            'date': _iso_from_unix(item.get('create_time')),
+            'duration': float(item.get('duration') or 0),
+            'kind': 'short',
+            'video_id': vid,
+        })
+    # Best-effort follower snapshot via `user.info.stats` (never fails video pull if scope isn't granted)
+    stats_note = ''
+    if not dry_run and profile_path is not None:
+        active_tok = (conn[1].get('access_token') if conn else '') or token
+        try:
+            s_st, _, s_raw = req(
+                'GET',
+                'https://open.tiktokapis.com/v2/user/info/?fields=follower_count,following_count,likes_count,video_count',
+                'tiktok',
+                headers={'Authorization': f'Bearer {active_tok}'},
+            )
+            if 200 <= s_st < 300:
+                s_payload = json.loads(s_raw.decode('utf-8', errors='replace')) if isinstance(s_raw, (bytes, bytearray)) else json.loads(s_raw)
+                u = ((s_payload.get('data') or {}).get('user')) or {}
+                if 'follower_count' in u and u.get('follower_count') is not None:
+                    f_cnt = int(u.get('follower_count') or 0)
+                    channel_metrics.log_follower_snapshot(
+                        'tiktok',
+                        f_cnt,
+                        likes_total=int(u.get('likes_count') or 0),
+                        video_count=int(u.get('video_count') or 0),
+                        profile_path=profile_path,
+                    )
+                    stats_note = f' Followers: {f_cnt:,}.'
+        except Exception:
+            pass
+    return posts, 'ok', f'Fetched {len(posts)} TikTok post(s) via official Display API.{stats_note}'
+
+
+def _pull_instagram_api(handle: str, *, requester=None, account_lookup=None) -> tuple[list[dict], str, str] | None:
+    """Pull Instagram Reels/video stats via the official Graph API when an account is connected."""
+    try:
+        import social_accounts
+    except Exception:
+        return None
+    lookup = account_lookup or social_accounts.find_connected_account
+    conn = lookup('instagram', handle)
+    if not conn:
+        return None
+    summary, sec = conn
+    token = sec.get('access_token', '')
+    ig_user_id = str((summary.get('extra') or {}).get('ig_user_id') or summary.get('account_id') or '').strip()
+    if not token or not ig_user_id:
+        return None
+    req = requester or social_accounts.api_request
+    media_url = (
+        f'https://graph.facebook.com/v22.0/{ig_user_id}/media'
+        f'?fields=id,caption,timestamp,like_count,comments_count,media_type&limit=20&access_token={token}'
+    )
+    status, _, raw = req('GET', media_url, 'instagram')
+    if not 200 <= status < 300:
+        return [], 'api_error', (
+            f'Instagram Graph API returned HTTP {status}. Confirm `instagram_basic` and '
+            '`instagram_manage_insights` scopes and reconnect in Social Accounts.'
+        )
+    try:
+        payload = json.loads(raw.decode('utf-8', errors='replace')) if isinstance(raw, (bytes, bytearray)) else json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return [], 'api_error', 'Instagram Graph API returned invalid JSON.'
+
+    posts: list[dict] = []
+    for item in payload.get('data') or []:
+        if not isinstance(item, dict):
+            continue
+        mtype = str(item.get('media_type') or '').upper()
+        if mtype and mtype not in ('VIDEO', 'REELS'):
+            continue
+        mid = str(item.get('id') or '')
+        if not mid:
+            continue
+        cap = str(item.get('caption') or '').strip()
+        title = (cap.splitlines()[0] if cap else mid).strip()[:160]
+        views = 0
+        shares = 0
+        ins_url = (
+            f'https://graph.facebook.com/v22.0/{mid}/insights'
+            f'?metric=views,plays,shares&access_token={token}'
+        )
+        try:
+            i_status, _, i_raw = req('GET', ins_url, 'instagram')
+            if 200 <= i_status < 300:
+                ins_data = json.loads(i_raw.decode('utf-8', errors='replace')) if isinstance(i_raw, (bytes, bytearray)) else json.loads(i_raw)
+                metrics = {}
+                for row in ins_data.get('data') or []:
+                    vals = row.get('values') or []
+                    if isinstance(row, dict) and vals and isinstance(vals[0], dict):
+                        metrics[row.get('name')] = _parse_compact_count(vals[0].get('value', 0))
+                views = metrics.get('views') or metrics.get('plays') or 0
+                shares = metrics.get('shares') or 0
+        except Exception:
+            pass
+        posts.append({
+            'title': title,
+            'views': views,
+            'likes': _parse_compact_count(item.get('like_count', 0)),
+            'comments': _parse_compact_count(item.get('comments_count', 0)),
+            'shares': shares,
+            'date': str(item.get('timestamp') or '')[:10],
+            'duration': 0.0,
+            'kind': 'short',
+            'video_id': mid,
+        })
+    return posts, 'ok', f'Fetched {len(posts)} Instagram Reel(s) via official Graph API.'
+
+
 def _pull_channel(channel: dict, fetch, channels_data: dict) -> tuple[list[dict], str, str]:
     """Return (posts, status, message) for one channel record."""
     plat = channel['platform']
@@ -641,24 +828,38 @@ def _pull_channel(channel: dict, fetch, channels_data: dict) -> tuple[list[dict]
         return [], 'no_data', f'No public YouTube videos parsed from {url}{rss_note}.'
 
     if plat == 'tiktok':
+        if fetch is _default_fetch:
+            api_res = _pull_tiktok_api(
+                channel.get('handle', ''),
+                profile_path=channel_metrics.DEFAULT_PROFILE if 'profile_path' not in channel else channel['profile_path'],
+                dry_run=bool(channel.get('_dry_run', False)),
+            )
+            if api_res is not None:
+                return api_res
         html = fetch(url)
         posts, status = parse_tiktok_profile_html(html)
         if status == 'gated':
             return [], 'gated', (
                 f'TikTok gated automated access for {url}. '
-                'No bypass attempted; use `channel_sync.py import --platform tiktok --file export.csv`.'
+                'Connect TikTok in Social Accounts (Display API `video.list`) for automatic pulls, '
+                'or use `channel_sync.py import --platform tiktok --file export.csv`.'
             )
         if posts:
             return posts, 'ok', f'Fetched {len(posts)} TikTok post(s).'
         return [], status, f'No public TikTok posts parsed from {url} ({status}).'
 
     if plat == 'instagram':
+        if fetch is _default_fetch:
+            api_res = _pull_instagram_api(channel.get('handle', ''))
+            if api_res is not None:
+                return api_res
         html = fetch(url)
         posts, status = parse_instagram_profile_html(html)
         if status == 'gated':
             return [], 'gated', (
                 f'Instagram login wall encountered for {url}. '
-                'No bypass attempted; use `channel_sync.py import --platform instagram --file export.csv`.'
+                'Connect Instagram in Social Accounts (Graph API `instagram_manage_insights`) for automatic pulls, '
+                'or use `channel_sync.py import --platform instagram --file export.csv`.'
             )
         if posts:
             return posts, 'ok', f'Fetched {len(posts)} Instagram Reel(s).'
@@ -709,7 +910,10 @@ def pull_all(
     for ch in enabled:
         before_cid = ch.get('channel_id', '')
         try:
-            posts, status, msg = _pull_channel(ch, fetch, data)
+            call_ch = {**ch, 'profile_path': profile_path, '_dry_run': dry_run}
+            posts, status, msg = _pull_channel(call_ch, fetch, data)
+            if call_ch.get('channel_id') and call_ch.get('channel_id') != ch.get('channel_id'):
+                ch['channel_id'] = call_ch['channel_id']
         except Exception as exc:
             posts, status, msg = [], 'error', f"{ch['platform']} ({ch['handle']}): {exc}"
         if ch.get('channel_id', '') != before_cid:
@@ -782,7 +986,21 @@ def _import_csv_rows(plat: str, rows: list[dict], series_format: str, profile_pa
         return {'kind': 'empty', 'count': 0}
     headers = {str(k or '').strip().lower() for k in rows[0].keys()}
     has_title = any(a in headers for a in _TITLE_ALIASES)
+    is_followers = ('date' in headers and any(k in headers for k in ('followers', 'total followers', 'follower count')) and not has_title and 'video views' not in headers)
     is_overview = ('date' in headers and 'video views' in headers and not has_title)
+
+    if is_followers:
+        count = 0
+        for row in rows:
+            lr = {str(k or '').strip().lower(): v for k, v in row.items()}
+            d = str(lr.get('date') or '').strip()[:10]
+            if not d:
+                continue
+            val = lr.get('followers') or lr.get('total followers') or lr.get('follower count') or 0
+            f_cnt = _parse_compact_count(val)
+            channel_metrics.log_follower_snapshot(plat, f_cnt, snapshot_date=d, profile_path=profile_path)
+            count += 1
+        return {'kind': 'followers', 'count': count}
 
     if is_overview:
         daily = []

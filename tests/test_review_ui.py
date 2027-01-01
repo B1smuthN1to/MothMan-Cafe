@@ -111,6 +111,34 @@ class BrowserReview(unittest.TestCase):
           .filter(n=>n.clientWidth && n.scrollWidth > n.clientWidth+2).map(n=>[n.id||n.className,n.clientWidth,n.scrollWidth])''')
         self.assertEqual(bad,[])
 
+    def test_t3_runner_settings(self):
+        self.start()
+        dispatch = app.review_studio.dispatch
+        loop = Path.cwd() / 'loop'
+        self.enterContext(patch.object(app.review_studio, '_find_runner_bin', return_value='t3.cmd'))
+        self.enterContext(patch.object(app.review_studio, 'dispatch',
+                                      lambda action, body: dispatch(action, body, loop_dir=loop)))
+        page = self.page()
+        self.tab(page, 'studio')
+        runner = page.locator('#st-omp-runner')
+        runner.select_option('t3')
+        expect(page.locator('[data-t3-stage]')).to_have_count(13)
+        expect(page.locator('#st-omp-model')).to_have_count(0)
+        expect(page.locator('#st-omp-start')).to_have_text('Start T3 Code')
+        page.locator('[data-t3-stage=lead]').select_option('codex/gpt-6.3-astra')
+        script = page.locator('[data-t3-stage=script]')
+        script.select_option('claudeAgent/claude-sonnet-5-6')
+        with page.expect_response('**/api/studio/t3_save') as saved:
+            page.locator('#st-t3-save').click()
+        self.assertTrue(saved.value.ok)
+        page.reload()
+        self.tab(page, 'studio')
+        expect(runner).to_have_value('t3')
+        expect(script).to_have_value('claudeAgent/claude-sonnet-5-6')
+        runner.select_option('omp')
+        expect(page.locator('[data-t3-stage]')).to_have_count(0)
+        expect(page.locator('#st-omp-model')).to_be_visible()
+
     def test_layout_switch_keyboard_touch_and_large_text(self):
         self.start()
         for width in (360,768,1440):
@@ -248,7 +276,7 @@ class BrowserReview(unittest.TestCase):
         seed.locator('[data-open=opening_policy]').select_option('exact')
         expect(p.locator('#seed-line')).to_contain_text('Enter an exact spoken prefix')
         seed.locator('[data-open=opening_prefix]').fill('Check the colored panel,')
-        p.locator('input[placeholder^="e.g."]').fill('then the key.')
+        p.locator('input[placeholder^="What happens"]').fill('then the key.')
         p.get_by_text('+ New Idea Card',exact=True).click()
         expect(p.locator('#card-hook')).to_have_value('Check the colored panel, then the key.')
         p.get_by_text('Save Pitch Changes').click()
@@ -266,10 +294,11 @@ class BrowserReview(unittest.TestCase):
         expect(p.locator('#select-script')).to_be_enabled()
         expect(p.get_by_text('Copy Script Prompt')).to_be_disabled()
         p.locator('select[onchange*="format"]').select_option('series')
-        p.locator('select[onchange*="voice"]').select_option('adam')
-        p.get_by_text('My idea + media research',exact=True).click()
+        p.locator('select[onchange*="\'voice\'"]').select_option('adam')
+        p.locator('summary:has-text("Genres, Media")').click()
+        p.get_by_role('button', name='Hybrid', exact=True).click()
         p.locator('input[placeholder^="Specific games"]').fill('Sample title')
-        p.get_by_text('Use in Agent',exact=True).click()
+        p.get_by_text('Send to Agent',exact=True).click()
         expect(p.locator('#copy-request')).to_be_enabled()
         prompt=p.locator('#preview-text').input_value()
         for field in ('3 parts','voice=adam','Sample title','hybrid','then the key.'):

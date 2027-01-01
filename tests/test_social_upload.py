@@ -159,6 +159,10 @@ class SocialUploadTests(unittest.TestCase):
             self.assertFalse(tt_res2['ok'])
             self.assertTrue(any('max 2200' in e for e in tt_res2['errors']))
 
+            # TikTok chunk planning: single chunk <= 64 MiB, floor division above 64 MiB
+            self.assertEqual(social_upload._tiktok_chunk_plan(30 * 1024 * 1024), (30 * 1024 * 1024, 1))
+            self.assertEqual(social_upload._tiktok_chunk_plan(90 * 1024 * 1024), (8 * 1024 * 1024, 11))
+
     def test_account_storage_secrets_oauth_pkce_refresh_and_probes(self):
         captured = {'token_forms': [], 'probes': []}
 
@@ -276,10 +280,80 @@ class SocialUploadTests(unittest.TestCase):
             tt = social_accounts.save_account({
                 'platform': 'tiktok', 'name': 'TT Primary', 'client_id': 'tt-key', 'access_token': 'tt-tok',
             })
+            tt_oauth = social_accounts.start_oauth(tt['id'], redirect_uri='http://127.0.0.1:8765/oauth/callback/tiktok')
+            tt_qs = parse_qs(urlsplit(tt_oauth['auth_url']).query)
+            tt_chal = tt_qs['code_challenge'][0]
+            self.assertEqual(len(tt_chal), 64)
+            self.assertTrue(all(ch in '0123456789abcdef' for ch in tt_chal))
+            with self.assertRaisesRegex(ValueError, 'invalid_grant: bad verifier'):
+                social_accounts._apply_token_response(
+                    social_accounts._all()[tt['id']],
+                    {'error': 'invalid_grant', 'error_description': 'bad verifier'},
+                )
             tt_probe = social_accounts.test_account(tt['id'], endpoints={'api': base_url})
             self.assertEqual(tt_probe['account']['account_id'], 'tt_open_99')
             self.assertEqual(tt_probe['account']['handle'], '@mothman_tt')
+            found = social_accounts.find_connected_account('tiktok', '@mothman_tt')
+            self.assertIsNotNone(found)
+            self.assertEqual(found[0]['id'], tt['id'])
+            self.assertEqual(found[1]['access_token'], 'tt-tok')
+            self.assertTrue(social_accounts._is_token_expiring('2020-01-01T00:00:00Z'))
+            self.assertFalse(social_accounts._is_token_expiring('2099-01-01T00:00:00Z'))
+            self.assertFalse(social_accounts._is_token_expiring(''))
+            tt_ref = social_accounts.save_account({
+                'platform': 'tiktok', 'name': 'TT Refresh', 'client_id': 'tt-key',
+                'access_token': 'tt-tok-2', 'refresh_token': 'tt-ref-2',
+            })
+            found_ref = social_accounts.find_connected_account('tiktok', 'TT Refresh')
+            self.assertIsNotNone(found_ref)
+            self.assertEqual(found_ref[0]['id'], tt_ref['id'])
             self.assertIn('SELF_ONLY', tt_probe['account']['extra']['creator_info']['privacy_level_options'])
+
+            # Regression: remembered TikTok client_secret survives restart + OAuth + metadata edit
+            tt_vault = social_accounts.save_account({
+                'platform': 'tiktok',
+                'name': 'TT Vault',
+                'client_id': 'tt-vault-key',
+                'client_secret': 'tt-vault-secret',
+                'remember': True,
+            })
+            # Simulate server restart (clears in-memory secrets, leaves vault ref on disk)
+            social_accounts._accounts[tt_vault['id']].secrets = {'access_token': '', 'refresh_token': '', 'client_secret': ''}
+            tv_oauth = social_accounts.start_oauth(tt_vault['id'], redirect_uri='http://127.0.0.1:8765/oauth/callback/tiktok')
+            social_accounts.finish_oauth(
+                'tiktok',
+                state=tv_oauth['state'],
+                code='auth-code-tt',
+                endpoints={'token': f'{base_url}/v2/oauth/token/'},
+            )
+            self.assertEqual(social_accounts.resolve_secrets(tt_vault['id'])['client_secret'], 'tt-vault-secret')
+            # Simulate restart + metadata-only edit
+            social_accounts._accounts[tt_vault['id']].secrets = {'access_token': '', 'refresh_token': '', 'client_secret': ''}
+            social_accounts.save_account({
+                'id': tt_vault['id'],
+                'version': social_accounts.get_account(tt_vault['id'])['version'],
+                'platform': 'tiktok',
+                'name': 'TT Vault',
+                'handle': '@mothman_tt',
+                'client_id': 'tt-vault-key',
+                'remember': True,
+            })
+            sec_after = social_accounts.resolve_secrets(tt_vault['id'])
+            self.assertEqual(sec_after['client_secret'], 'tt-vault-secret')
+            self.assertEqual(sec_after['access_token'], 'oauth-access-authorization_code')
+
+            # Missing client_secret gives clear actionable message before hitting TikTok
+            tt_nosec = social_accounts.save_account({
+                'platform': 'tiktok', 'name': 'TT NoSecret', 'client_id': 'tt-key-2',
+            })
+            ns_oauth = social_accounts.start_oauth(tt_nosec['id'], redirect_uri='http://127.0.0.1:8765/oauth/callback/tiktok')
+            with self.assertRaisesRegex(ValueError, 'TikTok requires a Client Secret'):
+                social_accounts.finish_oauth(
+                    'tiktok',
+                    state=ns_oauth['state'],
+                    code='code-missing-secret',
+                    endpoints={'token': f'{base_url}/v2/oauth/token/'},
+                )
 
     def test_end_to_end_mocked_uploads_and_ticket_binding(self):
         events = []

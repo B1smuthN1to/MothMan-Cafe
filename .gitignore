@@ -7,6 +7,10 @@
 !/requirements.txt
 !/studio.cmd
 !/Open-Review-App.cmd
+!/docs/
+!/docs/index.html
+!/docs/privacy.html
+!/docs/terms.html
 
 !/.agents/
 !/.agents/skills/
@@ -20,12 +24,11 @@
 !/.agents/skills/daily-autonomous-loop/SKILL.md
 !/.agents/skills/lowpoly-analog-horror/
 !/.agents/skills/lowpoly-analog-horror/SKILL.md
-!/.agents/skills/ponytail/
-!/.agents/skills/ponytail/SKILL.md
-!/.agents/skills/ponytail/LICENSE
 !/.agents/skills/directing-craft/
 !/.agents/skills/directing-craft/SKILL.md
 !/.agents/skills/directing-craft/LICENSE
+!/.agents/skills/directing-craft/references/
+!/.agents/skills/directing-craft/references/lookdev-realism-20.md
 !/.agents/skills/roblox-studio-engine/
 !/.agents/skills/roblox-studio-engine/SKILL.md
 !/.agents/skills/roblox-studio-engine/LICENSE
@@ -98,6 +101,7 @@
 !/src/check.py
 !/src/compile_longform.py
 !/src/daily_loop.py
+!/src/creative_guidance.py
 !/src/data_sync.py
 !/src/editor.py
 !/src/eevee_render.py
@@ -146,6 +150,7 @@
 !/tests/test_review_ui.py
 !/tests/review_fixture.py
 !/tests/test_social_upload.py
+!/tests/test_pipeline_upgrades.py
 !/src/roblox_motion.luau
 !/src/roblox_studio_mcp.cmd
 !/src/roblox_studio_mcp.py

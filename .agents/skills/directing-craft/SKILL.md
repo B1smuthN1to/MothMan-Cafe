@@ -56,16 +56,20 @@ Never add unscripted plot events, dialogue, or characters. Put creativity into *
   - One practical light source (porch bulb, bedside lamp, phone glow) carving contrast out of night.
 - **Mysterious:** Show bystanders reacting before showing the object; place a single wrong detail in an otherwise normal room; use pull-back reveals to expose what was above/behind the hero.
 - **Exciting:** Motivated push-ins (20-35% tighter over 2-4s) into decisions, visible countdowns/clocks, brief decaying camera impact shake (`0.3-0.6s`).
+- **Impact beats & slow-motion hits:** For kinetic thriller, action, or comedy-horror turns, briefly slow an impact beat and pair it with a crisp radial force ripple or hit-stop frame before snapping back to full speed.
 - **Warm:** Golden practical lighting, slower eased moves, small physical gestures (shoulder hand, wave, shared table).
 
 ## 5. Block-character acting and phone legibility
 
 - **Readable silhouettes:** Lift solid block arms away from torsos so limbs never melt into the shirt block in front view. Lean torsos `5-15 deg` along intent (forward = focus/threat, back = shock) and tilt heads `10-20 deg`. Keep moving holds (`1-3 deg` drift) instead of frozen statues on tense beats.
 - **Value separation:** Contrast character luminance against the wall behind them (`>= 1.3:1` difference). Use cool moonlight/rim separation on dark coats and dark fur so coal-black silhouettes stay sharp on phone screens.
+- **Hero-vs-background hue separation:** Keep the hero's primary clothing/silhouette hue distinct from dominant hazard or room colors (never put an orange hoodie against orange lava/fire or a black coat against an unlit black wall).
 - **Grade for small phones, not bright desktop monitors (3D Roblox / Blender lighting):** Keep night interiors readable (`mean luma >= 0.15`, key faces `>= 0.35`) with calibrated practical lamps and soft shadows. Never over-drive scene light until character skin washes out into flat gray, and watch compositor glare/color-filter thresholds so bright highlights do not cast a blue glow halo onto characters.
+- **3D look-dev & realism checklist:** When lighting, shading, or dressing native Blender EEVEE sets (wet roads, 2-3% edge bevels, warm/cold split, eye catchlights, kaiju scale, `cell_fracture` destruction), load [references/lookdev-realism-20.md](references/lookdev-realism-20.md).
 - **Keep the most emotional frame unobstructed:** Never cover a character's face, chin, or climax reveal frame with emojis, stickers, badges, or caption bars.
 - **Proof-sheet gate, background render, and style persistence:** Before rendering full video, inspect the storyboard/proof sheet for empty frames, wall obstructions, hidden faces, washed-out skin, dark/black frames, floating actors, overlapping caption bars, and solid-block pose intersections. Run full Blender renders as resumable background processes so interrupted renders pick up from the last completed frame. When the creator gives a repeatable visual fix ("warmer light", "less glare"), save it once to `studio/Roblox Studio/Welcome.md` (`Creative direction`) so future 3D Roblox shorts inherit it.
 - **Consistent VHS / analog EEVEE render budget:** When native Blender EEVEE frames feed `src/vhs_pass.py`, match the fast VHS budget across episodes: `540x960` (portrait) or `960x540` (wide), `taa_render_samples = 5-8` (save `32-48` for high-res design stills), `use_motion_blur = False`, `volumetric_tile_size = '4'`, `volumetric_samples = 96`, `ray_tracing_options.resolution_scale = '2'` (or raytracing off), `use_persistent_data = True`, and PNG `compression = 1`. Reuse approved frames from `motion-tests/` instead of re-rendering them, and pipeline chunked VHS encoding while later frames render.
+- **Multi-variation spatial foley & occlusion:** Generate 2-3 variations of recurring foley (footsteps, knocks, creaks) so loops never sound robotic, and apply FFmpeg stereo pan, room reverb, and low-pass occlusion for off-screen or behind-wall threats.
 
 ## 6. Performance direction and motion continuity
 
@@ -77,3 +81,10 @@ Never use camera moves as a substitute for stiff or frozen character acting. Dir
 - **Motion continuity & cutting on action:** Carry screen direction, velocity, and eyelines cleanly across cuts; cut mid-swing or mid-turn (`cut on action`) rather than cutting from dead stop to dead stop.
 - **Phone-size readability & motivated stillness:** Keep limb arcs clear of the silhouette so movement reads even at tiny phone widths; freeze ONLY on deliberate horror beats (`hold=True` in `.agents/skills/animation-qa/SKILL.md`).
 - **Two-stage visual gate:** **Storyboard approval is not animation approval.** Run short `2-5s` motion previews and `src/motion_qa.py` checks on key actions/climbs/reactions and obtain motion approval before running full captures.
+
+## 7. Blocky R6 Cast Contrast, Kinetic Comedy & Emotional Storytelling Grammar
+
+- **Stylized recurring cast:** When a studio configures a recurring stylized blocky Roblox R6 human cast (beveled limbs, cylindrical head, block hands with zero fingers, swappable 2D expressive faces), follow the run's cast setting. Auto allows fitting actors or fresh roles, on requires the roster, and off requires fresh actors. Keep casting independent of relationships. Stage the actual danger on screen. Only sculpt a creature when the chosen story needs one.
+- **Bright, readable, color-coded sets:** Prefer crisp, well-lit, recognizable rooms and landmarks (signs, posters, props) over dark muddy corridors. For night horror, use deep indigo skies, oversized moons, and motivated warm amber/sodium practicals so silhouettes read immediately on mute.
+- **Kinetic horror-comedy grammar:** For horror-comedy briefs, consider aggressive smash-cuts, sudden face zoom-ins, swappable 2D cartoon/anime faces (deadpan slits, wide panic eyes, anime anger veins), and diegetic POV inserts (smartphone feeds, CCTV `REC` monitors, full-screen countdown text). Pair lethal threats with dry straight-man or cheerfully oblivious reactions.
+- **Emotional shorts:** Choose framing and timing from the approved conflict. Use a countdown only for a visible deadline. Let the payoff determine whether to repeat an earlier line or color cue.

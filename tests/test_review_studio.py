@@ -118,6 +118,7 @@ class ReviewStudioTests(unittest.TestCase):
             st = review_studio.dispatch('channel_remove', {'platform': 'tiktok', 'url': '@ComedyDemo'}, **kw)
             self.assertEqual(len(st['radar']['ideas']), 0)
             self.assertEqual(len(st['radar']['channels']), 0)
+            self.assertEqual(st['radar']['sounds'], [])
             self.assertEqual(len(st['channels']), 1)
 
     def test_episode_payload_caches_audio_check(self):
@@ -171,7 +172,7 @@ class ReviewStudioTests(unittest.TestCase):
             js = resp.read().decode('utf-8')
             self.assertEqual(resp.status, 200)
             self.assertIn('StudioHub', js)
-            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form'):
+            for marker in ('gpt-6.3-astra', 'gpt-6.2-sol', 'claude-sonnet-5-6', 'gemini-4-neon', 'gemini-helium-high', 'st-omp-model-custom', 'st-exp-slider', 'st-presets-form', 'name="renderer"', 'name="recurring_cast"', 'name="gpu_yield_ms"', 'name="render_fps"', 'fit story; fresh if needed', 'st-voice-select', 'st-blue', 'BLUE_ELITE'):
                 self.assertIn(marker, js)
             conn.close()
 
@@ -186,6 +187,8 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('harnesses', data)
             self.assertIn('routing', data)
             self.assertIn('radar', data)
+            self.assertIn('speech_voices', data)
+            self.assertTrue(any(v['label'] == 'Rachel' for v in data['speech_voices'].get('elevenlabs', [])))
             conn.close()
         finally:
             server.shutdown()
@@ -226,7 +229,8 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertIn('No continuous narrator', rich[key])
             self.assertIn('no_score', rich[key])
             self.assertIn('eevee_vhs', rich[key])
-            self.assertIn('8 distinct scripts and 8 lightweight storyboards', rich[key])
+            self.assertIn('draft 8 distinct text-only scripts', rich[key])
+            self.assertIn('Screenplay Judge', rich[key])
             self.assertIn('81+/100', rich[key])
             self.assertIn('test_pipeline.py', rich[key])
             self.assertIn('daily_loop.py gate', rich[key])
@@ -237,27 +241,110 @@ class ReviewStudioTests(unittest.TestCase):
             self.assertNotIn('without approving, rendering or publishing', rich[key])
             self.assertEqual(rich['seed'], 'Found footage from the trestle.')
 
+    def test_stale_watchdog_and_scorecard_and_disabled_skills_prompt(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            act_path = root / 'activity.json'
+            act_path.write_text(json.dumps({
+                'version': 1,
+                'harnesses': {
+                    'Claude': {
+                        'stage': 'animation_qa',
+                        'status': 'running',
+                        'episode': 'ep-1',
+                        'tier': 'balanced',
+                        'note': 'Old run',
+                        'updated_at': '2020-01-01T00:00:00Z',
+                    }
+                },
+            }), encoding='utf-8')
+            snap = review_studio._harness_snapshot(act_path, stale_minutes=20)
+            claude = next(h for h in snap if h['harness'] == 'Claude')
+            self.assertEqual(claude['status'], 'stale')
+            self.assertTrue(claude['stale'])
+
+            metrics_path = root / 'run-metrics.jsonl'
+            metrics_path.write_text('\n'.join([
+                json.dumps({'model': 'claude-opus-5-6', 'thinking': 'medium', 'ok': True, 'circuit_breaker': False, 'retake_counts': {}}),
+                json.dumps({'model': 'claude-opus-5-6', 'thinking': 'medium', 'ok': False, 'circuit_breaker': True, 'retake_counts': {'motion': 3}}),
+                json.dumps({'model': 'claude-sonnet-5-6', 'thinking': 'low', 'ok': True, 'circuit_breaker': False, 'retake_counts': {}}),
+            ]) + '\n', encoding='utf-8')
+            card = review_studio.build_scorecard(metrics_path)
+            self.assertEqual(card[0]['model'], 'claude-sonnet-5-6')
+            self.assertEqual(card[0]['pass_rate_pct'], 100.0)
+            opus = next(r for r in card if r['model'] == 'claude-opus-5-6')
+            self.assertEqual(opus['runs'], 2)
+            self.assertEqual(opus['circuit_breakers'], 1)
+            self.assertEqual(opus['avg_retakes'], 1.5)
+
+            prompt = review_studio.build_stage_prompt('model_rig', episode_id='ep-1', routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertIn('Disabled skills (do NOT load or use):', prompt['text'])
+            self.assertIn('roblox-studio-engine', prompt['text'])
+            self.assertIn('selected model / medium', prompt['text'])
+            self.assertNotIn('claude-opus', prompt['text'].lower())
+
+            # Up-and-coming 10k+ radar helpers deduplicate and update followers/views in place
+            radar_path = root / 'viral-radar.json'
+            c1 = review_studio.add_radar_channel('tiktok', '@risinghorror', niche='horror', followers='28K', why_viral='Fast mute hook', radar_path=radar_path, channels_path=root / 'ch.json')
+            c2 = review_studio.add_radar_channel('tiktok', 'risinghorror', niche='horror', followers='42K', why_viral='Tighter twists', radar_path=radar_path, channels_path=root / 'ch.json')
+            self.assertEqual(c1['id'], c2['id'])
+            self.assertEqual(c2['followers'], '42K')
+            self.assertEqual(len(review_studio._load_radar(radar_path)['channels']), 1)
+            i1 = review_studio.add_radar_idea(
+                'tiktok', 'Wrong Elevator Floor', niche='horror', views_note='180K',
+                story_engine='Domestic betrayal loop', comment_bait='Debate on floor 4 clue',
+                radar_path=radar_path, channels_path=root / 'ch.json',
+            )
+            i2 = review_studio.add_radar_idea(
+                'tiktok', 'wrong elevator floor', niche='horror', views_note='340K',
+                sound='Test Track - Artist', comment_bait='Part 2 cliffhanger',
+                radar_path=radar_path, channels_path=root / 'ch.json',
+            )
+            self.assertEqual(i1['id'], i2['id'])
+            self.assertEqual(i2['views_note'], '340K')
+            self.assertEqual(i2['story_engine'], 'Domestic betrayal loop')
+            self.assertEqual(i2['comment_bait'], 'Part 2 cliffhanger')
+            self.assertEqual(len(review_studio._load_radar(radar_path)['ideas']), 1)
+            rp = review_studio.build_stage_prompt('radar_research', niche='horror', routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertIn('10k+', rp['text'])
+            self.assertIn('add-radar-channel', rp['text'])
+            self.assertIn('--story-engine', rp['text'])
+            self.assertIn('--comment-bait', rp['text'])
+            self.assertIn('prose_doctor', review_studio.DEFAULT_ROUTING)
+            self.assertEqual(review_studio.DEFAULT_ROUTING['prose_doctor']['tier'], 'heavy')
+            self.assertEqual(review_studio.DEFAULT_ROUTING['render_critic']['tier'], 'balanced')
+            dp = review_studio.build_stage_prompt('prose_doctor', niche='horror', idea=i2, routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertEqual(dp['tier'], 'heavy')
+            self.assertIn('prompt-prose-doctor', dp['text'])
+            self.assertIn('Domestic betrayal loop', dp['text'])
+            self.assertIn('Part 2 cliffhanger', dp['text'])
+            mp = review_studio.build_stage_prompt('model_rig', niche='horror', routing_path=root / 'routing.json', loop_dir=root / 'loop')
+            self.assertIn('creature-foundry', mp['text'])
+            self.assertIn('Toy vs. Terror', mp['text'])
+
     def test_skills_one_click_toggle(self):
         with TemporaryDirectory() as tmp:
             presets_file = Path(tmp) / 'presets.json'
             with mock.patch.object(review_skills, 'PRESETS', presets_file):
                 listed = review_skills.dispatch('list', {})
                 target = next(s for s in listed['skills'] if s['id'] == 'roblox-studio-engine')
-                self.assertTrue(target['enabled'])
+                self.assertFalse(target['enabled'])
+                self.assertIn('roblox-studio-engine', review_skills.disabled_skill_ids(presets_file))
+                self.assertIn('roblox-rigging', review_skills.disabled_skill_ids(presets_file))
 
-                off = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
-                updated = next(s for s in off['skills'] if s['id'] == 'roblox-studio-engine')
-                self.assertFalse(updated['enabled'])
-                with self.assertRaises(ValueError):
-                    review_skills.get('roblox-studio-engine')
+                on = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
+                updated = next(s for s in on['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertTrue(updated['enabled'])
+                self.assertTrue(review_skills.get('roblox-studio-engine')['enabled'])
 
                 with self.assertRaises(ValueError):
                     review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': listed['revision']})
 
-                on = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': off['revision']})
-                restored = next(s for s in on['skills'] if s['id'] == 'roblox-studio-engine')
-                self.assertTrue(restored['enabled'])
-                self.assertTrue(review_skills.get('roblox-studio-engine')['enabled'])
+                off = review_skills.dispatch('toggle', {'id': 'roblox-studio-engine', 'revision': on['revision']})
+                restored = next(s for s in off['skills'] if s['id'] == 'roblox-studio-engine')
+                self.assertFalse(restored['enabled'])
+                with self.assertRaises(ValueError):
+                    review_skills.get('roblox-studio-engine')
 
     def test_loop_run_now_and_schedule_state(self):
         with TemporaryDirectory() as tmp:
@@ -283,8 +370,16 @@ class ReviewStudioTests(unittest.TestCase):
 <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
   <entry><yt:videoId>v1</yt:videoId><title>Pier Signal</title><link rel="alternate" href="https://www.youtube.com/shorts/v1"/><published>2026-12-29T08:00:00+00:00</published><media:group><media:community><media:statistics views="9900"/></media:community></media:group></entry>
 </feed>'''
-            res = review_studio.dispatch('loop_run_now', {'skip_pull': False}, fetcher=lambda _u: rss, **kw)
+            res = review_studio.dispatch(
+                'loop_run_now',
+                {'skip_pull': False, 'idea_seed': 'Haunted vending machine charges memories.'},
+                fetcher=lambda _u: rss,
+                **kw,
+            )
             self.assertIn('Daily Autonomous Production Prompt', res['prompt'])
+            self.assertIn('Creator Idea & Notes (PRIORITY SEED)', res['prompt'])
+            self.assertIn('Haunted vending machine charges memories.', res['prompt'])
+            self.assertEqual(res['state']['schedule']['presets']['idea_seed'], 'Haunted vending machine charges memories.')
             ch = res['state']['channels'][0]
             self.assertEqual(ch['last_status'], 'ok')
             self.assertEqual(ch['last_count'], 1)
@@ -343,6 +438,70 @@ class ReviewStudioTests(unittest.TestCase):
         env2 = review_studio._user_env(with_home)
         self.assertEqual(env2['HOME'], r'C:\Users\custom-home')
 
+    def test_t3_team_launch_and_completion(self):
+        team = {'lead': 'codex/gpt-6.3-astra', 'script': 'claudeAgent/claude-sonnet-5-6',
+                'render_critic': 'antigravity/gemini-4-neon', 'backup_script': 'codex/gpt-6.2-sol'}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kw = dict(loop_dir=root, activity_path=root / 'activity.json',
+                      channels_path=root / 'channels.json', profile_path=root / 'profile.json',
+                      history_path=root / 'history.jsonl', pipeline_dir=root / 'pipeline',
+                      radar_path=root / 'radar.json', routing_path=root / 'routing.json',
+                      handoff_path=root / 'handoff.json')
+            proc = mock.Mock(pid=991)
+            proc.poll.return_value = None
+            calls = []
+
+            def launch(cmd, **opts):
+                calls.append((cmd, opts['stdin'].read().decode(), opts['env']))
+                return proc
+
+            with mock.patch.object(review_studio, '_find_runner_bin', return_value='t3.cmd'), \
+                 mock.patch.multiple(review_studio, _OMP_PROC=None, _OMP_LOG_FH=None, _OMP_LAST_EXIT=None,
+                                     _OMP_RUNNER='omp', _OMP_MODEL='auto', _OMP_MODE='console',
+                                     _OMP_THINKING='medium', _T3_ACTIVITY=kw['activity_path']):
+                for invalid in ['model', 'codex/--x & echo bad', 'codex/model%PATH%', 'x/a\nb']:
+                    with self.assertRaises(ValueError):
+                        review_studio.dispatch('t3_save', {'t3_team': {'lead': invalid}}, **kw)
+                state = review_studio.dispatch('t3_save', {'t3_team': team}, **kw)
+                self.assertEqual(state['schedule']['omp_runner'], 't3')
+                self.assertEqual(state['schedule']['t3_team'], team)
+                self.assertFalse(state['schedule']['auto_next_on_approve'])
+                res = review_studio.dispatch('omp_start', {
+                    'runner': 't3', 'skip_pull': True, '_popen': launch, 'auto_next_on_approve': True,
+                }, **kw)
+                self.assertTrue(res['omp']['running'])
+                cmd, message, env = calls[0]
+                self.assertEqual(cmd, ['t3.cmd', 'thread', 'start', '--wait', '--json', '--title',
+                                       'Studio production', '--provider', 'codex', '--model',
+                                       'gpt-6.3-astra', '.', '-'])
+                self.assertIn('Daily Autonomous Production Prompt', message)
+                self.assertNotIn('Per-stage model/effort routing:', message)
+                self.assertIn('delegate_task', message)
+                self.assertIn(team['script'], message)
+                self.assertIn(team['render_critic'], message)
+                self.assertIn(f"backup: {team['backup_script']}", message)
+                self.assertIn('inherit lead', message)
+                self.assertIn(env['STUDIO_FPS'], message)
+                with self.assertRaisesRegex(ValueError, 'T3 Code'):
+                    review_studio.dispatch('omp_stop', {}, **kw)
+                proc.poll.return_value = 2
+                self.assertEqual(review_studio.dispatch('omp_log', {}, **kw)['omp']['exit_code'], 2)
+                activity = json.loads(kw['activity_path'].read_text())['harnesses']
+                self.assertEqual(activity['T3 Code']['status'], 'waiting')
+                proc.poll.return_value = 0
+                res = review_studio.maybe_auto_start_next(popen=launch, **{
+                    k: kw[k] for k in ('loop_dir', 'channels_path', 'profile_path', 'history_path', 'activity_path')
+                })
+                self.assertTrue(res['triggered'])
+                self.assertEqual(calls[1][0], cmd)
+                self.assertIn(team['script'], calls[1][1])
+                review_studio.dispatch('omp_start', {
+                    'runner': 't3', 't3_team': {}, 'skip_pull': True, '_popen': launch,
+                }, **kw)
+                self.assertNotIn('--provider', calls[2][0])
+                self.assertNotIn('--model', calls[2][0])
+
     def test_omp_start_log_stop_lifecycle(self):
         class FakeProc:
             def __init__(self, cmd, **kwargs):
@@ -390,15 +549,14 @@ class ReviewStudioTests(unittest.TestCase):
                 mock.patch('review_studio.shutil.which', return_value='C:/bin/omp.exe'),
                 mock.patch.dict('review_studio.os.environ', fake_env, clear=False),
             ):
-                # Default console launch (opus 5.6, medium thinking, real user env)
+                # Default console launch ('auto' lets the harness use its own configured model)
                 res = review_studio.dispatch('omp_start', {'skip_pull': True, '_popen': fake_popen}, **kw)
                 self.assertTrue(res['omp']['running'])
                 self.assertEqual(res['omp']['pid'], 42424)
-                self.assertEqual(res['omp']['model'], 'claude-opus-5-6')
+                self.assertEqual(res['omp']['model'], 'auto')
                 self.assertEqual(res['omp']['thinking'], 'medium')
                 p0 = captured[0]
-                self.assertIn('--model', p0.cmd)
-                self.assertIn('claude-opus-5-6', p0.cmd)
+                self.assertNotIn('--model', p0.cmd)
                 self.assertIn('--thinking', p0.cmd)
                 self.assertIn('medium', p0.cmd)
                 self.assertIn('--prewalk', p0.cmd)
@@ -412,7 +570,7 @@ class ReviewStudioTests(unittest.TestCase):
                     self.assertEqual(res['omp']['log_tail'], '')
                 omp_h = next(h for h in res['state']['harnesses'] if h['harness'] == 'OMP')
                 self.assertEqual(omp_h['status'], 'running')
-                self.assertIn('claude-opus-5-6', omp_h['note'])
+                self.assertIn('auto', omp_h['note'])
                 self.assertIn('medium', omp_h['note'])
 
                 with self.assertRaisesRegex(ValueError, 'already running'):
@@ -557,6 +715,7 @@ class ReviewStudioTests(unittest.TestCase):
                 pre_res = review_studio.dispatch('auto_presets', {
                     'presets': {
                         'style': 'roblox',
+                        'renderer': 'eevee',
                         'voice_source': 'elevenlabs',
                         'voice': 'auto',
                         'cast_mode': 'dialogue',
@@ -565,10 +724,91 @@ class ReviewStudioTests(unittest.TestCase):
                     },
                 }, **kw)
                 self.assertEqual(pre_res['presets']['voice_source'], 'elevenlabs')
+                self.assertEqual(pre_res['presets']['renderer'], 'eevee')
                 self.assertEqual(pre_res['presets']['cast_mode'], 'dialogue')
                 self.assertEqual(pre_res['state']['schedule']['presets']['direction_note'], 'snappy pacing')
             review_studio._OMP_PROC = None
             review_studio._OMP_LOG_FH = None
+
+    def test_detect_runners_and_codex_freehand_launch(self):
+        class FakeProc:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.kwargs = kwargs
+                self.pid = 51515
+                self._rc = None
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+        launched = []
+
+        def fake_popen(cmd, **kwargs):
+            p = FakeProc(cmd, **kwargs)
+            launched.append(p)
+            return p
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prompt_file = root / 'loop' / 'agent-prompt.md'
+            prompt_file.parent.mkdir(parents=True, exist_ok=True)
+            prompt_file.write_text('# Test Prompt\nRun automation.', encoding='utf-8')
+            kw = dict(
+                channels_path=root / 'channels.json',
+                profile_path=root / 'profile.json',
+                history_path=root / 'history.jsonl',
+                loop_dir=root / 'loop',
+                radar_path=root / 'radar.json',
+                activity_path=root / 'activity.json',
+                routing_path=root / 'routing.json',
+                handoff_path=root / 'handoff.json',
+                pipeline_dir=root / 'test-pipeline',
+            )
+            fake_bins = {'omp': r'C:\bin\omp.exe', 'codex': r'C:\bin\codex.cmd', 'freehand': r'C:\bin\Freehand.exe', 't3': r'C:\bin\t3.cmd'}
+            with mock.patch.object(review_studio, '_find_runner_bin', side_effect=lambda r: fake_bins.get(r)):
+                runners = review_studio.detect_installed_runners()
+                ids = [r['id'] for r in runners]
+                self.assertEqual(ids, ['omp', 'codex', 'freehand', 't3'])
+                self.assertTrue(all(r['installed'] for r in runners))
+
+                # Freehand GUI launch returns prompt and does not lock _OMP_PROC
+                review_studio._OMP_PROC = None
+                fh_res = review_studio.dispatch(
+                    'omp_start',
+                    {'runner': 'freehand', 'model': 'gpt-6.3-astra', 'skip_pull': True, '_popen': fake_popen},
+                    **kw,
+                )
+                self.assertEqual(fh_res['omp']['runner'], 'freehand')
+                self.assertEqual(fh_res['omp']['mode'], 'gui')
+                self.assertIn('Daily Autonomous Production Prompt', fh_res['prompt'])
+                self.assertEqual(launched[-1].cmd, [r'C:\bin\Freehand.exe'])
+                self.assertIsNone(review_studio._OMP_PROC)
+
+                # Codex CLI launch passes -m gpt-6.3-astra and tracks runner='codex'
+                codex_info = review_studio.start_omp(
+                    prompt_file,
+                    runner='codex',
+                    model='gpt-6.3-astra',
+                    thinking='high',
+                    gpu_yield_ms='120',
+                    render_fps='24',
+                    new_console=False,
+                    log_path=root / 'loop' / 'omp-run.log',
+                    activity_path=root / 'activity.json',
+                    popen=fake_popen,
+                )
+                self.assertEqual(codex_info['runner'], 'codex')
+                self.assertEqual(launched[-1].cmd[:3], [r'C:\bin\codex.cmd', '-m', 'gpt-6.3-astra'])
+                self.assertEqual(launched[-1].kwargs['env']['STUDIO_EEVEE_FRAME_SLEEP_MS'], '120')
+                self.assertEqual(launched[-1].kwargs['env']['STUDIO_FPS'], '24')
+                with mock.patch('review_studio.subprocess.run'):
+                    review_studio.stop_omp(log_path=root / 'loop' / 'omp-run.log', activity_path=root / 'activity.json')
+            review_studio._OMP_PROC = None
+            review_studio._OMP_LOG_FH = None
+            review_studio._OMP_RUNNER = review_studio.DEFAULT_OMP_RUNNER
 
 
 if __name__ == '__main__':

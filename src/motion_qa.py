@@ -6,7 +6,95 @@ import math
 from pathlib import Path
 import sys
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+
+def _sobel_edge_density(gray_arr: np.ndarray) -> float:
+    """Compute fraction of strong Sobel edge pixels using pure NumPy."""
+    if gray_arr.shape[0] < 4 or gray_arr.shape[1] < 4:
+        return 0.0
+    g = gray_arr.astype(np.float32)
+    gx = (
+        -g[:-2, :-2] + g[:-2, 2:]
+        - 2.0 * g[1:-1, :-2] + 2.0 * g[1:-1, 2:]
+        - g[2:, :-2] + g[2:, 2:]
+    )
+    gy = (
+        -g[:-2, :-2] - 2.0 * g[:-2, 1:-1] - g[:-2, 2:]
+        + g[2:, :-2] + 2.0 * g[2:, 1:-1] + g[2:, 2:]
+    )
+    mag = np.hypot(gx, gy)
+    return float(np.mean(mag >= 48.0))
+
+
+def _estimate_shift_xy(prev_gray: np.ndarray, cur_gray: np.ndarray) -> tuple[float, float]:
+    """Estimate frame-to-frame (dx, dy) translation via FFT phase correlation (pure NumPy)."""
+    f0 = np.fft.fft2(prev_gray - float(prev_gray.mean()))
+    f1 = np.fft.fft2(cur_gray - float(cur_gray.mean()))
+    cross = f0 * np.conj(f1)
+    denom = np.abs(cross)
+    denom[denom < 1e-6] = 1e-6
+    corr = np.fft.ifft2(cross / denom).real
+    h, w = corr.shape
+    py, px = np.unravel_index(int(np.argmax(corr)), corr.shape)
+    dy = float(py if py <= h // 2 else py - h)
+    dx = float(px if px <= w // 2 else px - w)
+    return dx, dy
+
+
+def analyze_silhouette(image_path: Path) -> dict:
+    """Check a model turnaround or Frame-1 hook still for darkness, clipping, and readable silhouette."""
+    im = Image.open(image_path).convert('L')
+    arr = np.asarray(im, dtype=np.float32)
+    h, w = arr.shape
+    mean_luma = float(arr.mean())
+    pitch_black_pct = float(np.mean(arr < 14.0))
+    clipped_white_pct = float(np.mean(arr > 246.0))
+    y0, y1 = int(h * 0.18), max(int(h * 0.18) + 4, int(h * 0.82))
+    x0, x1 = int(w * 0.18), max(int(w * 0.18) + 4, int(w * 0.82))
+    center = arr[y0:y1, x0:x1]
+    border_mask = np.ones((h, w), dtype=bool)
+    border_mask[y0:y1, x0:x1] = False
+    center_luma = float(center.mean())
+    border_luma = float(arr[border_mask].mean()) if np.any(border_mask) else mean_luma
+    contrast_delta = abs(center_luma - border_luma)
+    edge_density = _sobel_edge_density(center)
+
+    findings: list[dict] = []
+    if mean_luma < 16.0 or pitch_black_pct > 0.72:
+        findings.append({
+            'severity': 'error',
+            'kind': 'pitch_black_still',
+            'detail': f'mean_luma={mean_luma:.1f}, pitch_black={pitch_black_pct * 100:.1f}%',
+        })
+    elif edge_density < 0.015 and contrast_delta < 8.0:
+        findings.append({
+            'severity': 'error',
+            'kind': 'weak_silhouette',
+            'detail': f'edge_density={edge_density:.4f}, contrast_delta={contrast_delta:.1f}',
+        })
+    if clipped_white_pct > 0.08:
+        findings.append({
+            'severity': 'warn',
+            'kind': 'clipped_white_blowout',
+            'detail': f'clipped_white={clipped_white_pct * 100:.1f}%',
+        })
+    errors = sum(1 for f in findings if f['severity'] == 'error')
+    return {
+        'ok': errors == 0,
+        'path': str(image_path),
+        'mean_luma': round(mean_luma, 1),
+        'center_luma': round(center_luma, 1),
+        'border_luma': round(border_luma, 1),
+        'contrast_delta': round(contrast_delta, 1),
+        'edge_density': round(edge_density, 4),
+        'pitch_black_pct': round(pitch_black_pct, 4),
+        'clipped_white_pct': round(clipped_white_pct, 4),
+        'error_count': errors,
+        'warning_count': len(findings) - errors,
+        'findings': findings,
+    }
 
 
 def _dist(a: list[float], b: list[float]) -> float:
@@ -174,6 +262,29 @@ def analyze_frames(frames_dir: Path, *, strip_out: Path | None = None) -> dict:
         if abs(lumas[i] - nbr) > 42.0:
             findings.append({'severity': 'error', 'kind': 'single_frame_flash', 'frame': paths[i].name, 'detail': f'Luma {lumas[i]:.1f} spikes against neighbors {nbr:.1f}'})
 
+    # Detect unintended high-frequency camera jitter via pure-NumPy phase correlation
+    if len(imgs) >= 4:
+        grays = [np.asarray(im.convert('L').resize((128, 128)), dtype=np.float32) for im in imgs]
+        shifts = [_estimate_shift_xy(grays[i - 1], grays[i]) for i in range(1, len(grays))]
+        reversals = 0
+        for i in range(1, len(shifts)):
+            dx0, dy0 = shifts[i - 1]
+            dx1, dy1 = shifts[i]
+            jitter_x = (dx0 * dx1 < 0) and abs(dx0) >= 1.5 and abs(dx1) >= 1.5
+            jitter_y = (dy0 * dy1 < 0) and abs(dy0) >= 1.5 and abs(dy1) >= 1.5
+            if jitter_x or jitter_y:
+                reversals += 1
+                if reversals >= 3:
+                    findings.append({
+                        'severity': 'warn',
+                        'kind': 'camera_jitter',
+                        'frame': paths[i + 1].name,
+                        'detail': f'Alternating camera shift spike ({dx1:.1f}, {dy1:.1f}px) over {reversals} steps',
+                    })
+                    reversals = 0
+            else:
+                reversals = 0
+
     strip_saved = None
     if strip_out is not None:
         pick = [imgs[round(i * (len(imgs) - 1) / max(1, min(7, len(imgs) - 1)))] for i in range(min(8, len(imgs)))]
@@ -204,13 +315,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--telemetry', type=Path, help='JSON telemetry file exported by motion.py or roblox_motion.luau')
     parser.add_argument('--frames-dir', type=Path, help='Folder of sequential PNG/JPG preview frames')
+    parser.add_argument('--silhouette', type=Path, action='append', default=[], help='Model/Frame-1 still image for readability and silhouette gate')
     parser.add_argument('--strip-out', type=Path, help='Optional output contact sheet path for --frames-dir')
     parser.add_argument('--report-out', type=Path, help='Optional JSON report output path')
     parser.add_argument('--strict-warnings', action='store_true', help='Fail non-zero on warnings too')
     args = parser.parse_args(argv)
 
-    if not args.telemetry and not args.frames_dir:
-        parser.error('Pass at least one of --telemetry or --frames-dir')
+    if not args.telemetry and not args.frames_dir and not args.silhouette:
+        parser.error('Pass at least one of --telemetry, --frames-dir, or --silhouette')
 
     report: dict = {'ok': True}
     if args.telemetry:
@@ -229,6 +341,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FRAMES [{args.frames_dir}]: {f_rep['frame_count']} frames | errors={f_rep.get('error_count', 0)} warnings={f_rep.get('warning_count', 0)}")
         for f in f_rep['findings']:
             print(f"  [{f['severity'].upper()}] {f.get('frame', '')} {f['kind']}: {f['detail']}")
+
+    if args.silhouette:
+        s_reps = [analyze_silhouette(p) for p in args.silhouette]
+        report['silhouettes'] = s_reps
+        for sr in s_reps:
+            report['ok'] = report['ok'] and sr['ok']
+            print(f"SILHOUETTE [{sr['path']}]: ok={sr['ok']} | luma={sr['mean_luma']} contrast={sr['contrast_delta']} edges={sr['edge_density']}")
+            for f in sr['findings']:
+                print(f"  [{f['severity'].upper()}] {f['kind']}: {f['detail']}")
 
     if args.report_out:
         args.report_out.parent.mkdir(parents=True, exist_ok=True)

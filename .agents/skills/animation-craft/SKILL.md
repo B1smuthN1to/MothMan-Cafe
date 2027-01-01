@@ -34,7 +34,19 @@ Apply traditional animation principles to rigid Roblox-style limbs without break
 - **Three.js (`src/three_engine/avatars.js` + `src/three_engine/motion.js`):** Call `poseAvatar(avatar, pose)` every frame from `direct(t, ctx)`. Avatars have waist-pivoted `torso`, `head`, two-segment arms and legs (`l_arm`/`l_elbow`, `l_leg`/`l_knee`), `hip_y`, and flush CanvasTexture faces. Build acting from `keyframes()` (velocity-continuous splines, `hold` for contacts) or the ready clips (`knock`, `tapGlass`, `rubEyes`, `sleepwalk`, `walkCycle`, `pointAt`, `wave`, `nervousIdle`, `whisperLean`, `creepTilt`, `coverMouth`, `flinch`, `crouch`), then layer `breath()` or `tremble()` with `addPose`/`mergeDelta` so nobody freezes. Plan contacts with `handWorld()` (for example, solve where a hand lands before placing the other character).
 - **Roblox R6 (`src/roblox_motion.luau`):** Pose `RootJoint`, `Neck`, `Left/Right Shoulder`, and `Left/Right Hip` around rest `C0` (`StarterPlayer.AvatarJointUpgrade = Disabled`). Use upper-body torso pitch (`4-18 deg`) and arm angle separation to express weight since R6 lacks elbows/knees.
 - **Roblox R15 / Custom Motor6D rigs:** Add elbow/knee bend on lifting, running, and crawling beats; blend `Motor6D.Transform` cleanly in Play mode or `baseC0 * offset` in Edit mode.
+- **Blender IK foot-locking & secondary spring motion:** Use IK constraints with realistic joint limits so planted feet lock cleanly to floors and stairs without ice-sliding, and drive tails, capes, hair, or antennae with damped-track or spring secondary follow-through.
 
 ## 3. Concrete timing recipes
 
 Read [references/recipes.md](references/recipes.md) for exact 30 fps frame counts, key poses, easings, and contact rules across all 14 standard story actions (walk, run, sit/stand, turn, reach, door, carry, phone, lamp switch, look back/up, wake up, fear/shock/relief, stumble/fall, physical contact).
+
+## Reference motion breakdown checklist
+
+When studying a reference clip solely for movement mechanics (never copying plot or copyrighted choreography), isolate the specific beat (`t0` -> `t1`, 30 fps frames) and record a compact row in `studio/Roblox Studio/qa/<slug>-motion-ref.md`:
+
+```text
+beat | duration (frames @ 30fps) | origin joint | planted contacts | weight shift | key easing & lag | original adaptation
+```
+
+- **Four mechanical phases:** anticipation frames opposite the action, core action origin joint + limb arc, planted contacts + pelvis weight transfer, and follow-through/lag (`2-5f`) + landing hold.
+- **Horror timing & creatures:** measure stillness duration before/after turns, asymmetric stops vs fast recoils (`ease_in_expo`), footfall order, spine roll/compression, and head-lock stabilization.

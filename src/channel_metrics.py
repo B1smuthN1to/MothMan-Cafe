@@ -171,6 +171,114 @@ def analyze_platform(posts: list[dict], platform: str, *, window: int = 20) -> d
     }
 
 
+def log_follower_snapshot(
+    platform: str,
+    followers: int,
+    *,
+    snapshot_date: str = '',
+    likes_total: int = 0,
+    video_count: int = 0,
+    profile_path: Path = DEFAULT_PROFILE,
+) -> dict:
+    """Upsert a daily follower count snapshot for a platform in work/channel-profile.json."""
+    plat = platform.strip().lower()
+    if plat not in VALID_PLATFORMS:
+        raise ValueError(f'Unsupported platform {platform!r}; choose from {", ".join(VALID_PLATFORMS)}')
+    day = (snapshot_date or date.today().isoformat()).strip()[:10]
+    data = load_profile(profile_path)
+    hist_map = data.get('follower_history')
+    if not isinstance(hist_map, dict):
+        hist_map = {}
+    rows = list(hist_map.get(plat) or [])
+    entry = {
+        'date': day,
+        'followers': max(0, int(followers)),
+        'likes_total': max(0, int(likes_total)),
+        'video_count': max(0, int(video_count)),
+        'updated_at': _now_iso(),
+    }
+    replaced = False
+    for i, row in enumerate(rows):
+        if str(row.get('date') or '')[:10] == day:
+            # Preserve non-zero likes/video_count if a CSV row omits them
+            if not entry['likes_total'] and row.get('likes_total'):
+                entry['likes_total'] = int(row['likes_total'])
+            if not entry['video_count'] and row.get('video_count'):
+                entry['video_count'] = int(row['video_count'])
+            rows[i] = entry
+            replaced = True
+            break
+    if not replaced:
+        rows.append(entry)
+    rows.sort(key=lambda r: str(r.get('date') or ''))
+    hist_map[plat] = rows[-365:]
+    data['follower_history'] = hist_map
+    save_profile(data, profile_path)
+    return entry
+
+
+def summarize_followers(data: dict) -> dict:
+    """Compute current followers, net daily, 7-day net, and 30-day net per platform."""
+    hist_map = data.get('follower_history')
+    if not isinstance(hist_map, dict):
+        return {}
+    out: dict = {}
+    for plat, raw_rows in hist_map.items():
+        if not isinstance(raw_rows, list) or not raw_rows:
+            continue
+        rows = sorted(
+            [r for r in raw_rows if isinstance(r, dict) and r.get('date')],
+            key=lambda r: str(r.get('date') or ''),
+        )
+        if not rows:
+            continue
+        history = []
+        prev_val = None
+        for r in rows:
+            cur_val = int(r.get('followers', 0))
+            net = (cur_val - prev_val) if prev_val is not None else 0
+            history.append({'date': str(r.get('date'))[:10], 'followers': cur_val, 'net': net})
+            prev_val = cur_val
+        latest = rows[-1]
+        cur_f = int(latest.get('followers', 0))
+        net_daily = (cur_f - int(rows[-2].get('followers', cur_f))) if len(rows) >= 2 else 0
+        try:
+            latest_dt = date.fromisoformat(str(latest.get('date'))[:10])
+        except ValueError:
+            latest_dt = date.today()
+
+        def _delta_by_index(days: int) -> int:
+            if len(rows) < 2:
+                return 0
+            try:
+                cutoff_ord = latest_dt.toordinal() - days
+            except Exception:
+                return cur_f - int(rows[0].get('followers', cur_f))
+            ref = rows[0]
+            for r in rows:
+                try:
+                    if date.fromisoformat(str(r.get('date'))[:10]).toordinal() <= cutoff_ord:
+                        ref = r
+                    else:
+                        break
+                except ValueError:
+                    continue
+            return cur_f - int(ref.get('followers', cur_f))
+
+        out[plat] = {
+            'current': cur_f,
+            'net_daily': net_daily,
+            'net_7d': _delta_by_index(7),
+            'net_30d': _delta_by_index(30),
+            'likes_total': int(latest.get('likes_total', 0)),
+            'video_count': int(latest.get('video_count', 0)),
+            'updated_at': str(latest.get('updated_at') or ''),
+            'days_tracked': len(rows),
+            'history': list(reversed(history[-14:])),
+        }
+    return out
+
+
 def generate_report(data: dict, *, platform: str = 'all', window: int = 20) -> dict:
     posts = list(data.get('posts') or [])
     targets = VALID_PLATFORMS if platform == 'all' else (platform,)
@@ -183,6 +291,7 @@ def generate_report(data: dict, *, platform: str = 'all', window: int = 20) -> d
         'window': window,
         'total_logged': len(posts),
         'platforms': platforms,
+        'followers': summarize_followers(data),
         'ypp_note': (
             'Feb 1, 2027 YPP reminder: new channels need 8,000 watch hours (long-form) or 20M Shorts views (90d), '
             'and existing channels need 10M Shorts views / 90d to retain Shorts ad revenue; 8+ min 16:9 YouTube '

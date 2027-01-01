@@ -40,6 +40,7 @@ PLATFORM_HOSTS = {
         'allowed_hosts': ('graph.facebook.com', 'rupload.facebook.com'),
         'default_scopes': (
             'instagram_basic',
+            'instagram_manage_insights',
             'instagram_content_publish',
             'pages_show_list',
         ),
@@ -52,6 +53,7 @@ PLATFORM_HOSTS = {
         'allowed_hosts': ('open.tiktokapis.com',),
         'default_scopes': (
             'user.info.basic',
+            'video.list',
             'video.upload',
             'video.publish',
         ),
@@ -388,6 +390,8 @@ def save_account(body: dict) -> dict:
         if old and old.binding() == acc.binding():
             acc.secrets = dict(old.secrets)
             acc.ref = old.ref
+            if old.ref and not any(acc.secrets.values()):
+                acc.secrets = _read_vault_secrets(old)
         elif old and old.ref:
             raise ValueError('Forget remembered credentials before changing platform or client ID.')
 
@@ -559,7 +563,9 @@ def start_oauth(account_id: str, *, redirect_uri: str, scopes: list[str] | None 
         scope_list = scopes if scopes is not None else (acc.scopes or list(PLATFORM_HOSTS[acc.platform]['default_scopes']))
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(48)
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode('ascii')
+        digest_bytes = hashlib.sha256(verifier.encode('ascii')).digest()
+        # TikTok Login Kit for Desktop requires hex-encoded SHA-256 instead of RFC 7636 base64url.
+        challenge = digest_bytes.hex() if acc.platform == 'tiktok' else base64.urlsafe_b64encode(digest_bytes).rstrip(b'=').decode('ascii')
         _oauth_states[state] = {
             'account_id': acc.id,
             'platform': acc.platform,
@@ -611,7 +617,17 @@ def start_oauth(account_id: str, *, redirect_uri: str, scopes: list[str] | None 
 def _apply_token_response(acc: _Account, data: dict) -> None:
     access_token = str(data.get('access_token') or '').strip()
     if not access_token:
+        err = str(data.get('error') or '').strip()
+        desc = str(data.get('error_description') or '').strip()
+        if err or desc:
+            detail = f'{err}: {desc}' if (err and desc) else (desc or err)
+            raise ValueError(f'OAuth token error ({detail}).')
         raise ValueError('OAuth token response did not include an access_token.')
+    if acc.ref and not acc.secrets.get('client_secret'):
+        vault = _read_vault_secrets(acc)
+        for k in _SECRET_KEYS:
+            if not acc.secrets.get(k) and vault.get(k):
+                acc.secrets[k] = vault[k]
     acc.secrets['access_token'] = access_token
     refresh = str(data.get('refresh_token') or '').strip()
     if refresh:
@@ -664,6 +680,11 @@ def finish_oauth(
         client_secret = sec.get('client_secret', '')
 
     allow_local = endpoints is not None
+    if platform == 'tiktok' and not client_secret:
+        raise ValueError(
+            'TikTok requires a Client Secret. Re-enter your Client Secret on this account card, '
+            'click Save, then Connect again.'
+        )
     token_url = (endpoints or {}).get('token') or PLATFORM_HOSTS[platform]['token']
     if platform == 'tiktok':
         form = {
@@ -731,6 +752,11 @@ def refresh_token(account_id: str, *, endpoints: dict | None = None) -> dict:
         client_secret = sec.get('client_secret', '')
 
     allow_local = endpoints is not None
+    if platform == 'tiktok' and not client_secret:
+        raise ValueError(
+            'TikTok requires a Client Secret. Re-enter your Client Secret on this account card, '
+            'click Save, then Connect again.'
+        )
     token_url = (endpoints or {}).get('token') or PLATFORM_HOSTS[platform]['token']
     if platform == 'tiktok':
         form = {'client_key': client_id, 'grant_type': 'refresh_token', 'refresh_token': rt}
@@ -769,6 +795,8 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
         platform = acc.platform
         extra = dict(acc.extra)
         acct_id_val = acc.account_id
+        existing_handle = acc.handle
+        acct_scopes = list(acc.scopes)
         sec = resolve_secrets(account_id)
 
     token = sec.get('access_token', '')
@@ -820,7 +848,10 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
                        'extra': {**extra, 'ig_user_id': found_id}}
 
         else:
-            info_url = f'{api_base}/v2/user/info/?fields=open_id,display_name,username'
+            # `username` requires `user.info.profile`; `open_id,display_name` works with `user.info.basic`.
+            info_url = f'{api_base}/v2/user/info/?fields=open_id,display_name'
+            if 'user.info.profile' in acct_scopes:
+                info_url += ',username'
             status, _, raw = api_request(
                 'GET', info_url, platform,
                 headers={'Authorization': f'Bearer {token}'},
@@ -831,23 +862,32 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
             info_data = _parse_json_body(raw, 'TikTok user info probe')
             user = (info_data.get('data') or {}).get('user') or {}
             open_id = str(user.get('open_id') or extra.get('tiktok_open_id') or acct_id_val or '')
-            username = str(user.get('username') or user.get('display_name') or '')
-
-            creator_url = f'{api_base}/v2/post/publish/creator_info/query/'
-            c_status, _, c_raw = api_request(
-                'POST', creator_url, platform,
-                headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json; charset=UTF-8'},
-                body=b'{}',
-                allow_local=allow_local,
+            raw_username = str(user.get('username') or '').strip()
+            display_name = str(user.get('display_name') or '').strip()
+            resolved_handle = (
+                (f'@{raw_username}' if not raw_username.startswith('@') else raw_username)
+                if raw_username else (existing_handle or display_name)
             )
-            if not 200 <= c_status < 300:
-                raise ValueError(f'TikTok creator_info probe failed (HTTP {c_status}).')
-            creator_payload = _parse_json_body(c_raw, 'TikTok creator_info probe')
-            creator_info = creator_payload.get('data') if isinstance(creator_payload.get('data'), dict) else {}
-            probe.update(open_id=open_id, username=username, creator_info=creator_info)
+
+            creator_info: dict = {}
+            want_creator_info = (not acct_scopes) or ('video.publish' in acct_scopes)
+            if want_creator_info:
+                creator_url = f'{api_base}/v2/post/publish/creator_info/query/'
+                c_status, _, c_raw = api_request(
+                    'POST', creator_url, platform,
+                    headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json; charset=UTF-8'},
+                    body=b'{}',
+                    allow_local=allow_local,
+                )
+                if 200 <= c_status < 300:
+                    creator_payload = _parse_json_body(c_raw, 'TikTok creator_info probe')
+                    creator_info = creator_payload.get('data') if isinstance(creator_payload.get('data'), dict) else {}
+                elif c_status not in (401, 403) or 'video.publish' in acct_scopes:
+                    raise ValueError(f'TikTok creator_info probe failed (HTTP {c_status}).')
+            probe.update(open_id=open_id, username=raw_username or display_name, creator_info=creator_info)
             updates = {
                 'account_id': open_id,
-                'handle': f'@{username}' if username and not username.startswith('@') else username,
+                'handle': resolved_handle,
                 'extra': {**extra, 'tiktok_open_id': open_id, 'creator_info': creator_info},
             }
     except ValueError as exc:
@@ -870,3 +910,52 @@ def test_account(account_id: str, *, endpoints: dict | None = None) -> dict:
         acc.state, acc.error, acc.version = 'verified', '', _token()
         _persist(acc.id, acc)
         return {'account': acc.summary(), 'probe': probe}
+
+
+def _is_token_expiring(expires_at: str, *, leeway_s: int = 300) -> bool:
+    if not expires_at:
+        return False
+    try:
+        dt = datetime.fromisoformat(str(expires_at).replace('Z', '+00:00'))
+        return dt <= datetime.now(timezone.utc) + timedelta(seconds=leeway_s)
+    except ValueError:
+        return False
+
+
+def find_connected_account(platform: str, handle: str = '') -> tuple[dict, dict] | None:
+    """Return (account_summary, secrets) for a connected OAuth account on platform, refreshing TikTok if needed."""
+    plat = platform.strip().lower()
+    if plat not in ('tiktok', 'instagram', 'youtube'):
+        return None
+    target = handle.strip().lstrip('@').lower()
+    with _lock:
+        matches = [acc for acc in _all().values() if acc.platform == plat]
+    if not matches:
+        return None
+
+    def _score(acc: _Account) -> int:
+        if not target:
+            return 1
+        candidates = (
+            str(acc.handle or '').lstrip('@').lower(),
+            str(acc.name or '').lstrip('@').lower(),
+            str(acc.account_id or '').lstrip('@').lower(),
+        )
+        return 3 if target in candidates else 1
+
+    matches.sort(key=_score, reverse=True)
+    for acc in matches:
+        sec = resolve_secrets(acc.id)
+        if not sec.get('access_token') and not sec.get('refresh_token'):
+            continue
+        if plat == 'tiktok' and sec.get('refresh_token') and (
+            not sec.get('access_token') or _is_token_expiring(acc.token_expires_at)
+        ):
+            try:
+                refresh_token(acc.id)
+                sec = resolve_secrets(acc.id)
+            except ValueError:
+                pass
+        if sec.get('access_token'):
+            return acc.summary(), sec
+    return None

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy Policy - Mothman Cafe Studio</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #111318; color: #e3e2e9; font-family: "Roboto", "Segoe UI", system-ui, sans-serif; line-height: 1.65; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 24px 64px; }
+  .card { background: #191b22; border: 1px solid rgba(227,226,233,.1); border-radius: 20px; padding: 28px; }
+  h1 { margin: 0 0 6px; font-size: 1.7rem; color: #f6c453; }
+  h2 { margin: 24px 0 8px; font-size: 1.08rem; color: #e3e2e9; }
+  p, li { color: #b9bbc9; }
+  a { color: #f6c453; }
+  footer { margin-top: 28px; font-size: .85rem; color: #8c8f9f; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>Privacy Policy</h1>
+    <p><em>Effective date: December 30, 2026</em></p>
+    <p>Mothman Cafe Studio ("the App") is a local desktop tool operated by the creator on their own machine. The App has no central backend server and does not collect, sell, or share user data with third parties.</p>
+
+    <h2>1. Information Accessed</h2>
+    <p>When you explicitly authorize your TikTok account via OAuth 2.0 + PKCE, the App requests only the scopes you enable:</p>
+    <ul>
+      <li><code>user.info.basic</code>: Reads your Open ID and display name to confirm which account is connected.</li>
+      <li><code>video.list</code>: Reads video titles, dates, durations, and public view/engagement counts for local analytics.</li>
+      <li><code>video.upload</code>: Sends video files you explicitly approve to your TikTok Inbox as drafts.</li>
+    </ul>
+
+    <h2>2. Storage &amp; Security</h2>
+    <ul>
+      <li>OAuth tokens and client secrets are stored only on your local computer in the operating system credential store (Windows Credential Manager) or in memory for the current session.</li>
+      <li>Pulled video metrics are saved locally on your computer inside a git-ignored workspace folder (<code>work/</code>) and are never uploaded to external services by the App.</li>
+      <li>No analytics, telemetry, cookies, or tracking pixels are sent to the developer.</li>
+    </ul>
+
+    <h2>3. Data Retention &amp; Revocation</h2>
+    <p>You can disconnect your account, remove stored credentials, or delete local metric files at any time inside the Review App (<strong>Settings &rarr; Social Accounts</strong>) or by revoking access in your TikTok account settings under <strong>Security &amp; permissions &rarr; Manage app permissions</strong>.</p>
+
+    <h2>4. Contact</h2>
+    <p>For questions about this policy, open an issue at <a href="https://github.com/Zenowk/MothMan-Cafe/issues">github.com/Zenowk/MothMan-Cafe/issues</a>.</p>
+
+    <p style="margin-top:24px"><a href="./index.html">&larr; Back to Mothman Cafe Studio</a> &middot; <a href="./terms.html">Terms of Service</a></p>
+  </div>
+  <footer>Mothman Cafe Studio &middot; Local Desktop Application</footer>
+</main>
+</body>
+</html>

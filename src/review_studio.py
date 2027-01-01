@@ -10,12 +10,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from uuid import uuid4
 
+import creative_guidance
 import channel_metrics
 import channel_sync
 import daily_loop
+import review_skills
 from review_store import read_json, write_json
 import test_pipeline
 
@@ -25,20 +28,27 @@ ACTIVITY_FILE = ROOT / 'work' / 'harness-activity.json'
 ROUTING_FILE = ROOT / 'work' / 'agent-routing.json'
 HANDOFF_FILE = ROOT / 'work' / 'script-handoff.json'
 OMP_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'omp-run.log'
+METRICS_LOG_FILE = daily_loop.DEFAULT_LOOP_DIR / 'run-metrics.jsonl'
+STALE_HEARTBEAT_MINUTES = 20
 
-DEFAULT_OMP_MODEL = 'claude-opus-5-6'
+DEFAULT_OMP_RUNNER = 'omp'
+VALID_RUNNERS = ('omp', 'codex', 'freehand', 't3')
+DEFAULT_OMP_MODEL = 'auto'
 DEFAULT_OMP_THINKING = 'medium'
 VALID_OMP_THINKING = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
+DEFAULT_TIER_MODELS = dict(daily_loop.TIER_MODEL_DEFAULTS)
 
 _OMP_LOCK = threading.Lock()
 _OMP_PROC = None
 _OMP_LOG_FH = None
 _OMP_LAST_EXIT: int | None = None
 _OMP_MODE: str = 'console'
+_OMP_RUNNER: str = DEFAULT_OMP_RUNNER
 _OMP_MODEL: str = DEFAULT_OMP_MODEL
 _OMP_THINKING: str = DEFAULT_OMP_THINKING
+_T3_ACTIVITY = ACTIVITY_FILE
 
-KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand')
+KNOWN_HARNESSES = ('Antigravity', 'Claude', 'OMP', 'Freehand', 'T3 Code')
 VALID_STATUSES = ('idle', 'running', 'waiting', 'blocked', 'done')
 VALID_TIERS = ('lightweight', 'balanced', 'heavy')
 IDEA_STATUSES = ('watch', 'queued', 'tested')
@@ -55,6 +65,11 @@ DEFAULT_ROUTING = {
         'tier': 'balanced',
         'goal': 'Draft 61s+ script, run check.py + cold read, zero bloat.',
     },
+    'prose_doctor': {
+        'harness': 'OMP',
+        'tier': 'heavy',
+        'goal': 'Heavy-tier spoken-word punch-up on the Screenplay-Judge-approved Top 3 scripts (~540 words) before storyboards & Brain Rotter.',
+    },
     'model_rig': {
         'harness': 'OMP',
         'tier': 'balanced',
@@ -67,7 +82,7 @@ DEFAULT_ROUTING = {
     },
     'render_critic': {
         'harness': 'OMP',
-        'tier': 'lightweight',
+        'tier': 'balanced',
         'goal': 'Fast VHS EEVEE budget, daily_loop.py gate, video_review.py, stop at review/.',
     },
 }
@@ -105,6 +120,56 @@ def _user_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def _find_runner_bin(runner: str) -> str | None:
+    """Locate an installed CLI or desktop automation harness on this machine."""
+    key = str(runner or '').strip().lower()
+    if key == 'omp':
+        return shutil.which('omp')
+    if key == 'codex':
+        return shutil.which('codex.cmd') or shutil.which('codex')
+    if key == 't3':
+        found = shutil.which('t3') or shutil.which('t3.cmd')
+        if found:
+            return found
+        home = _user_env().get('USERPROFILE') or _user_env().get('HOME')
+        if home:
+            launcher = Path(home) / '.t3' / 'bin' / ('t3.cmd' if os.name == 'nt' else 't3')
+            if launcher.is_file():
+                return str(launcher)
+    if key == 'freehand':
+        found = shutil.which('freehand')
+        if found:
+            return found
+        local_app = _user_env().get('LOCALAPPDATA', '')
+        if local_app:
+            exe = Path(local_app) / 'Programs' / 'freehand-desktop' / 'Freehand.exe'
+            if exe.is_file():
+                return str(exe)
+    return None
+
+
+def detect_installed_runners() -> list[dict]:
+    """Return available automation harnesses with install detection and default models."""
+    specs = (
+        ('omp', 'OMP (CLI)', 'cli', 'auto'),
+        ('codex', 'Codex CLI (Astra/Sol)', 'cli', 'gpt-6.3-astra'),
+        ('freehand', 'Freehand Desktop (Astra)', 'gui', 'gpt-6.3-astra'),
+        ('t3', 'T3 Code (multi-agent)', 'cli', 'auto'),
+    )
+    out = []
+    for rid, label, kind, default_model in specs:
+        path = _find_runner_bin(rid)
+        out.append({
+            'id': rid,
+            'label': label,
+            'kind': kind,
+            'default_model': default_model,
+            'installed': bool(path),
+            'path': path or '',
+        })
+    return out
+
+
 def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
     global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
     with _OMP_LOCK:
@@ -121,6 +186,13 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
                 exit_code = rc
                 _OMP_LAST_EXIT = rc
                 _OMP_PROC = None
+                if _OMP_RUNNER == 't3':
+                    status, note = {
+                        0: ('done', 'T3 Code returned a result'),
+                        2: ('waiting', 'Answer the question in T3 Code'),
+                    }.get(rc, ('blocked', 'Check the T3 Code log'))
+                    _update_harness(_T3_ACTIVITY, harness='T3 Code', stage='autonomous_loop',
+                                    status=status, note=note)
                 if _OMP_LOG_FH is not None:
                     try:
                         _OMP_LOG_FH.close()
@@ -128,6 +200,7 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
                         pass
                     _OMP_LOG_FH = None
         mode = _OMP_MODE
+        runner = _OMP_RUNNER
         model = _OMP_MODEL
         thinking = _OMP_THINKING
     return {
@@ -135,6 +208,7 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
         'pid': pid,
         'exit_code': exit_code,
         'mode': mode,
+        'runner': runner,
         'model': model,
         'thinking': thinking,
         'log_file': str(log_path),
@@ -142,34 +216,146 @@ def _omp_status(log_path: Path = OMP_LOG_FILE) -> dict:
     }
 
 
+def _t3_team(raw) -> dict[str, str]:
+    """Validate provider/model pairs before passing any IDs to a Windows command shim."""
+    if raw is None:
+        return {}
+    allowed = {'lead', *_STAGE_ORDER, *(f'backup_{s}' for s in _STAGE_ORDER)}
+    if not isinstance(raw, dict) or set(raw) - allowed:
+        raise ValueError('Invalid T3 Code team or stage.')
+    team = {}
+    for stage, value in raw.items():
+        if not isinstance(value, str):
+            raise ValueError(f'Invalid T3 Code model for {stage}.')
+        target = value.strip()
+        if target:
+            if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,79}/[a-zA-Z0-9_][a-zA-Z0-9_.:/-]{0,127}', target):
+                raise ValueError(f'Use provider/model for {stage}, for example codex/gpt-6.3-astra.')
+            team[stage] = target
+    return team
+
+
+def _t3_prompt(prompt: str, team: dict, env: dict) -> str:
+    routes = '\n'.join(
+        f'- {stage} ({_STAGE_LABELS[stage]}): {team.get(stage, "inherit lead")}'
+        + (f' | backup: {team["backup_" + stage]}' if f'backup_{stage}' in team else '')
+        for stage in _STAGE_ORDER)
+    # A server-side thread does not inherit the CLI client's render environment.
+    render_env = {k: env[k] for k in ('STUDIO_EEVEE_FRAME_SLEEP_MS', 'STUDIO_FPS') if k in env}
+    header = (
+        'Coordinate this run in T3 Code. Check orchestrator_capabilities first. '
+        'Use delegate_task for each stage in the shared project, respecting dependencies. '
+        'For explicit provider/model pairs set target.providerInstanceId and target.model '
+        'by splitting on the first slash. Leave inherited targets unset. '
+        'If a stage fails or stalls on a usage limit, rate limit or unavailable model and lists a backup, '
+        'task_cancel the first task so it cannot resume later, then delegate that stage once to the backup, '
+        'continuing from any files already written, and say in your reply which model ran it. '
+        'If it has no backup or the backup also fails, report the blocked stage. Never pick any other model. '
+        'Use fresh readers and critics, separate from the makers. Wait for results before advancing. '
+        'Report each stage via studio.cmd src/review_studio.py heartbeat --harness "T3 Code" '
+        '--stage STAGE --status running|done|blocked --episode ID.\n'
+        f'Render environment for the agents: {json.dumps(render_env)}\n{routes}\n\n'
+    )
+    return header + re.sub(r'^- \*\*Per-stage model/effort routing:\*\*.*\n?', '', prompt, flags=re.M)
+
+
 def start_omp(
     prompt_file: Path,
     *,
     model: str = DEFAULT_OMP_MODEL,
     thinking: str = DEFAULT_OMP_THINKING,
+    runner: str = DEFAULT_OMP_RUNNER,
+    t3_team: dict | None = None,
+    gpu_yield_ms: str | int | None = None,
+    render_fps: str | int | None = None,
     prewalk: bool = True,
     new_console: bool = True,
     log_path: Path = OMP_LOG_FILE,
     activity_path: Path = ACTIVITY_FILE,
     popen=subprocess.Popen,
 ) -> dict:
-    """Launch Claude inside OMP on prompt_file using the user's real PC login."""
-    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT, _OMP_MODE, _OMP_MODEL, _OMP_THINKING
-    status = _omp_status(log_path)
-    if status['running']:
-        raise ValueError(f"OMP is already running (PID {status['pid']}). Stop it before starting another run.")
-    omp_bin = shutil.which('omp')
-    if not omp_bin:
-        raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
+    """Launch the selected automation harness on prompt_file."""
+    global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT, _OMP_MODE, _OMP_RUNNER, _OMP_MODEL, _OMP_THINKING
+    global _T3_ACTIVITY
+    clean_runner = _clean_text(runner, 20).lower() or DEFAULT_OMP_RUNNER
+    if clean_runner not in VALID_RUNNERS:
+        raise ValueError(f"Runner must be one of: {', '.join(VALID_RUNNERS)}")
     clean_model = _clean_text(model, 80) or DEFAULT_OMP_MODEL
     clean_thinking = _clean_text(thinking, 20).lower() or DEFAULT_OMP_THINKING
     if clean_thinking not in VALID_OMP_THINKING:
         raise ValueError(f"Thinking level must be one of: {', '.join(VALID_OMP_THINKING)}")
-    cmd = [omp_bin, '--model', clean_model, '--thinking', clean_thinking]
-    if prewalk:
-        cmd.append('--prewalk')
-    cmd.append(f'@{prompt_file}')
     env = _user_env()
+    if gpu_yield_ms is not None:
+        raw_yield = str(gpu_yield_ms).strip()
+        if raw_yield in daily_loop.PRESET_CHOICES['gpu_yield_ms']:
+            env['STUDIO_EEVEE_FRAME_SLEEP_MS'] = raw_yield
+    if render_fps is not None:
+        raw_fps = str(render_fps).strip()
+        if raw_fps in daily_loop.PRESET_CHOICES['render_fps']:
+            env['STUDIO_FPS'] = raw_fps
+
+    if clean_runner == 'freehand':
+        fh_bin = _find_runner_bin('freehand')
+        if not fh_bin:
+            raise ValueError('Freehand Desktop (Freehand.exe) was not found. Install Freehand or add it to PATH first.')
+        proc = popen([fh_bin], cwd=str(ROOT), env=env)
+        _update_harness(
+            activity_path,
+            harness='Freehand',
+            stage='autonomous_loop',
+            status='waiting',
+            tier='balanced',
+            note=f'Opened Freehand Desktop ({clean_model}); paste prompt to run',
+        )
+        return {
+            **_omp_status(log_path),
+            'runner': 'freehand',
+            'mode': 'gui',
+            'model': clean_model,
+            'pid': getattr(proc, 'pid', None),
+            'prompt_file': str(prompt_file),
+        }
+
+    status = _omp_status(log_path)
+    if status['running']:
+        raise ValueError(f"{status.get('runner', 'omp').upper()} is already running (PID {status['pid']}). Stop it before starting another run.")
+
+    if clean_runner == 't3':
+        launcher = _find_runner_bin('t3')
+        if not launcher:
+            raise ValueError('T3 Code CLI not found. Enable the t3 command in T3 Code and reopen Review.')
+        team = _t3_team(t3_team)
+        clean_model = team.get('lead', 'auto')
+        clean_thinking = 'auto'
+        harness_label = 'T3 Code'
+        cmd = [launcher, 'thread', 'start', '--wait', '--json', '--title', 'Studio production']
+        if clean_model != 'auto':
+            provider, slug = clean_model.split('/', 1)
+            cmd.extend(['--provider', provider, '--model', slug])
+        cmd.extend(['.', '-'])
+        new_console = False
+    elif clean_runner == 'codex':
+        codex_bin = _find_runner_bin('codex')
+        if not codex_bin:
+            raise ValueError('codex.cmd was not found on PATH. Install Codex CLI or add it to PATH first.')
+        cmd = [codex_bin]
+        if clean_model.lower() != 'auto':
+            cmd.extend(['-m', clean_model])
+        cmd.append(f'Read and execute {prompt_file} end-to-end.')
+        harness_label = 'Codex'
+    else:
+        omp_bin = _find_runner_bin('omp')
+        if not omp_bin:
+            raise ValueError('omp.exe was not found on PATH. Install OMP or add it to PATH first.')
+        cmd = [omp_bin]
+        if clean_model.lower() != 'auto':
+            cmd.extend(['--model', clean_model])
+        cmd.extend(['--thinking', clean_thinking])
+        if prewalk:
+            cmd.append('--prewalk')
+        cmd.append(f'@{prompt_file}')
+        harness_label = 'OMP'
+
     if new_console and os.name == 'nt':
         mode = 'console'
         log_fh = None
@@ -184,14 +370,14 @@ def start_omp(
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_fh = log_path.open('w', encoding='utf-8', errors='replace')
         try:
-            proc = popen(
-                cmd,
-                cwd=str(ROOT),
-                env=env,
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-            )
+            kwargs = dict(cwd=str(ROOT), env=env, stdout=log_fh, stderr=subprocess.STDOUT)
+            if clean_runner == 't3':
+                with tempfile.TemporaryFile() as message:
+                    message.write(_t3_prompt(prompt_file.read_text(encoding='utf-8'), team, env).encode())
+                    message.seek(0)
+                    proc = popen(cmd, stdin=message, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), **kwargs)
+            else:
+                proc = popen(cmd, stdin=subprocess.DEVNULL, **kwargs)
         except Exception:
             log_fh.close()
             raise
@@ -200,11 +386,14 @@ def start_omp(
         _OMP_LOG_FH = log_fh
         _OMP_LAST_EXIT = None
         _OMP_MODE = mode
+        _OMP_RUNNER = clean_runner
+        if clean_runner == 't3':
+            _T3_ACTIVITY = activity_path
         _OMP_MODEL = clean_model
         _OMP_THINKING = clean_thinking
     _update_harness(
         activity_path,
-        harness='OMP',
+        harness=harness_label,
         stage='autonomous_loop',
         status='running',
         tier='balanced',
@@ -218,6 +407,8 @@ def stop_omp(*, log_path: Path = OMP_LOG_FILE, activity_path: Path = ACTIVITY_FI
     global _OMP_PROC, _OMP_LOG_FH, _OMP_LAST_EXIT
     with _OMP_LOCK:
         proc = _OMP_PROC
+        if _OMP_RUNNER == 't3' and proc is not None and proc.poll() is None:
+            raise ValueError('Stop the active thread in T3 Code. Closing its CLI would leave the agents running.')
         fh = _OMP_LOG_FH
         _OMP_PROC = None
         _OMP_LOG_FH = None
@@ -247,14 +438,22 @@ def stop_omp(*, log_path: Path = OMP_LOG_FILE, activity_path: Path = ACTIVITY_FI
 def set_auto_chain(
     enabled: bool,
     *,
+    runner: str | None = None,
+    t3_team: dict | None = None,
     model: str | None = None,
     thinking: str | None = None,
     experiment_level: int | None = None,
     loop_dir: Path = daily_loop.DEFAULT_LOOP_DIR,
 ) -> dict:
-    """Persist whether approving a video automatically launches the next OMP run."""
+    """Persist whether approving a video automatically launches the next CLI runner run."""
     sched = daily_loop.load_schedule(loop_dir)
     sched['auto_next_on_approve'] = bool(enabled)
+    if runner is not None:
+        clean_runner = _clean_text(runner, 20).lower() or DEFAULT_OMP_RUNNER
+        if clean_runner in VALID_RUNNERS:
+            sched['omp_runner'] = clean_runner
+            if clean_runner == 't3' and t3_team is not None:
+                sched['t3_team'] = _t3_team(t3_team)
     if model is not None:
         sched['omp_model'] = _clean_text(model, 80) or DEFAULT_OMP_MODEL
     if thinking is not None:
@@ -309,6 +508,9 @@ def maybe_auto_start_next(
     sched = daily_loop.load_schedule(loop_dir)
     if not sched.get('auto_next_on_approve'):
         return {'triggered': False, 'reason': 'disabled'}
+    runner = _clean_text(sched.get('omp_runner') or DEFAULT_OMP_RUNNER, 20).lower() or DEFAULT_OMP_RUNNER
+    if runner == 'freehand':
+        return {'triggered': False, 'reason': 'gui_runner_manual'}
     status = _omp_status(loop_dir / 'omp-run.log')
     if status['running']:
         return {'triggered': False, 'reason': 'already_running', 'pid': status['pid']}
@@ -321,10 +523,15 @@ def maybe_auto_start_next(
         previous_approved=approved_slug,
     )
     prompt_path = Path(brief['files']['agent_prompt'])
+    presets = daily_loop.normalize_presets(sched.get('presets'))
     omp_info = start_omp(
         prompt_path,
         model=sched.get('omp_model') or DEFAULT_OMP_MODEL,
         thinking=sched.get('omp_thinking') or DEFAULT_OMP_THINKING,
+        runner=runner,
+        t3_team=sched.get('t3_team'),
+        gpu_yield_ms=presets.get('gpu_yield_ms', '60'),
+        render_fps=presets.get('render_fps', '24'),
         prewalk=True,
         new_console=True,
         log_path=loop_dir / 'omp-run.log',
@@ -336,10 +543,11 @@ def maybe_auto_start_next(
     daily_loop.save_schedule(sched, loop_dir)
     return {'triggered': True, 'approved_slug': approved_slug, 'omp': omp_info, 'brief': brief}
 
-_STAGE_ORDER = ('research_radar', 'script', 'model_rig', 'animation_qa', 'render_critic')
+_STAGE_ORDER = ('research_radar', 'script', 'prose_doctor', 'model_rig', 'animation_qa', 'render_critic')
 _STAGE_LABELS = {
     'research_radar': 'Research & Viral Radar',
     'script': 'Script & Pacing Check',
+    'prose_doctor': 'Prose & Hook Doctor',
     'model_rig': 'Model & Rig Gate',
     'animation_qa': 'Animation & Motion QA',
     'render_critic': 'Render & Final Cut Critic',
@@ -347,40 +555,64 @@ _STAGE_LABELS = {
 _STAGE_INSTRUCTIONS = {
     'research_radar': (
         'Run `studio.cmd src/daily_loop.py prepare` (or read `work/daily-loop/brief-*.md`). '
-        'Check `studio/Roblox Studio/research/viral-benchmarks.md` (`<= 14` days old) and `work/viral-radar.json` first; '
-        'only run fresh web search when the niche is missing or stale. '
-        'Append standout channels, hook patterns, and each video\'s TikTok song/sound (`title + artist` + exact search phrase) '
-        'compactly into `viral-benchmarks.md` / Viral Niche Radar (no duplicate `<slug>-research.md` files; <=12 lines) '
+        'Every run, perform a lightweight Viral Radar sweep hunting **up-and-coming channels with `10k+` followers** '
+        '(sweet spot `10k-500k`, active in the last 30 days, recent `>=3x` breakout videos) in this niche across TikTok, '
+        'Instagram Reels, and YouTube Shorts. Cache 1-3 channels and 2-4 breakout videos (hooks, view tiers, TikTok sounds, '
+        '`--story-engine`, and `--comment-bait`) '
+        'straight into `work/viral-radar.json` via `studio.cmd src/review_studio.py add-radar-channel` and `add-radar-idea` '
+        '(no duplicate `<slug>-research.md` files). Reuse `viral-benchmarks.md` if `<= 14` days old for deep benchmarks, '
         'and pick ONE original 61s+ experiment. Stop before scripting.'
     ),
     'script': (
-        'Use only the selected idea/brief and `templates/production.md`. '
-        'Draft ONE self-contained 61s+ script (hook <=4.5s / <=14 words, visual beat shift every 10-15s, '
-        'planted payoff, straight quotes, no AI filler prose). Run `studio.cmd src/check.py <ID>`, '
-        'synthesize audio via `studio.cmd src/audio.py <ID>`, and verify `check.py <ID> --audio`. '
+        'Run Stage 0 **8-Idea Concept Tournament** first (`test_pipeline.py prompt-idea-test` -> `record-ideas` -> blind `prompt-idea-judge` -> `select-idea`) '
+        'so only the strongest distinct premise advances. Then write multiple script/screenplay versions using `.agents/skills/media-researcher/references/prose-craft.md`, '
+        'polish with Prose & Hook Doctor, and grade via `score-script --advance-round` aiming for **95+ BLUE (`BLUE_ELITE`)**. '
+        'Rule-check ideas and scripts as pass/fail and score with five fresh readers. After **3 edits** advance the best passing script at 85+, else run `scrap-idea` and return to the 8-Idea Test (max 3 cycles). '
+        'Run `studio.cmd src/check.py <ID> --strict-prose`, synthesize audio via `studio.cmd src/audio.py <ID>`, and verify `check.py <ID> --audio`. '
         'Do not create 3D scenes or render.'
     ),
+    'prose_doctor': (
+        'Run `studio.cmd src/test_pipeline.py prompt-prose-doctor --slug <slug>` on the Screenplay-Judge-approved Top 3 scripts '
+        'using `.agents/skills/media-researcher/references/prose-craft.md` and `studio/Roblox Studio/research/scroll-judge-playbook.md` '
+        '(`POSTMORTEM` + `REAL HITS`) **before** building the 3 storyboards and sending them to the TikTok Brain Rotter. '
+        'Punch up each opening 10 words, spoken rhythm, subtext, human detail, and cold ending, save each via '
+        '`studio.cmd src/test_pipeline.py update --slug <slug> --variant <ID> --hook "..." --summary "..."`, '
+        'and verify the final winning episode with `studio.cmd src/check.py <ID> --strict-prose` before `studio.cmd src/audio.py <ID>`. '
+        'Do not touch eliminated variants, scenes, or renders.'
+    ),
     'model_rig': (
-        'Run `studio.cmd src/monsters.py list` first and reuse approved assets whenever possible. '
-        'Never build hero creatures from bare stick blocks. Verify rig capability (`Rig.inspect` or Blender '
-        'armature/shape keys), keep silhouette contrast readable on phone screens, and produce ONE clean test still. '
+        'For creature-free stories, verify the human rigs, props and environment and skip creature steps. For a creature, check `studio.cmd src/monsters.py list` first, reusing an existing asset ONLY when its own series returns. '
+        'Otherwise follow `.agents/skills/creature-foundry/SKILL.md` ("Anti-Plushie / Uncanny Anatomy" + Recipe F) to build '
+        'a fresh rigged Blender 5.x creature. Never ship primitive sticks, Funko/doll '
+        'proportions, oversized round glossy eyes, or uniform plastic roughness. Render a 3-angle turnaround (front, 3/4, '
+        'dim rim-lit) and pass the fresh-context **Toy vs. Terror** audit plus `motion_qa.py --silhouette` before rigging or animating. '
+        'Include a concrete Creative Bet (silhouette, prop, or staging risk) and avoid recycling the camera or visual formula of the last 2 episodes. '
         'Stop before full animation.'
     ),
     'animation_qa': (
         'Load only `animation-craft`, `creature-animation` (if non-human), and `animation-qa`. '
         'Block weighted poses and render short 2-5s motion tests. Run `studio.cmd src/motion_qa.py` on telemetry '
         'and preview frames, inspect the contact strip, and allow at most 2 targeted retakes on affected beats only. '
+        'Identify and fix at least 3 concrete visual or motion flaws from the actual preview strip before signing off. '
         'Reuse approved clips and do not rewrite the scene script.'
     ),
     'render_critic': (
-        'Use the fast VHS EEVEE budget (`540x960` or `960x540`, `taa_render_samples=5-8`, '
-        '`use_motion_blur=False`, `volumetric_tile_size=\'4\'`, `volumetric_samples=96`, '
-        '`use_persistent_data=True`, PNG `compression=1`). Reuse approved `motion-tests/` frames. '
+        'Render clean `1080x1920` native Blender EEVEE via `studio.cmd src/render.py <ID> --resume` '
+        '(use `--range START END` for targeted retakes; `blender_slot` caps concurrent Blender processes at 2 max, 1 for heavy EEVEE/MPFB). '
+        'Use the fast VHS budget (`540x960`, `taa_render_samples=5-8`, `use_motion_blur=False`, `volumetric_tile_size=\'4\'`, '
+        '`volumetric_samples=96`, `use_persistent_data=True`, PNG `compression=1`) + `src/vhs_pass.py` **ONLY** for '
+        'in-world recordings or first-person POV (camcorder, CCTV, dashcam, bodycam); keep third-person / omniscient stories clean. '
+        'Reuse approved `motion-tests/` frames. '
         'Run `studio.cmd src/daily_loop.py gate --episode <ID> --video review/<slug>/TikTok.mp4`, inspect '
         '`video_review.py` contact sheets, and do at most 2 targeted retakes. '
+        'Score tiers: **95-100 BLUE (`BLUE_ELITE`, Best of the Best - ALWAYS THE GOAL)**, **90-94 GREEN (`GREEN_STRONG`)**, '
+        '**81-89 AMBER (`AMBER_FLOOR`, NEVER accept or stop on a first cut in Amber)**, **<81 RED (blocked)**. '
+        'Identify and fix at least 3 concrete visual or pacing flaws from `video_review.py` contact sheets and **NEVER ask the creator for permission to run a polish pass**: '
+        'execute up to 3 autonomous targeted polish retake passes (using `--range START END` on affected shots only) to push toward BLUE 95+ (at minimum GREEN 90-94) before stopping at `review/<slug>/`. '
         'Generate `thumbnail.png`, captions, `tiktok-upload.txt`, and `upload-package.json` with 1 primary + 1 backup '
-        'TikTok song matched from earlier researched videos (write `tiktok.sound_search_hint` in `upload-package.json`, '
-        'plus title/artist, search phrase, match rationale, and `8-15%` in-app volume in `tiktok-upload.txt`). '
+        'TikTok song matched to the episode theme from the `>= 10`-track researched pool in `work/viral-radar.json` '
+        '(`sounds` / `ideas`) and `viral-benchmarks.md` (append 5-8 fresh tracks if `< 10` exist; write `tiktok.sound_search_hint` '
+        'in `upload-package.json`, plus title/artist, search phrase, match rationale, and `8-15%` in-app volume in `tiktok-upload.txt`). '
         'Update `manifest.json` (`publish.py`), and STOP at `review/<slug>/`. Never auto-approve or auto-publish.'
     ),
 }
@@ -395,16 +627,27 @@ def _clean_niche(raw: str | None) -> str:
     return val or 'horror'
 
 
+def _default_niche(channels_path: Path) -> str:
+    """Derive the default niche from configured private channels, falling back to 'horror'."""
+    channels = channel_sync.load_channels(channels_path).get('channels') or []
+    for ch in channels:
+        val = str(ch.get('niche') or '').strip()
+        if val:
+            return _clean_niche(val)
+    return 'horror'
+
+
 def _clean_text(raw: str | None, limit: int = 240) -> str:
     return ' '.join(str(raw or '').split())[:limit]
 
 
 def _load_radar(path: Path) -> dict:
-    data = read_json(path, {'version': 1, 'channels': [], 'ideas': []})
+    data = read_json(path, {'version': 1, 'channels': [], 'ideas': [], 'sounds': []})
     if not isinstance(data, dict):
-        data = {'version': 1, 'channels': [], 'ideas': []}
+        data = {'version': 1, 'channels': [], 'ideas': [], 'sounds': []}
     data.setdefault('channels', [])
     data.setdefault('ideas', [])
+    data.setdefault('sounds', [])
     return data
 
 
@@ -458,21 +701,127 @@ def _last_sync_history(history_path: Path, limit: int = 5) -> list[dict]:
     return out
 
 
-def _harness_snapshot(activity_path: Path) -> list[dict]:
+def _parse_iso_age_minutes(ts: str) -> float | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(ts).replace('Z', '+00:00'))
+        return (datetime.now(timezone.utc) - dt).total_seconds() / 60.0
+    except ValueError:
+        return None
+
+
+def _harness_snapshot(activity_path: Path, *, omp_running: bool | None = None, stale_minutes: float = STALE_HEARTBEAT_MINUTES) -> list[dict]:
     raw = _load_activity(activity_path)['harnesses']
     names = list(KNOWN_HARNESSES) + [k for k in sorted(raw) if k not in KNOWN_HARNESSES]
     out = []
     for name in names:
         rec = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        status = rec.get('status', 'idle') if rec.get('status') in VALID_STATUSES else 'idle'
+        updated_at = rec.get('updated_at', '')
+        stale = False
+        if status == 'running':
+            age = _parse_iso_age_minutes(updated_at)
+            if age is not None and age >= stale_minutes:
+                status = 'stale'
+                stale = True
+            elif name == 'OMP' and omp_running is False and age is not None and age >= 1.0:
+                status = 'stale'
+                stale = True
         out.append({
             'harness': name,
             'stage': rec.get('stage', 'idle'),
             'episode': rec.get('episode', ''),
-            'status': rec.get('status', 'idle') if rec.get('status') in VALID_STATUSES else 'idle',
+            'status': status,
+            'stale': stale,
             'tier': rec.get('tier', '') if rec.get('tier') in ('', *VALID_TIERS) else '',
             'note': rec.get('note', ''),
-            'updated_at': rec.get('updated_at', ''),
+            'updated_at': updated_at,
         })
+    return out
+
+
+def build_scorecard(metrics_path: Path = METRICS_LOG_FILE) -> list[dict]:
+    """Aggregate per-model/thinking QA gate metrics into a compact scorecard."""
+    if not metrics_path.is_file():
+        return []
+    buckets: dict[tuple[str, str], dict] = {}
+    for line in metrics_path.read_text(encoding='utf-8').splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        model = str(row.get('model') or 'unknown').strip()
+        thinking = str(row.get('thinking') or 'medium').strip()
+        key = (model, thinking)
+        b = buckets.setdefault(key, {
+            'model': model,
+            'thinking': thinking,
+            'runs': 0,
+            'passed': 0,
+            'circuit_breakers': 0,
+            'total_retakes': 0,
+        })
+        b['runs'] += 1
+        if row.get('ok'):
+            b['passed'] += 1
+        if row.get('circuit_breaker'):
+            b['circuit_breakers'] += 1
+        b['total_retakes'] += sum(int(v) for v in (row.get('retake_counts') or {}).values())
+    out = []
+    for b in buckets.values():
+        runs = max(1, b['runs'])
+        out.append({
+            **b,
+            'pass_rate_pct': round((b['passed'] / runs) * 100, 1),
+            'avg_retakes': round(b['total_retakes'] / runs, 2),
+        })
+    out.sort(key=lambda r: (r['pass_rate_pct'], -r['avg_retakes'], r['runs']), reverse=True)
+    return out
+
+
+def emit_heartbeat(
+    harness: str,
+    stage: str,
+    status: str,
+    *,
+    episode: str = '',
+    tier: str = '',
+    note: str = '',
+    activity_path: Path = ACTIVITY_FILE,
+) -> None:
+    """Best-effort CLI heartbeat writer that never interrupts production runs."""
+    try:
+        _update_harness(activity_path, harness=harness, stage=stage, status=status, episode=episode, tier=tier, note=note)
+    except Exception:
+        pass
+
+
+def _speech_voices_catalog() -> dict:
+    """Return safe, secret-free voice options per speech engine (including any saved profile voices)."""
+    out: dict[str, list[dict[str, str]]] = {}
+    try:
+        import review_providers
+        speech = review_providers._public_catalog().get('speech') or []
+        for entry in speech:
+            sid = str(entry.get('id') or '').strip()
+            if not sid:
+                continue
+            labels = entry.get('voice_labels') or {}
+            items = [{'id': vid, 'label': str(labels.get(vid) or vid)} for vid in (entry.get('voices') or [])]
+            out[sid] = items
+        for prof in review_providers.profiles():
+            settings = prof.get('settings') or {}
+            if settings.get('purpose') != 'speech':
+                continue
+            prov = str(settings.get('provider') or '').strip()
+            voice_id = str(settings.get('voice') or '').strip()
+            if prov and voice_id and prov in out and not any(v['id'] == voice_id for v in out[prov]):
+                out[prov].insert(0, {'id': voice_id, 'label': f"{prof.get('name') or 'Saved'} ({voice_id[:8]})"})
+    except Exception:
+        pass
     return out
 
 
@@ -519,6 +868,7 @@ def build_state(
         *(p.get('niche', 'horror') for p in pipeline_runs),
     })
     handoff = read_json(handoff_path, None)
+    omp_info = _omp_status(loop_dir / 'omp-run.log')
     return {
         'niches': niches,
         'channels': channels,
@@ -528,9 +878,12 @@ def build_state(
         'latest_brief': _latest_brief(loop_dir),
         'radar': radar,
         'pipeline_runs': pipeline_runs,
-        'harnesses': _harness_snapshot(activity_path),
+        'harnesses': _harness_snapshot(activity_path, omp_running=omp_info['running']),
         'routing': _load_routing(routing_path),
+        'tier_models': daily_loop.resolve_tier_models(sched_saved.get('omp_model', 'auto')),
+        'scorecard': build_scorecard(loop_dir / 'run-metrics.jsonl'),
         'stage_order': list(_STAGE_ORDER),
+        'stage_labels': _STAGE_LABELS,
         'known_harnesses': list(KNOWN_HARNESSES),
         'schedule': daily_loop.schedule_command(
             sched_saved.get('time', '08:00'),
@@ -538,7 +891,9 @@ def build_state(
             apply=False,
             loop_dir=loop_dir,
         ),
-        'omp': _omp_status(loop_dir / 'omp-run.log'),
+        'omp': omp_info,
+        'installed_runners': detect_installed_runners(),
+        'speech_voices': _speech_voices_catalog(),
         'handoff': handoff,
     }
 
@@ -590,21 +945,35 @@ def build_stage_prompt(
         text = (
             f"Run Viral Niche Radar research for niche `{clean_niche}`.\n"
             "Token budget: lightweight. Return concise findings only (<=20 lines). Do not script or render.\n\n"
-            f"1. Find 3-5 recent viral short-form channels/videos on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}`.\n"
-            "2. For each channel list: platform, handle/URL, and why it performs (hook speed, visual style, series format).\n"
-            "3. For each viral video/idea list: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), and ONE original twist we can test.\n"
-            "4. Stop after returning the radar list so I can add winners into the Review App."
+            f"1. Hunt specifically for **up-and-coming creators with `10k+` followers** (sweet spot `10k-500k`, active in the last 30 days, recent `>= 3x` breakout videos) on TikTok, Instagram Reels, and YouTube Shorts in `{clean_niche}` (skip giant 5M+ legacy brands).\n"
+            "2. For each channel record: platform, handle/URL, approximate follower count (`10k+`), and why it performs (hook speed, visual style, series format).\n"
+            "3. For each breakout video/idea record: title, hook pattern (first 3s), estimated view tier, TikTok song/sound (title + artist + exact search phrase), **story engine** (what the viewer learns first and what remains unresolved), **comment bait** (why people commented/rewatched), and source URL.\n"
+            "4. Auto-cache 1-3 channels and 2-4 breakout videos directly into `work/viral-radar.json`:\n"
+            f"   - `studio.cmd src/review_studio.py add-radar-channel --platform tiktok --handle \"@creator\" --niche \"{clean_niche}\" --followers \"45K\" --url \"https://...\" --why \"...\"`\n"
+            f"   - `studio.cmd src/review_studio.py add-radar-idea --platform tiktok --niche \"{clean_niche}\" --title \"...\" --hook \"...\" --views \"320K\" --sound \"Track - Artist\" --story-engine \"...\" --comment-bait \"...\" --url \"https://...\"`\n"
+            "5. Return the compact summary list when finished.\n"
+            + creative_guidance.EVIDENCE
         )
         return {'stage': stage, 'harness': 'Antigravity', 'tier': 'lightweight', 'text': text}
 
     if stage not in _STAGE_ORDER:
         raise ValueError(f'Unknown stage {stage!r}.')
     routing = _load_routing(routing_path)[stage]
+    schedule = daily_loop.load_schedule(loop_dir)
+    selected_model = schedule.get('omp_model', 'auto')
+    tier_map = daily_loop.resolve_tier_models(selected_model)
+    tier_cfg = tier_map.get(routing['tier'], tier_map['balanced'])
+    if routing['harness'] == 'T3 Code':
+        team = _t3_team(schedule.get('t3_team'))
+        model = team.get(stage, team.get('lead', 'project default'))
+        if f'backup_{stage}' in team:
+            model += f' (backup if out of usage: {team["backup_" + stage]})'
+        tier_cfg = {'model': model, 'thinking': 'auto'}
     clean_niche = _clean_niche(niche)
     ep = _clean_text(episode_id, 80) or '<ID>'
     brief = _latest_brief(loop_dir)
     lines = [
-        f"# Delegated Stage: {_STAGE_LABELS[stage]} ({routing['harness']} | tier: {routing['tier']})",
+        f"# Delegated Stage: {_STAGE_LABELS[stage]} ({routing['harness']} | tier: {routing['tier']} -> {tier_cfg['model']} / {tier_cfg['thinking']})",
         f"Niche: `{clean_niche}` | Episode: `{ep}`",
         '',
         '## Live status heartbeat (run at start & finish)',
@@ -614,6 +983,18 @@ def build_stage_prompt(
         '## Scope',
         _STAGE_INSTRUCTIONS[stage].replace('<ID>', ep),
     ]
+    if stage in ('research_radar', 'script'):
+        lines.extend([creative_guidance.IDEATION, creative_guidance.EVIDENCE])
+        if stage == 'script':
+            lines.append(creative_guidance.IDEA_REPAIR)
+    elif stage == 'render_critic':
+        lines.append(creative_guidance.JUDGING)
+    try:
+        disabled = review_skills.disabled_skill_ids()
+        if disabled:
+            lines.extend(['', f"Disabled skills (do NOT load or use): `{', '.join(disabled)}`."])
+    except Exception:
+        pass
     if brief and stage in ('research_radar', 'script'):
         lines.extend([
             '',
@@ -629,15 +1010,145 @@ def build_stage_prompt(
         ])
         if idea.get('sound'):
             lines.append(f"- TikTok sound: {idea['sound']}")
+        if idea.get('story_engine'):
+            lines.append(f"- Story engine: {idea['story_engine']}")
+        if idea.get('comment_bait'):
+            lines.append(f"- Comment bait: {idea['comment_bait']}")
     lines.extend([
         '',
         '## Token-efficiency & safety rules',
         '- Read ONLY the files needed for this single stage. Never load full repo history or unrelated episodes.',
-        '- Reuse approved Monster Vault rigs, clips, and audio stems. Never spawn dozens of throwaway helper scripts.',
+        '- Reuse unchanged clips/audio stems, and reuse Monster Vault rigs only when they genuinely fit the story. Never spawn dozens of throwaway helper scripts.',
         '- Keep summary reply to <=6 lines: changed paths, QA output, blockers, and next stage.',
         '- Stop strictly at `review/<slug>/`. Never auto-approve or auto-publish.',
     ])
     return {'stage': stage, 'harness': routing['harness'], 'tier': routing['tier'], 'text': '\n'.join(lines)}
+
+
+def add_radar_channel(
+    platform: str,
+    handle: str = '',
+    *,
+    url: str = '',
+    niche: str = '',
+    followers: str = '',
+    why_viral: str = '',
+    radar_path: Path = RADAR_FILE,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+) -> dict:
+    """Add or update a discovered viral reference channel in work/viral-radar.json (deduplicated)."""
+    plat = str(platform or 'tiktok').strip().lower()
+    if plat not in channel_sync.VALID_PLATFORMS:
+        raise ValueError(f'Unsupported platform: {plat}')
+    clean_handle = _clean_text(handle, 120)
+    clean_url = _clean_text(url, 300)
+    if not clean_handle and not clean_url:
+        raise ValueError('Provide a handle or URL for the viral channel.')
+    display_handle = clean_handle or clean_url
+    match_key = display_handle.lstrip('@').lower()
+    clean_niche_val = _clean_niche(niche or _default_niche(channels_path))
+    clean_followers = _clean_text(followers, 40)
+    clean_why = _clean_text(why_viral, 300)
+
+    radar = _load_radar(radar_path)
+    for existing in radar['channels']:
+        ex_key = str(existing.get('handle') or '').lstrip('@').lower()
+        if str(existing.get('platform') or '').lower() == plat and ex_key == match_key:
+            existing['url'] = clean_url or existing.get('url', '')
+            existing['niche'] = clean_niche_val
+            if clean_followers:
+                existing['followers'] = clean_followers
+            if clean_why:
+                existing['why_viral'] = clean_why
+            existing['updated_at'] = _now_iso()
+            write_json(radar_path, radar)
+            return existing
+
+    entry = {
+        'id': uuid4().hex[:10],
+        'platform': plat,
+        'handle': display_handle,
+        'url': clean_url,
+        'niche': clean_niche_val,
+        'followers': clean_followers,
+        'why_viral': clean_why,
+        'added_at': _now_iso(),
+    }
+    radar['channels'].append(entry)
+    write_json(radar_path, radar)
+    return entry
+
+
+def add_radar_idea(
+    platform: str,
+    title: str,
+    *,
+    niche: str = '',
+    hook_pattern: str = '',
+    source_url: str = '',
+    views_note: str = '',
+    sound: str = '',
+    story_engine: str = '',
+    comment_bait: str = '',
+    status: str = 'watch',
+    radar_path: Path = RADAR_FILE,
+    channels_path: Path = channel_sync.DEFAULT_CHANNELS,
+) -> dict:
+    """Add or update a cached viral video/idea in work/viral-radar.json (deduplicated)."""
+    clean_title = _clean_text(title, 160)
+    if not clean_title:
+        raise ValueError('Idea title is required.')
+    plat = str(platform or 'tiktok').strip().lower()
+    if plat not in channel_sync.VALID_PLATFORMS:
+        raise ValueError(f'Unsupported platform: {plat}')
+    clean_status = str(status or 'watch').strip().lower()
+    if clean_status not in IDEA_STATUSES:
+        clean_status = 'watch'
+    clean_niche_val = _clean_niche(niche or _default_niche(channels_path))
+    clean_hook = _clean_text(hook_pattern, 240)
+    clean_url = _clean_text(source_url, 300)
+    clean_views = _clean_text(views_note, 80)
+    clean_sound = _clean_text(sound, 160)
+    clean_engine = _clean_text(story_engine, 220)
+    clean_bait = _clean_text(comment_bait, 220)
+
+    radar = _load_radar(radar_path)
+    for existing in radar['ideas']:
+        if str(existing.get('platform') or '').lower() == plat and str(existing.get('title') or '').strip().lower() == clean_title.lower():
+            existing['niche'] = clean_niche_val
+            if clean_hook:
+                existing['hook_pattern'] = clean_hook
+            if clean_url:
+                existing['source_url'] = clean_url
+            if clean_views:
+                existing['views_note'] = clean_views
+            if clean_sound:
+                existing['sound'] = clean_sound
+            if clean_engine:
+                existing['story_engine'] = clean_engine
+            if clean_bait:
+                existing['comment_bait'] = clean_bait
+            existing['updated_at'] = _now_iso()
+            write_json(radar_path, radar)
+            return existing
+
+    entry = {
+        'id': uuid4().hex[:10],
+        'niche': clean_niche_val,
+        'title': clean_title,
+        'platform': plat,
+        'hook_pattern': clean_hook,
+        'source_url': clean_url,
+        'views_note': clean_views,
+        'sound': clean_sound,
+        'story_engine': clean_engine,
+        'comment_bait': clean_bait,
+        'status': clean_status,
+        'added_at': _now_iso(),
+    }
+    radar['ideas'].append(entry)
+    write_json(radar_path, radar)
+    return entry
 
 
 def dispatch(
@@ -676,7 +1187,7 @@ def dispatch(
             str(body.get('platform', '')),
             str(body.get('url', '')),
             str(body.get('series_format', 'default')),
-            niche=_clean_niche(body.get('niche', 'horror')),
+            niche=_clean_niche(body.get('niche') or _default_niche(channels_path)),
             channels_path=channels_path,
         )
         return _state()
@@ -751,6 +1262,17 @@ def dispatch(
             platform=plat,
             fetcher=fetcher,
         )
+        try:
+            prof_after = channel_metrics.load_profile(profile_path)
+            rep_after = channel_metrics.generate_report(prof_after)
+            pb_target = (
+                daily_loop.DEFAULT_PLAYBOOK
+                if profile_path == channel_metrics.DEFAULT_PROFILE
+                else (loop_dir / 'scroll-judge-playbook.md')
+            )
+            daily_loop.sync_playbook_outcomes(rep_after, playbook_path=pb_target)
+        except Exception:
+            pass
         return {'pull': pull, 'state': _state()}
 
     if action == 'loop_prepare':
@@ -764,11 +1286,29 @@ def dispatch(
         )
         return {'brief': brief, 'state': _state()}
 
+    if action == 't3_save':
+        sched = daily_loop.load_schedule(loop_dir)
+        set_auto_chain(sched.get('auto_next_on_approve', False), runner='t3',
+                       t3_team=_t3_team(body.get('t3_team')), loop_dir=loop_dir)
+        return _state()
+
     if action == 'omp_start':
+        runner = _clean_text(body.get('runner', DEFAULT_OMP_RUNNER), 20).lower() or DEFAULT_OMP_RUNNER
+        team = None
+        if runner == 't3':
+            team = _t3_team(body.get('t3_team', daily_loop.load_schedule(loop_dir).get('t3_team')))
+            if not _find_runner_bin('t3'):
+                raise ValueError('T3 Code CLI not found. Enable the t3 command and reopen Review.')
         if body.get('experiment_level') is not None:
             set_experiment_level(body.get('experiment_level'), niche=str(body.get('niche') or ''), loop_dir=loop_dir)
         if isinstance(body.get('presets'), dict):
-            set_auto_presets(body.get('presets'), loop_dir=loop_dir)
+            incoming = dict(body.get('presets'))
+            if body.get('idea_seed') is not None and 'idea_seed' not in incoming:
+                incoming['idea_seed'] = body.get('idea_seed', '')
+            set_auto_presets(incoming, loop_dir=loop_dir)
+        elif body.get('idea_seed') is not None:
+            cur_presets = daily_loop.load_schedule(loop_dir).get('presets') or {}
+            set_auto_presets({**cur_presets, 'idea_seed': body.get('idea_seed', '')}, loop_dir=loop_dir)
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
             profile_path=profile_path,
@@ -783,19 +1323,28 @@ def dispatch(
         thinking = _clean_text(body.get('thinking', DEFAULT_OMP_THINKING), 20) or DEFAULT_OMP_THINKING
         prewalk = bool(body.get('prewalk', True))
         new_console = bool(body.get('new_console', True))
+        saved_presets = daily_loop.normalize_presets(daily_loop.load_schedule(loop_dir).get('presets'))
         omp_info = start_omp(
             prompt_path,
             model=model,
             thinking=thinking,
+            runner=runner,
+            t3_team=team,
+            gpu_yield_ms=saved_presets.get('gpu_yield_ms', '60'),
+            render_fps=saved_presets.get('render_fps', '24'),
             prewalk=prewalk,
             new_console=new_console,
             log_path=loop_dir / 'omp-run.log',
             activity_path=activity_path,
             popen=body.get('_popen', subprocess.Popen),
         )
-        if body.get('auto_next_on_approve', True):
-            set_auto_chain(True, model=model, thinking=thinking, loop_dir=loop_dir)
-        return {'omp': omp_info, 'brief': brief, 'state': _state()}
+        if runner == 't3':
+            set_auto_chain(bool(body.get('auto_next_on_approve', False)), runner=runner,
+                           t3_team=team, loop_dir=loop_dir)
+        elif body.get('auto_next_on_approve', True) and runner != 'freehand':
+            set_auto_chain(True, runner=runner, model=model, thinking=thinking, loop_dir=loop_dir)
+        prompt_text = prompt_path.read_text(encoding='utf-8') if prompt_path.is_file() else ''
+        return {'omp': omp_info, 'brief': brief, 'prompt': prompt_text, 'state': _state()}
 
     if action == 'omp_stop':
         omp_info = stop_omp(log_path=loop_dir / 'omp-run.log', activity_path=activity_path)
@@ -805,6 +1354,8 @@ def dispatch(
     if action == 'auto_chain':
         sched = set_auto_chain(
             bool(body.get('enabled', False)),
+            runner=body.get('runner'),
+            t3_team=body.get('t3_team'),
             model=body.get('model'),
             thinking=body.get('thinking'),
             loop_dir=loop_dir,
@@ -825,9 +1376,18 @@ def dispatch(
         return {'presets': saved, 'state': _state()}
 
     if action == 'omp_log':
-        return {'omp': _omp_status(loop_dir / 'omp-run.log')}
+        info = _omp_status(loop_dir / 'omp-run.log')
+        return {'omp': info, 'harnesses': _harness_snapshot(activity_path, omp_running=info['running'])}
 
     if action == 'loop_run_now':
+        if isinstance(body.get('presets'), dict):
+            incoming = dict(body.get('presets'))
+            if body.get('idea_seed') is not None and 'idea_seed' not in incoming:
+                incoming['idea_seed'] = body.get('idea_seed', '')
+            set_auto_presets(incoming, loop_dir=loop_dir)
+        elif body.get('idea_seed') is not None:
+            cur_presets = daily_loop.load_schedule(loop_dir).get('presets') or {}
+            set_auto_presets({**cur_presets, 'idea_seed': body.get('idea_seed', '')}, loop_dir=loop_dir)
         brief = daily_loop.prepare_daily_brief(
             channels_path=channels_path,
             profile_path=profile_path,
@@ -859,24 +1419,16 @@ def dispatch(
         return {'schedule': info, 'state': _state()}
 
     if action == 'radar_add_channel':
-        plat = str(body.get('platform', 'youtube')).strip().lower()
-        if plat not in channel_sync.VALID_PLATFORMS:
-            raise ValueError(f'Unsupported platform: {plat}')
-        handle = _clean_text(body.get('handle', ''), 120)
-        url = _clean_text(body.get('url', ''), 300)
-        if not handle and not url:
-            raise ValueError('Provide a handle or URL for the viral channel.')
-        radar = _load_radar(radar_path)
-        radar['channels'].append({
-            'id': uuid4().hex[:10],
-            'platform': plat,
-            'handle': handle or url,
-            'url': url,
-            'niche': _clean_niche(body.get('niche', 'horror')),
-            'why_viral': _clean_text(body.get('why_viral', ''), 300),
-            'added_at': _now_iso(),
-        })
-        write_json(radar_path, radar)
+        add_radar_channel(
+            str(body.get('platform', 'youtube')),
+            str(body.get('handle', '')),
+            url=str(body.get('url', '')),
+            niche=str(body.get('niche', '')),
+            followers=str(body.get('followers', '')),
+            why_viral=str(body.get('why_viral', '')),
+            radar_path=radar_path,
+            channels_path=channels_path,
+        )
         return _state()
 
     if action == 'radar_remove_channel':
@@ -887,29 +1439,20 @@ def dispatch(
         return _state()
 
     if action == 'radar_add_idea':
-        title = _clean_text(body.get('title', ''), 160)
-        if not title:
-            raise ValueError('Idea title is required.')
-        plat = str(body.get('platform', 'tiktok')).strip().lower()
-        if plat not in channel_sync.VALID_PLATFORMS:
-            raise ValueError(f'Unsupported platform: {plat}')
-        status = str(body.get('status', 'watch')).strip().lower()
-        if status not in IDEA_STATUSES:
-            status = 'watch'
-        radar = _load_radar(radar_path)
-        radar['ideas'].append({
-            'id': uuid4().hex[:10],
-            'niche': _clean_niche(body.get('niche', 'horror')),
-            'title': title,
-            'platform': plat,
-            'hook_pattern': _clean_text(body.get('hook_pattern', ''), 240),
-            'source_url': _clean_text(body.get('source_url', ''), 300),
-            'views_note': _clean_text(body.get('views_note', ''), 80),
-            'sound': _clean_text(body.get('sound', ''), 160),
-            'status': status,
-            'added_at': _now_iso(),
-        })
-        write_json(radar_path, radar)
+        add_radar_idea(
+            str(body.get('platform', 'tiktok')),
+            str(body.get('title', '')),
+            niche=str(body.get('niche', '')),
+            hook_pattern=str(body.get('hook_pattern', '')),
+            source_url=str(body.get('source_url', '')),
+            views_note=str(body.get('views_note', '')),
+            sound=str(body.get('sound', '')),
+            story_engine=str(body.get('story_engine', '')),
+            comment_bait=str(body.get('comment_bait', '')),
+            status=str(body.get('status', 'watch')),
+            radar_path=radar_path,
+            channels_path=channels_path,
+        )
         return _state()
 
     if action == 'radar_update_idea':
@@ -983,7 +1526,7 @@ def dispatch(
             idea = next((i for i in radar['ideas'] if i.get('id') == idea_id), None)
         return build_stage_prompt(
             stage,
-            niche=str(body.get('niche', 'horror')),
+            niche=str(body.get('niche') or _default_niche(channels_path)),
             episode_id=str(body.get('episode_id', '')),
             idea=idea,
             routing_path=routing_path,
@@ -993,7 +1536,7 @@ def dispatch(
     if action == 'pipeline_create':
         test_pipeline.create_run(
             str(body.get('slug', '')),
-            niche=_clean_niche(body.get('niche', 'horror')),
+            niche=_clean_niche(body.get('niche') or _default_niche(channels_path)),
             concept=str(body.get('concept', '')),
             count=int(body.get('count', test_pipeline.DEFAULT_VARIANT_COUNT) or test_pipeline.DEFAULT_VARIANT_COUNT),
             pipeline_dir=pipeline_dir,
@@ -1038,13 +1581,48 @@ def dispatch(
         )
         return {'winner': res['winner'], 'state': _state()}
 
+    if action == 'postmortem_prompt':
+        res = daily_loop.build_postmortem_prompt(
+            profile_path=profile_path,
+            playbook_path=(
+                daily_loop.DEFAULT_PLAYBOOK
+                if profile_path == channel_metrics.DEFAULT_PROFILE
+                else (loop_dir / 'scroll-judge-playbook.md')
+            ),
+            loop_dir=loop_dir,
+        )
+        return {
+            'stage': 'hits_vs_flops',
+            'harness': 'OMP',
+            'tier': 'lightweight',
+            'text': res['prompt'],
+            'hits': len(res['hits']),
+            'flops': len(res['flops']),
+            'file': res['file'],
+        }
+
     if action == 'pipeline_prompt':
         slug = str(body.get('slug', '')).strip()
         kind = str(body.get('kind', 'judge')).strip().lower()
+        if kind == 'idea_test':
+            return {'stage': 'pipeline_idea_test', 'harness': 'OMP', 'tier': 'balanced',
+                    'text': test_pipeline.build_idea_test_prompt(slug, pipeline_dir=pipeline_dir)}
+        if kind == 'idea_judge':
+            return {'stage': 'pipeline_idea_judge', 'harness': 'OMP', 'tier': 'lightweight',
+                    'text': test_pipeline.build_idea_judge_prompt(slug, pipeline_dir=pipeline_dir)}
         if kind == 'variants':
             return {'stage': 'pipeline_variants', 'harness': 'Antigravity', 'tier': 'balanced',
                     'text': test_pipeline.build_variants_prompt(slug, pipeline_dir=pipeline_dir)}
-        return {'stage': 'pipeline_judge', 'harness': 'Claude', 'tier': 'lightweight',
+        if kind == 'script_judge':
+            return {'stage': 'pipeline_script_judge', 'harness': 'Claude', 'tier': 'lightweight',
+                    'text': test_pipeline.build_script_judge_prompt(slug, pipeline_dir=pipeline_dir)}
+        if kind == 'prose_doctor':
+            return {'stage': 'pipeline_prose_doctor', 'harness': 'OMP', 'tier': 'heavy',
+                    'text': test_pipeline.build_prose_doctor_prompt(slug, pipeline_dir=pipeline_dir)}
+        if kind == 'post_judge':
+            return {'stage': 'pipeline_post_judge', 'harness': 'OMP', 'tier': 'balanced',
+                    'text': test_pipeline.build_post_render_judge_prompt(slug, str(body.get('video', '')), pipeline_dir=pipeline_dir)}
+        return {'stage': 'pipeline_judge', 'harness': 'Claude', 'tier': 'balanced',
                 'text': test_pipeline.build_brain_rotter_prompt(slug, pipeline_dir=pipeline_dir)}
 
     raise ValueError(f'Unknown studio action: {action}')
@@ -1061,6 +1639,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_hb.add_argument('--episode', default='')
     p_hb.add_argument('--tier', default='', choices=('', *VALID_TIERS))
     p_hb.add_argument('--note', default='')
+
+    p_rc = sub.add_parser('add-radar-channel', help='Cache an up-and-coming 10k+ reference channel in work/viral-radar.json')
+    p_rc.add_argument('--platform', required=True, choices=channel_sync.VALID_PLATFORMS)
+    p_rc.add_argument('--handle', required=True)
+    p_rc.add_argument('--niche', default='')
+    p_rc.add_argument('--followers', default='')
+    p_rc.add_argument('--url', default='')
+    p_rc.add_argument('--why', default='', dest='why_viral')
+
+    p_ri = sub.add_parser('add-radar-idea', help='Cache a viral breakout video/hook in work/viral-radar.json')
+    p_ri.add_argument('--platform', required=True, choices=channel_sync.VALID_PLATFORMS)
+    p_ri.add_argument('--title', required=True)
+    p_ri.add_argument('--niche', default='')
+    p_ri.add_argument('--hook', default='', dest='hook_pattern')
+    p_ri.add_argument('--views', default='', dest='views_note')
+    p_ri.add_argument('--sound', default='')
+    p_ri.add_argument('--story-engine', default='', dest='story_engine')
+    p_ri.add_argument('--comment-bait', default='', dest='comment_bait')
+    p_ri.add_argument('--url', default='', dest='source_url')
+    p_ri.add_argument('--status', default='watch', choices=IDEA_STATUSES)
 
     sub.add_parser('status', help='Print configured harnesses, routing, and radar counts')
     return parser
@@ -1081,6 +1679,21 @@ def main(argv: list[str] | None = None) -> int:
             note=args.note,
         )
         print(f"[{entry['harness']}] {entry['stage']} -> {entry['status']} ({entry['episode'] or 'no episode'})")
+        return 0
+    if cmd == 'add-radar-channel':
+        entry = add_radar_channel(
+            args.platform, args.handle, url=args.url, niche=args.niche,
+            followers=args.followers, why_viral=args.why_viral,
+        )
+        print(f"Cached radar channel [{entry['platform']}] {entry['handle']} ({entry.get('followers') or 'followers n/a'})")
+        return 0
+    if cmd == 'add-radar-idea':
+        entry = add_radar_idea(
+            args.platform, args.title, niche=args.niche, hook_pattern=args.hook_pattern,
+            source_url=args.source_url, views_note=args.views_note, sound=args.sound,
+            story_engine=args.story_engine, comment_bait=args.comment_bait, status=args.status,
+        )
+        print(f"Cached radar idea [{entry['platform']}] {entry['title']}")
         return 0
     if cmd == 'status':
         st = build_state()
